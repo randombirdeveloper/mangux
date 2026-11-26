@@ -1,0 +1,592 @@
+import { z } from 'zod';
+import {
+  catalogMediaItemSchema,
+  createAppError,
+  type AppError,
+  type CatalogMediaItem,
+} from '@/types';
+import {
+  deduplicateCatalogItems,
+  sanitizeCatalogMediaDetail,
+  shouldStripProviderFields,
+} from './normalizer';
+import {
+  DEFAULT_LIVE_PROVIDER_CAPABILITIES,
+  getProviderAttributions,
+  type CatalogMode,
+  type ProviderAttribution,
+  type ProviderCapabilityDescriptor,
+} from './provider-registry';
+import {
+  CatalogRepositoryError,
+  catalogFreshnessSchema,
+  catalogPageResponseSchema,
+  extractAppError,
+  homeShelfSchema,
+  mediaDetailResponseSchema,
+  type CatalogFreshness,
+  type CatalogPageResponse,
+  type CatalogRepository,
+  type DiscoverRequest,
+  type HomeShelf,
+  type HomeShelvesRequest,
+  type HomeShelvesResponse,
+  type MediaDetailResponse,
+  type MediaDetailsRequest,
+  type SearchRequest,
+} from './repository';
+
+export interface RemoteCatalogRepositoryConfig {
+  readonly baseUrl: string;
+  readonly apiKey?: string | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly capabilities?: readonly ProviderCapabilityDescriptor[] | undefined;
+  readonly now?: (() => Date) | undefined;
+}
+
+const DEFAULT_TIMEOUT_MS = 8000;
+const NO_STORE_PATTERN = /\bno-store\b/i;
+
+const rawHomeEnvelopeSchema = z.object({
+  featured: z.array(z.unknown()).default([]),
+  shelves: z.array(z.unknown()).default([]),
+  partial: z.boolean().default(false),
+  failedShelfIds: z.array(z.string()).default([]),
+  freshness: catalogFreshnessSchema,
+});
+
+const rawShelfIdProbeSchema = z.object({
+  id: z.string().min(1),
+});
+
+const remoteErrorBodySchema = z.object({
+  code: z.string().optional(),
+  provider: z.string().optional(),
+  operation: z.string().optional(),
+  field: z.string().nullable().optional(),
+});
+
+export function parseRetryAfterHeader(headerValue: string | null, now: Date = new Date()): number | null {
+  if (headerValue === null) {
+    return null;
+  }
+  const trimmed = headerValue.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  }
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isNaN(parsedDateMs)) {
+    return null;
+  }
+  const deltaSeconds = Math.ceil((parsedDateMs - now.getTime()) / 1000);
+  return deltaSeconds > 0 ? deltaSeconds : 0;
+}
+
+function hasNoStoreDirective(cacheControl: string | null): boolean {
+  if (cacheControl === null) {
+    return false;
+  }
+  return NO_STORE_PATTERN.test(cacheControl);
+}
+
+function applyNoStoreToFreshness(
+  freshness: CatalogFreshness,
+  noStoreHeader: boolean,
+): CatalogFreshness {
+  if (!noStoreHeader && !freshness.noStore) {
+    return freshness;
+  }
+  return {
+    ...freshness,
+    noStore: true,
+    expiresAt: null,
+  };
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, '');
+}
+
+function createValidationError(field: string | null): CatalogRepositoryError {
+  return new CatalogRepositoryError(
+    createAppError({
+      kind: 'validation',
+      messageKey: 'errors.invalidCatalogResponse',
+      field,
+      retryable: false,
+    }),
+  );
+}
+
+export class RemoteCatalogRepository implements CatalogRepository {
+  readonly mode: CatalogMode = 'remote';
+  private readonly baseUrl: string;
+  private readonly apiKey: string | undefined;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly capabilities: readonly ProviderCapabilityDescriptor[];
+  private readonly now: () => Date;
+
+  constructor(config: RemoteCatalogRepositoryConfig) {
+    this.baseUrl = normalizeBaseUrl(config.baseUrl);
+    this.apiKey = config.apiKey;
+    this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.fetchImpl = config.fetchImpl ?? fetch;
+    this.capabilities = config.capabilities ?? DEFAULT_LIVE_PROVIDER_CAPABILITIES;
+    this.now = config.now ?? (() => new Date());
+  }
+
+  getProviderCapabilities(): readonly ProviderCapabilityDescriptor[] {
+    return this.capabilities;
+  }
+
+  getAttributions(): readonly ProviderAttribution[] {
+    return getProviderAttributions(this.capabilities);
+  }
+
+  private async requestJson(
+    path: string,
+    query: URLSearchParams,
+    signal?: AbortSignal,
+  ): Promise<{ readonly data: unknown; readonly noStore: boolean }> {
+    if (signal?.aborted) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'aborted',
+          messageKey: 'errors.requestAborted',
+          retryable: false,
+        }),
+      );
+    }
+
+    const queryString = query.toString();
+    const url = queryString.length > 0 ? `${this.baseUrl}${path}?${queryString}` : `${this.baseUrl}${path}`;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (this.apiKey !== undefined && this.apiKey.trim().length > 0) {
+      headers.apikey = this.apiKey;
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    let callerAborted = false;
+
+    const onCallerAbort = (): void => {
+      callerAborted = true;
+      controller.abort();
+    };
+
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+    } catch {
+      if (callerAborted || signal?.aborted) {
+        throw new CatalogRepositoryError(
+          createAppError({
+            kind: 'aborted',
+            messageKey: 'errors.requestAborted',
+            retryable: false,
+          }),
+        );
+      }
+      if (timedOut) {
+        throw new CatalogRepositoryError(
+          createAppError({
+            kind: 'timeout',
+            messageKey: 'errors.requestTimeout',
+            retryable: true,
+          }),
+        );
+      }
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'network',
+          messageKey: 'errors.networkUnavailable',
+          retryable: true,
+        }),
+      );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
+
+    if (!response.ok) {
+      await this.throwHttpError(response);
+    }
+
+    const noStore = hasNoStoreDirective(response.headers.get('cache-control'));
+
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw createValidationError(null);
+    }
+
+    return { data, noStore };
+  }
+
+  private async throwHttpError(response: Response): Promise<never> {
+    if (response.status === 429) {
+      const retryAfterSeconds = parseRetryAfterHeader(
+        response.headers.get('retry-after'),
+        this.now(),
+      );
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'rateLimited',
+          messageKey: 'errors.rateLimited',
+          retryAfterSeconds,
+          retryable: true,
+        }),
+      );
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors.unauthorized',
+          retryable: false,
+        }),
+      );
+    }
+
+    if (response.status === 404) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'notFound',
+          messageKey: 'errors.mediaNotFound',
+          retryable: false,
+        }),
+      );
+    }
+
+    let rawErrorBody: unknown = null;
+    try {
+      rawErrorBody = await response.json();
+    } catch {
+      rawErrorBody = null;
+    }
+    const parsedErrorBody = remoteErrorBodySchema.safeParse(rawErrorBody);
+
+    if (response.status === 400 || response.status === 422) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'validation',
+          messageKey: 'errors.validationFailed',
+          field: parsedErrorBody.success ? (parsedErrorBody.data.field ?? null) : null,
+          retryable: false,
+        }),
+      );
+    }
+
+    if (
+      response.status === 503 &&
+      parsedErrorBody.success &&
+      parsedErrorBody.data.code === 'provider_disabled' &&
+      parsedErrorBody.data.provider !== undefined
+    ) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'providerDisabled',
+          messageKey: 'errors.providerDisabled',
+          provider: parsedErrorBody.data.provider,
+          retryable: false,
+        }),
+      );
+    }
+
+    if (
+      response.status === 501 &&
+      parsedErrorBody.success &&
+      parsedErrorBody.data.provider !== undefined &&
+      parsedErrorBody.data.operation !== undefined
+    ) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'unsupportedOperation',
+          messageKey: 'errors.unsupportedOperation',
+          provider: parsedErrorBody.data.provider,
+          operation: parsedErrorBody.data.operation,
+          retryable: false,
+        }),
+      );
+    }
+
+    if (response.status >= 500) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'network',
+          messageKey: 'errors.serverUnavailable',
+          retryable: true,
+        }),
+      );
+    }
+
+    throw new CatalogRepositoryError(
+      createAppError({
+        kind: 'unknown',
+        messageKey: 'errors.unexpected',
+        retryable: false,
+      }),
+    );
+  }
+
+  private filterActiveItems(items: readonly CatalogMediaItem[]): CatalogMediaItem[] {
+    const now = this.now();
+    return deduplicateCatalogItems(
+      items.filter((item) => !shouldStripProviderFields(item, { now })),
+    );
+  }
+
+  async getHomeShelves(request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
+    const query = new URLSearchParams();
+    query.set('contentLanguage', request.contentLanguage);
+    query.set('region', request.region);
+
+    const { data, noStore } = await this.requestJson('/v1/home', query, request.signal);
+    const envelope = rawHomeEnvelopeSchema.safeParse(data);
+    if (!envelope.success) {
+      throw createValidationError('home');
+    }
+
+    const validFeatured: CatalogMediaItem[] = [];
+    for (const rawItem of envelope.data.featured) {
+      const parsedItem = catalogMediaItemSchema.safeParse(rawItem);
+      if (parsedItem.success) {
+        validFeatured.push(parsedItem.data);
+      }
+    }
+
+    const failedShelfIds = [...envelope.data.failedShelfIds];
+    const validShelves: HomeShelf[] = [];
+    let partial = envelope.data.partial;
+
+    for (let index = 0; index < envelope.data.shelves.length; index += 1) {
+      const rawShelf = envelope.data.shelves[index];
+      const parsedShelf = homeShelfSchema.safeParse(rawShelf);
+      if (!parsedShelf.success) {
+        const idProbe = rawShelfIdProbeSchema.safeParse(rawShelf);
+        failedShelfIds.push(idProbe.success ? idProbe.data.id : `shelf-${index}`);
+        partial = true;
+        continue;
+      }
+      const activeItems = this.filterActiveItems(parsedShelf.data.items);
+      if (activeItems.length === 0) {
+        continue;
+      }
+      validShelves.push({
+        ...parsedShelf.data,
+        items: activeItems,
+      });
+    }
+
+    return {
+      featured: this.filterActiveItems(validFeatured),
+      shelves: validShelves,
+      partial: partial || failedShelfIds.length > 0,
+      failedShelfIds,
+      freshness: applyNoStoreToFreshness(envelope.data.freshness, noStore),
+    };
+  }
+
+  async getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
+    const query = new URLSearchParams();
+    query.set('category', request.category);
+    query.set('sort', request.sort);
+    query.set('contentLanguage', request.contentLanguage);
+    query.set('region', request.region);
+    if (request.genre !== null && request.genre.trim().length > 0) {
+      query.set('genre', request.genre);
+    }
+    if (request.year !== null) {
+      query.set('year', String(request.year));
+    }
+    if (request.cursor !== null) {
+      query.set('cursor', request.cursor);
+    }
+    if (request.pageSize !== undefined) {
+      query.set('pageSize', String(request.pageSize));
+    }
+
+    const { data, noStore } = await this.requestJson('/v1/discover', query, request.signal);
+    const parsed = catalogPageResponseSchema.safeParse(data);
+    if (!parsed.success) {
+      throw createValidationError('discover');
+    }
+
+    return {
+      ...parsed.data,
+      items: this.filterActiveItems(parsed.data.items),
+      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+    };
+  }
+
+  async search(request: SearchRequest): Promise<CatalogPageResponse> {
+    const query = new URLSearchParams();
+    query.set('q', request.query);
+    query.set('category', request.category);
+    query.set('contentLanguage', request.contentLanguage);
+    query.set('region', request.region);
+    if (request.cursor !== null) {
+      query.set('cursor', request.cursor);
+    }
+    if (request.pageSize !== undefined) {
+      query.set('pageSize', String(request.pageSize));
+    }
+
+    const { data, noStore } = await this.requestJson('/v1/search', query, request.signal);
+    const parsed = catalogPageResponseSchema.safeParse(data);
+    if (!parsed.success) {
+      throw createValidationError('search');
+    }
+
+    return {
+      ...parsed.data,
+      items: this.filterActiveItems(parsed.data.items),
+      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+    };
+  }
+
+  async getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse> {
+    const query = new URLSearchParams();
+    query.set('contentLanguage', request.contentLanguage);
+    query.set('region', request.region);
+
+    const encodedId = encodeURIComponent(request.mediaId);
+    const { data, noStore } = await this.requestJson(
+      `/v1/media/${encodedId}`,
+      query,
+      request.signal,
+    );
+    const parsed = mediaDetailResponseSchema.safeParse(data);
+    if (!parsed.success) {
+      throw createValidationError('media');
+    }
+
+    return {
+      item: sanitizeCatalogMediaDetail(parsed.data.item, { now: this.now() }),
+      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+    };
+  }
+}
+
+export interface FallbackCatalogRepositoryConfig {
+  readonly primary: CatalogRepository;
+  readonly fallback: CatalogRepository;
+  readonly fallbackErrorKinds?: readonly AppError['kind'][] | undefined;
+}
+
+const DEFAULT_FALLBACK_ERROR_KINDS: readonly AppError['kind'][] = [
+  'network',
+  'timeout',
+  'providerDisabled',
+];
+
+export class FallbackCatalogRepository implements CatalogRepository {
+  readonly mode: CatalogMode;
+  private readonly primary: CatalogRepository;
+  private readonly fallback: CatalogRepository;
+  private readonly fallbackKinds: ReadonlySet<AppError['kind']>;
+
+  constructor(config: FallbackCatalogRepositoryConfig) {
+    this.primary = config.primary;
+    this.fallback = config.fallback;
+    this.mode = config.primary.mode;
+    this.fallbackKinds = new Set(config.fallbackErrorKinds ?? DEFAULT_FALLBACK_ERROR_KINDS);
+  }
+
+  private shouldFallback(error: unknown): boolean {
+    const appError = extractAppError(error);
+    if (appError.kind === 'aborted') {
+      return false;
+    }
+    return this.fallbackKinds.has(appError.kind);
+  }
+
+  async getHomeShelves(request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
+    try {
+      return await this.primary.getHomeShelves(request);
+    } catch (error) {
+      if (this.shouldFallback(error)) {
+        return this.fallback.getHomeShelves(request);
+      }
+      throw error;
+    }
+  }
+
+  async getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
+    try {
+      return await this.primary.getDiscoverPage(request);
+    } catch (error) {
+      if (this.shouldFallback(error)) {
+        return this.fallback.getDiscoverPage(request);
+      }
+      throw error;
+    }
+  }
+
+  async search(request: SearchRequest): Promise<CatalogPageResponse> {
+    try {
+      return await this.primary.search(request);
+    } catch (error) {
+      if (this.shouldFallback(error)) {
+        return this.fallback.search(request);
+      }
+      throw error;
+    }
+  }
+
+  async getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse> {
+    try {
+      return await this.primary.getMediaDetails(request);
+    } catch (error) {
+      if (this.shouldFallback(error)) {
+        return this.fallback.getMediaDetails(request);
+      }
+      throw error;
+    }
+  }
+
+  getProviderCapabilities(): readonly ProviderCapabilityDescriptor[] {
+    const primaryCapabilities = this.primary.getProviderCapabilities();
+    const hasActivePrimary = primaryCapabilities.some(
+      (capability) => capability.mode !== 'disabled' && capability.supportsLiveDiscovery,
+    );
+    return hasActivePrimary ? primaryCapabilities : this.fallback.getProviderCapabilities();
+  }
+
+  getAttributions(): readonly ProviderAttribution[] {
+    const primaryAttributions = this.primary.getAttributions();
+    return primaryAttributions.length > 0 ? primaryAttributions : this.fallback.getAttributions();
+  }
+}
+
+export function createRemoteCatalogRepository(
+  config: RemoteCatalogRepositoryConfig,
+): RemoteCatalogRepository {
+  return new RemoteCatalogRepository(config);
+}
+
+export function createFallbackCatalogRepository(
+  config: FallbackCatalogRepositoryConfig,
+): FallbackCatalogRepository {
+  return new FallbackCatalogRepository(config);
+}

@@ -1,0 +1,57 @@
+{
+  "title": "Profile",
+  "guest": {
+    "heading": "Guest profile",
+    "description": "Your summary is calculated on this device. Sign in to enable cloud sync and a shareable profile.",
+    "signInCta": "Sign in or create account"
+  },
+  "edit": {
+    "title": "Edit profile",
+    "displayNameLabel": "Display name",
+    "displayNamePlaceholder": "Your name or alias",
+    "handleLabel": "Handle",
+    "handlePlaceholder": "your_handle",
+    "handleHint": "Your profile link: {{url}}",
+    "bioLabel": "Bio",
+    "bioPlaceholder": "Write a short bio (up to 280 characters)",
+    "saveSuccess": "Profile updated."
+  },
+  "visibility": {
+    "title": "Profile visibility",
+    "privateLabel": "Private profile",
+    "privateDescription": "Only you can view your profile. Public links are disabled.",
+    "publicLabel": "Public profile",
+    "publicDescription": "Your selected showcase and summary counts are visible at your unique URL.",
+    "showStatsLabel": "Share statistics summary",
+    "showShowcaseLabel": "Share showcase (up to 6 permitted titles)",
+    "previewPublic": "Preview public profile",
+    "offlineNotice": "Visibility cannot be changed while offline. Your current setting is preserved.",
+    "pendingNotice": "Visibility change is waiting for server confirmation."
+  },
+  "showcase": {
+    "title": "Showcase",
+    "empty": "No permitted titles pinned to your showcase yet.",
+    "limitHint": "Up to 6 permitted catalog titles can be showcased. Private custom entries are never shared.",
+    "reorderUpA11y": "Move {{title}} up",
+    "reorderDownA11y": "Move {{title}} down"
+  },
+  "share": {
+    "title": "Share profile",
+    "message": "Check out {{displayName}} (@{{handle}}) on Mangux: {{url}}",
+    "copySuccess": "Profile link copied.",
+    "notPublicHint": "Switch your profile to public and confirm before sharing."
+  },
+  "publicView": {
+    "unavailableTitle": "Profile unavailable",
+    "unavailableBody": "This profile may be private, renamed, or no longer available.",
+    "openInApp": "Open in Mangux",
+    "updatedAt": "Last updated: {{date}}"
+  },
+  "validation": {
+    "displayNameRequired": "Display name is required.",
+    "handleRequired": "Handle is required.",
+    "handleInvalid": "Handle must be 3–32 characters using lowercase letters, numbers, and underscores.",
+    "handleReserved": "This handle is reserved.",
+    "handleTaken": "This handle is already taken."
+  }
+}

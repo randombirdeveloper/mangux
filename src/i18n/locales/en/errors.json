@@ -1,0 +1,17 @@
+{
+  "network": "Could not connect to the network. Check your connection and try again.",
+  "timeout": "The request timed out. Please try again.",
+  "aborted": "The request was cancelled.",
+  "rateLimited": "Too many requests were sent. Please try again shortly.",
+  "rateLimitedWithRetry": "Too many requests were sent. Please try again in about {{seconds}} seconds.",
+  "unauthorized": "You need to sign in to perform this action.",
+  "reauthRequired": "Your session has expired. Please sign in again to continue.",
+  "notFound": "The requested content could not be found.",
+  "conflict": "This record was updated on another device. Review the conflict to continue.",
+  "validation": "Please review the entered information.",
+  "providerDisabled": "This catalog provider is currently disabled.",
+  "unsupportedOperation": "This operation is not supported by the selected provider.",
+  "storage": "Local storage operation failed. Your change was not saved.",
+  "saveFailed": "Could not save your changes. Your input was preserved so you can try again.",
+  "unknown": "An unexpected error occurred. Please try again."
+}

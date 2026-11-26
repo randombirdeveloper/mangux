@@ -1,0 +1,27 @@
+{
+  "tabs": {
+    "home": "Ana Sayfa",
+    "discover": "Keşfet",
+    "search": "Ara",
+    "library": "Listeler",
+    "profile": "Profil"
+  },
+  "tabA11y": {
+    "home": "Ana Sayfa sekmesi",
+    "discover": "Keşfet sekmesi",
+    "search": "Ara sekmesi",
+    "library": "Listeler sekmesi",
+    "profile": "Profil sekmesi",
+    "barLabel": "Ana gezinme çubuğu"
+  },
+  "screens": {
+    "mediaDetail": "Eser detayı",
+    "settings": "Ayarlar",
+    "statistics": "İstatistikler",
+    "signIn": "Giriş yap",
+    "signUp": "Hesap oluştur",
+    "resetPassword": "Parola sıfırla",
+    "authCallback": "Oturum doğrulanıyor",
+    "publicProfile": "Paylaşılan profil"
+  }
+}

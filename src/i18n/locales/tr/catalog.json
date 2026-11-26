@@ -1,0 +1,64 @@
+{
+  "home": {
+    "featuredTitle": "Öne çıkanlar",
+    "continueTracking": "Devam et",
+    "trending": "Trend",
+    "popular": "Popüler",
+    "categoryShelf": "{{category}} seçkisi",
+    "prototypeBanner": "Yerel prototip kataloğu aktif. Gösterilen başlıklar kurgusal örnek verilerdir."
+  },
+  "discover": {
+    "title": "Keşfet",
+    "filters": "Filtreler",
+    "activeFilters_one": "{{count}} aktif filtre",
+    "activeFilters_other": "{{count}} aktif filtre",
+    "categoryLabel": "Kategori",
+    "genreLabel": "Tür",
+    "yearLabel": "Yıl",
+    "allGenres": "Tüm türler",
+    "allYears": "Tüm yıllar",
+    "sortLabel": "Sıralama",
+    "sort": {
+      "popular": "Popüler",
+      "trending": "Trend",
+      "releaseDate": "Yayın tarihi",
+      "topRated": "Yüksek puan"
+    },
+    "emptyTitle": "Bu filtrelere uygun eser bulunamadı",
+    "emptyDescription": "Filtreleri temizleyebilir veya kendi kaydını elle ekleyebilirsin.",
+    "loadMore": "Daha fazla yükle"
+  },
+  "detail": {
+    "overview": "Özet",
+    "noOverview": "Bu eser için izinli bir özet bulunmuyor.",
+    "sourceScore": "Kaynak puanı ({{provider}})",
+    "sourceVotes_one": "{{count}} oy",
+    "sourceVotes_other": "{{count}} oy",
+    "yourTracking": "Takip durumun",
+    "addToList": "Listeye ekle",
+    "editTracking": "Takibi düzenle",
+    "seasonsAndEpisodes": "Sezonlar ve bölümler",
+    "chapters": "Chapter listesi",
+    "showSpoilers": "Spoiler içeriklerini göster",
+    "hideSpoilers": "Spoiler içeriklerini gizle",
+    "specialUnit": "Özel",
+    "unreleasedUnit": "Henüz yayımlanmadı",
+    "removedTitle": "Kaynak bilgisi kaldırıldı",
+    "removedDescription": "Bu eserin sağlayıcı verisi kaldırıldı veya süresi doldu. Kişisel ilerlemen korunur.",
+    "runtimeLabel": "Süre",
+    "originLabel": "Köken",
+    "statusLabel": "Yayın durumu",
+    "providerLabel": "Kaynak"
+  },
+  "card": {
+    "posterFallbackA11y": "{{title}} için kapak görseli yok",
+    "openMediaA11y": "{{title}} detayını aç",
+    "incrementA11y": "{{title}} ilerlemesini bir artır",
+    "completeMovieA11y": "{{title}} filmini tamamlandı olarak işaretle",
+    "ratingA11y": "Kaynak puanı {{score}} / {{scale}}"
+  },
+  "carousel": {
+    "regionLabel": "Öne çıkan içerik karuseli",
+    "itemPosition": "{{title}}, {{index}} / {{total}}"
+  }
+}

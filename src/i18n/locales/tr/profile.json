@@ -1,0 +1,57 @@
+{
+  "title": "Profil",
+  "guest": {
+    "heading": "Misafir profili",
+    "description": "İlerleme özetin bu cihazda hesaplanıyor. Bulut senkronizasyonu ve paylaşılabilir profil için hesap aç.",
+    "signInCta": "Giriş yap veya hesap oluştur"
+  },
+  "edit": {
+    "title": "Profili düzenle",
+    "displayNameLabel": "Görünen ad",
+    "displayNamePlaceholder": "Adın veya takma adın",
+    "handleLabel": "Kullanıcı adı",
+    "handlePlaceholder": "kullanici_adi",
+    "handleHint": "Profil bağlantın: {{url}}",
+    "bioLabel": "Hakkında",
+    "bioPlaceholder": "Kısa bir açıklama yaz (en fazla 280 karakter)",
+    "saveSuccess": "Profil güncellendi."
+  },
+  "visibility": {
+    "title": "Profil görünürlüğü",
+    "privateLabel": "Gizli profil",
+    "privateDescription": "Profilin yalnızca sana görünür. Dış bağlantılar kapalıdır.",
+    "publicLabel": "Herkese açık profil",
+    "publicDescription": "Seçtiğin vitrin ve özet sayaçlar benzersiz URL üzerinden görüntülenebilir.",
+    "showStatsLabel": "İstatistik özetini paylaş",
+    "showShowcaseLabel": "Vitrini paylaş (en fazla 6 izinli eser)",
+    "previewPublic": "Açık profili önizle",
+    "offlineNotice": "Gizlilik değişikliği çevrimdışıyken uygulanamaz. Mevcut durum korunuyor.",
+    "pendingNotice": "Görünürlük değişikliği sunucu onayı bekliyor."
+  },
+  "showcase": {
+    "title": "Vitrin",
+    "empty": "Vitrinde öne çıkarılmış izinli eser yok.",
+    "limitHint": "Vitrinde en fazla 6 izinli katalog eseri yer alabilir. Özel elle eklenen kayıtlar paylaşılmaz.",
+    "reorderUpA11y": "{{title}} öğesini yukarı taşı",
+    "reorderDownA11y": "{{title}} öğesini aşağı taşı"
+  },
+  "share": {
+    "title": "Profili paylaş",
+    "message": "{{displayName}} (@{{handle}}) Mangux profiline göz at: {{url}}",
+    "copySuccess": "Profil bağlantısı kopyalandı.",
+    "notPublicHint": "Paylaşmak için önce profil görünürlüğünü herkese açık yap ve onayla."
+  },
+  "publicView": {
+    "unavailableTitle": "Profil görüntülenemiyor",
+    "unavailableBody": "Bu profil gizli olabilir, adı değiştirilmiş olabilir veya artık mevcut olmayabilir.",
+    "openInApp": "Mangux uygulamasında aç",
+    "updatedAt": "Son güncelleme: {{date}}"
+  },
+  "validation": {
+    "displayNameRequired": "Görünen ad gerekli.",
+    "handleRequired": "Kullanıcı adı gerekli.",
+    "handleInvalid": "Kullanıcı adı 3–32 karakter olmalı; yalnızca küçük harf, rakam ve alt çizgi içerebilir.",
+    "handleReserved": "Bu kullanıcı adı kullanılamıyor.",
+    "handleTaken": "Bu kullanıcı adı başka bir hesap tarafından kullanılıyor."
+  }
+}

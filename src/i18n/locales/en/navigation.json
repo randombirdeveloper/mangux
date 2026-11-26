@@ -1,0 +1,27 @@
+{
+  "tabs": {
+    "home": "Home",
+    "discover": "Discover",
+    "search": "Search",
+    "library": "Lists",
+    "profile": "Profile"
+  },
+  "tabA11y": {
+    "home": "Home tab",
+    "discover": "Discover tab",
+    "search": "Search tab",
+    "library": "Lists tab",
+    "profile": "Profile tab",
+    "barLabel": "Primary navigation bar"
+  },
+  "screens": {
+    "mediaDetail": "Title details",
+    "settings": "Settings",
+    "statistics": "Statistics",
+    "signIn": "Sign in",
+    "signUp": "Create account",
+    "resetPassword": "Reset password",
+    "authCallback": "Verifying session",
+    "publicProfile": "Shared profile"
+  }
+}

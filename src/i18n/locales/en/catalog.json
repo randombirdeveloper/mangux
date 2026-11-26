@@ -1,0 +1,64 @@
+{
+  "home": {
+    "featuredTitle": "Featured",
+    "continueTracking": "Continue tracking",
+    "trending": "Trending",
+    "popular": "Popular",
+    "categoryShelf": "{{category}} picks",
+    "prototypeBanner": "Local prototype catalog is active. Displayed titles are fictional sample entries."
+  },
+  "discover": {
+    "title": "Discover",
+    "filters": "Filters",
+    "activeFilters_one": "{{count}} active filter",
+    "activeFilters_other": "{{count}} active filters",
+    "categoryLabel": "Category",
+    "genreLabel": "Genre",
+    "yearLabel": "Year",
+    "allGenres": "All genres",
+    "allYears": "All years",
+    "sortLabel": "Sort by",
+    "sort": {
+      "popular": "Popular",
+      "trending": "Trending",
+      "releaseDate": "Release date",
+      "topRated": "Top rated"
+    },
+    "emptyTitle": "No titles match these filters",
+    "emptyDescription": "Try clearing your filters or add a title manually.",
+    "loadMore": "Load more"
+  },
+  "detail": {
+    "overview": "Overview",
+    "noOverview": "No permitted overview is available for this title.",
+    "sourceScore": "Source rating ({{provider}})",
+    "sourceVotes_one": "{{count}} vote",
+    "sourceVotes_other": "{{count}} votes",
+    "yourTracking": "Your tracking",
+    "addToList": "Add to list",
+    "editTracking": "Edit tracking",
+    "seasonsAndEpisodes": "Seasons & episodes",
+    "chapters": "Chapters",
+    "showSpoilers": "Show spoiler details",
+    "hideSpoilers": "Hide spoiler details",
+    "specialUnit": "Special",
+    "unreleasedUnit": "Unreleased",
+    "removedTitle": "Source metadata removed",
+    "removedDescription": "Provider metadata for this title was removed or expired. Your personal progress is preserved.",
+    "runtimeLabel": "Runtime",
+    "originLabel": "Origin",
+    "statusLabel": "Release status",
+    "providerLabel": "Source"
+  },
+  "card": {
+    "posterFallbackA11y": "No cover image available for {{title}}",
+    "openMediaA11y": "Open details for {{title}}",
+    "incrementA11y": "Increment progress for {{title}} by one",
+    "completeMovieA11y": "Mark {{title}} as watched",
+    "ratingA11y": "Source rating {{score}} out of {{scale}}"
+  },
+  "carousel": {
+    "regionLabel": "Featured media carousel",
+    "itemPosition": "{{title}}, {{index}} of {{total}}"
+  }
+}

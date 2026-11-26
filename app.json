@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "Mangux",
+    "slug": "mangux",
+    "version": "0.1.0",
+    "orientation": "default",
+    "scheme": "mangux",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.mangux.mobile",
+      "associatedDomains": [
+        "applinks:mangux.app"
+      ]
+    },
+    "android": {
+      "package": "app.mangux.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0F"
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "mangux.app",
+              "pathPrefix": "/u/"
+            },
+            {
+              "scheme": "https",
+              "host": "mangux.app",
+              "pathPrefix": "/media/"
+            },
+            {
+              "scheme": "https",
+              "host": "mangux.app",
+              "pathPrefix": "/auth/callback"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-localization"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "publicProfileBaseUrl": "https://mangux.app"
+    }
+  }
+}

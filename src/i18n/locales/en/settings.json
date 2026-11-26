@@ -1,0 +1,84 @@
+{
+  "title": "Settings",
+  "sections": {
+    "appearance": "Appearance",
+    "accessibility": "Accessibility",
+    "languageAndRegion": "Language & region",
+    "privacyAndData": "Privacy & data",
+    "account": "Account",
+    "about": "About & attributions"
+  },
+  "appearance": {
+    "modeLabel": "Theme mode",
+    "modes": {
+      "dark": "Dark",
+      "light": "Light",
+      "system": "System"
+    },
+    "darkSurfaceLabel": "Dark surface",
+    "lightSurfaceLabel": "Light surface",
+    "surfaces": {
+      "black": "Black",
+      "graphite": "Graphite",
+      "cloud": "Cloud",
+      "light": "Light"
+    },
+    "accentLabel": "Accent color",
+    "accents": {
+      "red": "Red",
+      "blue": "Blue",
+      "cyan": "Cyan",
+      "orange": "Orange"
+    }
+  },
+  "accessibility": {
+    "highContrastLabel": "High contrast",
+    "highContrastHint": "Increases contrast for text, borders, and highlights.",
+    "reduceMotionLabel": "Reduce motion",
+    "reduceMotionOptions": {
+      "system": "Follow system",
+      "on": "On",
+      "off": "Off"
+    },
+    "textScaleLabel": "Text size",
+    "textScaleOptions": {
+      "default": "Standard",
+      "large": "Large",
+      "extraLarge": "Extra large"
+    }
+  },
+  "language": {
+    "uiLanguageLabel": "Interface language",
+    "uiLanguages": {
+      "tr": "Türkçe",
+      "en": "English"
+    },
+    "contentLanguageLabel": "Title language",
+    "contentLanguages": {
+      "tr": "Turkish",
+      "en": "English",
+      "original": "Original title"
+    },
+    "discoveryRegionLabel": "Discovery region",
+    "regions": {
+      "TR": "Türkiye (TR)",
+      "US": "United States (US)",
+      "JP": "Japan (JP)",
+      "KR": "South Korea (KR)",
+      "GB": "United Kingdom (GB)"
+    }
+  },
+  "data": {
+    "exportTitle": "Export my data",
+    "exportDescription": "Prepare a JSON export of your progress, ratings, private notes, and permitted title references.",
+    "exportAction": "Start export",
+    "exportPending": "Export request has been queued and is processing.",
+    "exportReady": "Export is ready.",
+    "deleteAccountTitle": "Delete account",
+    "deleteAccountDescription": "Disables public profile access and starts removal of your personal records and local sensitive session data.",
+    "deleteAccountAction": "Delete my account",
+    "deleteConfirmTitle": "Confirm account deletion",
+    "deleteConfirmBody": "This action cannot be undone. Confirm to begin deleting your account.",
+    "deletePending": "Account deletion request has been recorded. You will be signed out as cleanup proceeds."
+  }
+}

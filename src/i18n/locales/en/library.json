@@ -1,0 +1,84 @@
+{
+  "title": "Lists",
+  "guestBanner": "Your records are stored on this device. Sign in with an account to sync across devices.",
+  "statuses": {
+    "all": "All",
+    "planned": "Planned",
+    "inProgress": "In progress",
+    "completed": "Completed",
+    "paused": "Paused",
+    "dropped": "Dropped"
+  },
+  "actions": {
+    "addManual": "Add manually",
+    "increment": "+1",
+    "markWatched": "Watched",
+    "undoMovie": "Undo watch",
+    "startRewatch": "Start rewatch",
+    "editEntry": "Edit",
+    "removeEntry": "Remove from list",
+    "resumeTracking": "Move to In progress",
+    "keepCurrentStatus": "Keep current status",
+    "markCompleted": "Mark completed",
+    "resolveConflict": "Resolve conflict"
+  },
+  "progress": {
+    "movieUnwatched": "Not watched yet",
+    "movieWatched_one": "Watched {{count}} time",
+    "movieWatched_other": "Watched {{count}} times",
+    "unitOfTotal": "{{completed}} / {{total}}",
+    "unitUnknownTotal": "{{completed}} / ?",
+    "chapterLabel": "Last position: {{label}}",
+    "volumeCount_one": "{{count}} volume",
+    "volumeCount_other": "{{count}} volumes",
+    "runLabel": "Run {{run}}"
+  },
+  "editor": {
+    "title": "Tracking editor",
+    "statusLabel": "Status",
+    "scoreLabel": "Score (0–10)",
+    "scoreUnrated": "Unrated",
+    "favoriteLabel": "Favorite",
+    "showcaseLabel": "Feature in showcase",
+    "privateNoteLabel": "Private note",
+    "privateNotePlaceholder": "Add a note visible only to you...",
+    "chapterModeLabel": "Progress mode",
+    "chapterCounterLabel": "Chapters read",
+    "chapterLabelInput": "Last chapter label (e.g. 14.5 or Extra)",
+    "volumeCounterLabel": "Volumes read",
+    "resumePromptTitle": "Resume tracking?",
+    "resumePromptBody": "This title is currently \"{{status}}\". Move it to \"In progress\" before recording progress?",
+    "completionSuggestionTitle": "Final known unit completed",
+    "completionSuggestionBody": "Would you like to update the status to \"Completed\"?",
+    "deleteConfirmTitle": "Remove entry?",
+    "deleteConfirmBody": "This title and its tracking history will be removed from your list."
+  },
+  "manual": {
+    "title": "Add title manually",
+    "subtitle": "Custom titles you add are private and visible only to you.",
+    "kindLabel": "Category",
+    "titleLabel": "Title",
+    "titlePlaceholder": "Enter title name",
+    "totalUnitsLabel": "Total episodes / chapters (optional)",
+    "totalUnitsPlaceholder": "Leave blank if unknown",
+    "runtimeLabel": "Runtime (minutes, optional)",
+    "runtimePlaceholder": "e.g. 120 or 24",
+    "saveButton": "Add custom entry"
+  },
+  "conflict": {
+    "title": "Sync conflict",
+    "description": "This field was also modified on another device. Choose which value to keep.",
+    "localValue": "Value on this device: {{value}}",
+    "serverValue": "Latest server value: {{value}}",
+    "keepLocal": "Keep local value",
+    "useServer": "Use server value"
+  },
+  "empty": {
+    "title": "Your list is empty",
+    "description": "Add a title from Discover or Search, or create a custom entry manually.",
+    "filteredTitle": "No entries match this filter",
+    "filteredDescription": "Try selecting another status or category."
+  },
+  "pendingOutbox_one": "{{count}} change waiting to sync",
+  "pendingOutbox_other": "{{count}} changes waiting to sync"
+}

@@ -1,0 +1,84 @@
+{
+  "title": "Listeler",
+  "guestBanner": "Kayıtların bu cihazda saklanıyor. Hesapla giriş yaparak cihazlar arasında senkronize edebilirsin.",
+  "statuses": {
+    "all": "Tümü",
+    "planned": "Planlanan",
+    "inProgress": "Devam eden",
+    "completed": "Tamamlandı",
+    "paused": "Duraklatıldı",
+    "dropped": "Bırakıldı"
+  },
+  "actions": {
+    "addManual": "Elle ekle",
+    "increment": "+1",
+    "markWatched": "İzlendi",
+    "undoMovie": "İzlemeyi geri al",
+    "startRewatch": "Yeniden izle",
+    "editEntry": "Düzenle",
+    "removeEntry": "Listeden kaldır",
+    "resumeTracking": "Devam etmeye geçir",
+    "keepCurrentStatus": "Mevcut durumu koru",
+    "markCompleted": "Tamamlandı yap",
+    "resolveConflict": "Çakışmayı çöz"
+  },
+  "progress": {
+    "movieUnwatched": "Henüz izlenmedi",
+    "movieWatched_one": "{{count}} kez izlendi",
+    "movieWatched_other": "{{count}} kez izlendi",
+    "unitOfTotal": "{{completed}} / {{total}}",
+    "unitUnknownTotal": "{{completed}} / ?",
+    "chapterLabel": "Son konum: {{label}}",
+    "volumeCount_one": "{{count}} cilt",
+    "volumeCount_other": "{{count}} cilt",
+    "runLabel": "Tur {{run}}"
+  },
+  "editor": {
+    "title": "Takip düzenleyici",
+    "statusLabel": "Durum",
+    "scoreLabel": "Puan (0–10)",
+    "scoreUnrated": "Puansız",
+    "favoriteLabel": "Favori",
+    "showcaseLabel": "Vitrinde göster",
+    "privateNoteLabel": "Özel not",
+    "privateNotePlaceholder": "Sadece senin görebileceğin bir not ekle...",
+    "chapterModeLabel": "İlerleme kipi",
+    "chapterCounterLabel": "Okunan chapter sayısı",
+    "chapterLabelInput": "Son chapter etiketi (ör. 14.5 veya Ek Bölüm)",
+    "volumeCounterLabel": "Okunan cilt sayısı",
+    "resumePromptTitle": "Takibe devam edilsin mi?",
+    "resumePromptBody": "Bu eser şu anda \"{{status}}\" durumunda. İlerleme eklemeden önce durumu \"Devam eden\" yapalım mı?",
+    "completionSuggestionTitle": "Son bilinen birim tamamlandı",
+    "completionSuggestionBody": "Eserin durumunu \"Tamamlandı\" olarak güncellemek ister misin?",
+    "deleteConfirmTitle": "Kayıt silinsin mi?",
+    "deleteConfirmBody": "Bu eser ve takip geçmişi listenden kaldırılacak."
+  },
+  "manual": {
+    "title": "Elle eser ekle",
+    "subtitle": "Katalogda olmayan veya özel takip etmek istediğin eserler yalnızca sana görünür.",
+    "kindLabel": "Kategori",
+    "titleLabel": "Başlık",
+    "titlePlaceholder": "Eser adını gir",
+    "totalUnitsLabel": "Toplam bölüm / chapter (isteğe bağlı)",
+    "totalUnitsPlaceholder": "Bilinmiyorsa boş bırak",
+    "runtimeLabel": "Süre (dakika, isteğe bağlı)",
+    "runtimePlaceholder": "Örn. 120 veya 24",
+    "saveButton": "Özel kayıt ekle"
+  },
+  "conflict": {
+    "title": "Senkronizasyon çakışması",
+    "description": "Bu alan başka bir cihazda da değiştirildi. Hangi değeri korumak istediğini seç.",
+    "localValue": "Bu cihazdaki değer: {{value}}",
+    "serverValue": "Sunucudaki güncel değer: {{value}}",
+    "keepLocal": "Yerel değeri koru",
+    "useServer": "Sunucu değerini al"
+  },
+  "empty": {
+    "title": "Listen henüz boş",
+    "description": "Keşfet veya Ara üzerinden bir eser ekle ya da kendi kaydını elle oluştur.",
+    "filteredTitle": "Bu süzgeçte kayıt yok",
+    "filteredDescription": "Farklı bir durum veya kategori seçebilirsin."
+  },
+  "pendingOutbox_one": "{{count}} değişiklik senkronizasyon bekliyor",
+  "pendingOutbox_other": "{{count}} değişiklik senkronizasyon bekliyor"
+}

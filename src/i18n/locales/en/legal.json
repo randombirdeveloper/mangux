@@ -1,0 +1,7 @@
+{
+  "privacyTitle": "Privacy summary",
+  "privacyBody": "Private notes, email addresses, internal user IDs, pending outbox events, and manually added entries are never included in public profiles.",
+  "termsTitle": "Terms of use",
+  "termsBody": "Mangux helps you manage your personal tracking list; third-party catalog metadata remains subject to each provider's terms.",
+  "publicProfileIndexingNotice": "Public web profiles are excluded from search engine indexing (noindex)."
+}

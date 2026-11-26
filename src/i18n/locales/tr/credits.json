@@ -1,0 +1,16 @@
+{
+  "title": "Kaynaklar ve atıflar",
+  "intro": "Mangux, katalog verilerini izinli sağlayıcı politikalarına uygun olarak gösterir.",
+  "tmdb": {
+    "name": "TMDB",
+    "notice": "Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış veya sertifikalandırılmamıştır."
+  },
+  "prototype": {
+    "name": "Mangux Prototip Kataloğu",
+    "notice": "Yerel geliştirme ve doğrulama için beş kategoride kurgusal örnek veriler kullanılır."
+  },
+  "manual": {
+    "name": "Kullanıcı tarafından eklenen kayıtlar",
+    "notice": "Elle eklenen eserler yalnızca ilgili kullanıcıya aittir ve herkese açık profillerde paylaşılmaz."
+  }
+}

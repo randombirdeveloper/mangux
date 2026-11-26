@@ -1,0 +1,18 @@
+{
+  "title": "Ara",
+  "placeholder": "Film, dizi, anime, manga veya dış kimlik ara...",
+  "inputA11y": "Katalog arama alanı",
+  "minQueryHint": "Aramaya başlamak için en az 2 karakter veya geçerli bir dış kimlik gir.",
+  "resultsCount_one": "{{count}} sonuç bulundu",
+  "resultsCount_other": "{{count}} sonuç bulundu",
+  "emptyTitle": "\"{{query}}\" için sonuç bulunamadı",
+  "emptyDescription": "Yazımı kontrol edebilir, kategoriyi değiştirebilir veya eseri elle listene ekleyebilirsin.",
+  "partialTitle": "Kısmi sonuçlar",
+  "partialDescription": "Bazı katalog kaynaklarına ulaşılamadı. Mevcut sonuçlar listeleniyor.",
+  "offlineTitle": "Çevrimdışı arama",
+  "offlineDescription": "İnternet bağlantısı olmadan yalnızca yerel kayıtlar aranabilir.",
+  "errorTitle": "Arama tamamlanamadı",
+  "manualAddCta": "Eseri elle ekle",
+  "recentSearches": "Son aramalar",
+  "clearRecent": "Geçmişi temizle"
+}

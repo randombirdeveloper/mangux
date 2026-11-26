@@ -1,0 +1,304 @@
+import type { Href } from 'expo-router';
+import { z } from 'zod';
+
+import {
+  authCallbackParamsSchema,
+  sanitizeInternalReturnRoute,
+} from '@/features/auth';
+import type { DiscoverCategoryFilter } from '@/features/discover';
+import { normalizeHandle, validateHandle } from '@/features/profile';
+import { appConfig } from '@/lib/config';
+import {
+  discoverSortSchema,
+  primaryMediaKindSchema,
+  type DiscoverSort,
+} from '@/types';
+
+const MEDIA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+const MAX_RETURN_TO_LENGTH = 256;
+const MAX_MANUAL_TITLE_LENGTH = 200;
+
+export function firstParam(value: string | string[] | undefined): string | undefined {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value[0];
+  }
+  return undefined;
+}
+
+export const mediaIdParamSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(MEDIA_ID_PATTERN)
+  .refine((value) => !value.includes('..'));
+
+export const handleParamSchema = z
+  .string()
+  .transform((value) => normalizeHandle(value))
+  .refine((normalized) => validateHandle(normalized).valid);
+
+export const discoverCategoryParamSchema: z.ZodType<DiscoverCategoryFilter> = z.union([
+  z.literal('all'),
+  primaryMediaKindSchema,
+]);
+
+export const discoverParamsSchema = z.object({
+  category: discoverCategoryParamSchema.optional(),
+  sort: discoverSortSchema.optional(),
+});
+
+const libraryBooleanStringSchema = z.union([
+  z.boolean(),
+  z.enum(['1', 'true', '0', 'false']).transform((value) => value === '1' || value === 'true'),
+]);
+
+export const libraryParamsSchema = z.object({
+  openManualAdd: libraryBooleanStringSchema.optional(),
+  manualTitle: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_MANUAL_TITLE_LENGTH)
+    .refine((value) => !CONTROL_CHAR_PATTERN.test(value))
+    .optional(),
+});
+
+export const returnToParamSchema = z
+  .string()
+  .refine((value) => !CONTROL_CHAR_PATTERN.test(value) && !value.includes('\\'))
+  .transform((value) => sanitizeInternalReturnRoute(value))
+  .refine(
+    (value): value is string =>
+      value !== null && value.length <= MAX_RETURN_TO_LENGTH,
+  );
+
+export const authCallbackRouteParamsSchema = authCallbackParamsSchema.transform((parsed) => {
+  const sanitizedReturnTo =
+    parsed.returnTo !== undefined
+      ? returnToParamSchema.safeParse(parsed.returnTo)
+      : null;
+
+  return {
+    ...(parsed.type !== undefined ? { type: parsed.type } : {}),
+    ...(parsed.code !== undefined ? { code: parsed.code } : {}),
+    ...(parsed.token_hash !== undefined ? { token_hash: parsed.token_hash } : {}),
+    ...(parsed.access_token !== undefined ? { access_token: parsed.access_token } : {}),
+    ...(parsed.refresh_token !== undefined ? { refresh_token: parsed.refresh_token } : {}),
+    ...(parsed.error !== undefined ? { error: parsed.error } : {}),
+    ...(parsed.error_code !== undefined ? { error_code: parsed.error_code } : {}),
+    ...(parsed.error_description !== undefined
+      ? { error_description: parsed.error_description }
+      : {}),
+    ...(sanitizedReturnTo !== null && sanitizedReturnTo.success
+      ? { returnTo: sanitizedReturnTo.data }
+      : {}),
+  };
+});
+
+export const resetPasswordModeSchema = z.enum(['request', 'update']);
+export type ResetPasswordMode = z.infer<typeof resetPasswordModeSchema>;
+
+export const resetPasswordParamsSchema = z.object({
+  mode: resetPasswordModeSchema.optional(),
+});
+
+export function parseMediaIdParam(raw: string | string[] | undefined): string | null {
+  const candidate = firstParam(raw);
+  if (candidate === undefined) {
+    return null;
+  }
+  const parsed = mediaIdParamSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseHandleParam(raw: string | string[] | undefined): string | null {
+  const candidate = firstParam(raw);
+  if (candidate === undefined) {
+    return null;
+  }
+  const parsed = handleParamSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export interface ParsedDiscoverRouteParams {
+  readonly category?: DiscoverCategoryFilter;
+  readonly sort?: DiscoverSort;
+}
+
+export function parseDiscoverRouteParams(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): ParsedDiscoverRouteParams {
+  const categoryCandidate = firstParam(raw.category);
+  const sortCandidate = firstParam(raw.sort);
+  const parsedCategory =
+    categoryCandidate !== undefined
+      ? discoverCategoryParamSchema.safeParse(categoryCandidate)
+      : null;
+  const parsedSort =
+    sortCandidate !== undefined ? discoverSortSchema.safeParse(sortCandidate) : null;
+
+  return {
+    ...(parsedCategory !== null && parsedCategory.success
+      ? { category: parsedCategory.data }
+      : {}),
+    ...(parsedSort !== null && parsedSort.success ? { sort: parsedSort.data } : {}),
+  };
+}
+
+export interface ParsedLibraryRouteParams {
+  readonly openManualAdd: boolean;
+  readonly manualTitle?: string;
+}
+
+export function parseLibraryRouteParams(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): ParsedLibraryRouteParams {
+  const rawOpen = firstParam(raw.openManualAdd);
+  const rawTitle = firstParam(raw.manualTitle);
+
+  const parsedOpen =
+    rawOpen !== undefined ? libraryBooleanStringSchema.safeParse(rawOpen) : null;
+  const parsedTitle =
+    rawTitle !== undefined
+      ? libraryParamsSchema.shape.manualTitle.safeParse(rawTitle)
+      : null;
+
+  return {
+    openManualAdd: parsedOpen !== null && parsedOpen.success ? parsedOpen.data : false,
+    ...(parsedTitle !== null && parsedTitle.success && parsedTitle.data !== undefined
+      ? { manualTitle: parsedTitle.data }
+      : {}),
+  };
+}
+
+export function parseReturnToParam(
+  raw: string | string[] | undefined,
+): string | undefined {
+  const candidate = firstParam(raw);
+  if (candidate === undefined) {
+    return undefined;
+  }
+  const parsed = returnToParamSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function parseAuthCallbackRouteParams(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): Record<string, string | undefined> {
+  const extracted: Record<string, string | undefined> = {
+    type: firstParam(raw.type),
+    code: firstParam(raw.code),
+    token_hash: firstParam(raw.token_hash),
+    access_token: firstParam(raw.access_token),
+    refresh_token: firstParam(raw.refresh_token),
+    error: firstParam(raw.error),
+    error_code: firstParam(raw.error_code),
+    error_description: firstParam(raw.error_description),
+    returnTo: firstParam(raw.returnTo),
+  };
+
+  const parsed = authCallbackRouteParamsSchema.safeParse(extracted);
+  if (!parsed.success) {
+    return {};
+  }
+  return parsed.data;
+}
+
+export function parseResetPasswordRouteParams(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): { readonly mode: ResetPasswordMode } {
+  const modeCandidate = firstParam(raw.mode);
+  const parsed = resetPasswordParamsSchema.safeParse({
+    ...(modeCandidate !== undefined ? { mode: modeCandidate } : {}),
+  });
+  return {
+    mode: parsed.success && parsed.data.mode !== undefined ? parsed.data.mode : 'request',
+  };
+}
+
+function decodeSegmentSafely(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSafeReturnHref(rawReturnTo: string | null | undefined): Href {
+  if (rawReturnTo === null || rawReturnTo === undefined) {
+    return '/';
+  }
+  const parsedReturnTo = returnToParamSchema.safeParse(rawReturnTo);
+  if (!parsedReturnTo.success) {
+    return '/';
+  }
+
+  const sanitized = parsedReturnTo.data;
+  const pathOnly = sanitized.split('?')[0]?.split('#')[0] ?? '/';
+  const normalizedPath = pathOnly.length > 1 ? pathOnly.replace(/\/+$/, '') : pathOnly;
+
+  switch (normalizedPath) {
+    case '/':
+    case '/(tabs)':
+    case '/(tabs)/index':
+      return '/';
+    case '/discover':
+    case '/(tabs)/discover':
+      return '/discover';
+    case '/search':
+    case '/(tabs)/search':
+      return '/search';
+    case '/library':
+    case '/(tabs)/library':
+      return '/library';
+    case '/profile':
+    case '/(tabs)/profile':
+      return '/profile';
+    case '/profile/settings':
+      return '/profile/settings';
+    case '/profile/statistics':
+      return '/profile/statistics';
+    default:
+      break;
+  }
+
+  if (normalizedPath.startsWith('/media/')) {
+    const rawIdSegment = normalizedPath.slice('/media/'.length);
+    if (!rawIdSegment.includes('/')) {
+      const decodedId = decodeSegmentSafely(rawIdSegment);
+      const validId = decodedId !== null ? parseMediaIdParam(decodedId) : null;
+      if (validId !== null) {
+        return { pathname: '/media/[id]', params: { id: validId } };
+      }
+    }
+    return '/';
+  }
+
+  if (normalizedPath.startsWith('/u/')) {
+    const rawHandleSegment = normalizedPath.slice('/u/'.length);
+    if (!rawHandleSegment.includes('/')) {
+      const decodedHandle = decodeSegmentSafely(rawHandleSegment);
+      const validHandle = decodedHandle !== null ? parseHandleParam(decodedHandle) : null;
+      if (validHandle !== null) {
+        return { pathname: '/u/[handle]', params: { handle: validHandle } };
+      }
+    }
+    return '/';
+  }
+
+  return '/';
+}
+
+export function buildAuthCallbackRedirectUrl(returnTo?: string): string {
+  const baseUrl = `${appConfig.publicProfileBaseUrl}/auth/callback`;
+  const safeReturnTo = returnTo !== undefined ? parseReturnToParam(returnTo) : undefined;
+  if (safeReturnTo === undefined) {
+    return baseUrl;
+  }
+  return `${baseUrl}?returnTo=${encodeURIComponent(safeReturnTo)}`;
+}

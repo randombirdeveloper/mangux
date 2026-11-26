@@ -1,0 +1,17 @@
+{
+  "network": "Ağ bağlantısı kurulamadı. Bağlantını kontrol edip tekrar dene.",
+  "timeout": "İstek zaman aşımına uğradı. Lütfen tekrar dene.",
+  "aborted": "İstek iptal edildi.",
+  "rateLimited": "Çok fazla istek gönderildi. Kısa bir süre sonra tekrar dene.",
+  "rateLimitedWithRetry": "Çok fazla istek gönderildi. Yaklaşık {{seconds}} saniye sonra tekrar dene.",
+  "unauthorized": "Bu işlem için oturum açman gerekiyor.",
+  "reauthRequired": "Oturumunun süresi doldu. Devam etmek için tekrar giriş yap.",
+  "notFound": "Aradığın içerik bulunamadı.",
+  "conflict": "Kayıt başka bir cihazda güncellenmiş. Seçimini doğrulaman gerekiyor.",
+  "validation": "Girdiğin bilgileri kontrol et.",
+  "providerDisabled": "Bu katalog kaynağı şu anda kapalı.",
+  "unsupportedOperation": "Bu işlem seçili kaynak tarafından desteklenmiyor.",
+  "storage": "Yerel depolama işlemi tamamlanamadı. Değişiklik kaydedilmedi.",
+  "saveFailed": "Değişiklik kaydedilemedi. Girdilerin korundu, tekrar deneyebilirsin.",
+  "unknown": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene."
+}

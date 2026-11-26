@@ -1,0 +1,19 @@
+{
+  "title": "İstatistikler",
+  "overviewHeading": "Özet",
+  "watchTime": "Toplam izleme süresi",
+  "estimatedWatchTime": "Tahmini süre payı: {{duration}}",
+  "runtimeCoverage": "Süre kapsamı: %{{percent}}",
+  "completedMovies": "Tamamlanan film",
+  "completedEpisodes": "Tamamlanan bölüm",
+  "chaptersRead": "Okunan chapter",
+  "volumesRead": "Okunan cilt",
+  "averageScore": "Ortalama puan",
+  "noScoreYet": "Henüz puan yok",
+  "byCategory": "Kategori dağılımı",
+  "pendingChangesNotice_one": "Özet, senkronizasyon bekleyen {{count}} yerel değişikliği içeriyor.",
+  "pendingChangesNotice_other": "Özet, senkronizasyon bekleyen {{count}} yerel değişikliği içeriyor.",
+  "unknownRuntimeNote": "Süresi bilinmeyen bölüm ve filmler adede eklenir ancak toplam dakikayı artırmaz.",
+  "readingTimeNote": "Chapter sayıları ayrı tutulur ve dakikaya çevrilmez.",
+  "viewFullStats": "Ayrıntılı istatistikler"
+}

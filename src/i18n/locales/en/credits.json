@@ -1,0 +1,16 @@
+{
+  "title": "Sources & attributions",
+  "intro": "Mangux displays catalog metadata in accordance with each provider's permitted usage policy.",
+  "tmdb": {
+    "name": "TMDB",
+    "notice": "This product uses the TMDB API but is not endorsed or certified by TMDB."
+  },
+  "prototype": {
+    "name": "Mangux Prototype Catalog",
+    "notice": "Fictional sample data across all five categories is used for local development and verification."
+  },
+  "manual": {
+    "name": "User-added custom entries",
+    "notice": "Manually added titles belong exclusively to their owner and are never included in public profiles."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "title": "Search",
+  "placeholder": "Search movies, series, anime, manga, or external ID...",
+  "inputA11y": "Catalog search input",
+  "minQueryHint": "Enter at least 2 characters or a supported external ID to search.",
+  "resultsCount_one": "{{count}} result found",
+  "resultsCount_other": "{{count}} results found",
+  "emptyTitle": "No results for \"{{query}}\"",
+  "emptyDescription": "Check the spelling, try another category, or add the title manually to your list.",
+  "partialTitle": "Partial results",
+  "partialDescription": "Some catalog sources could not be reached. Showing available results.",
+  "offlineTitle": "Offline search",
+  "offlineDescription": "Only local records can be searched while offline.",
+  "errorTitle": "Search failed",
+  "manualAddCta": "Add title manually",
+  "recentSearches": "Recent searches",
+  "clearRecent": "Clear history"
+}

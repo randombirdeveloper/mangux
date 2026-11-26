@@ -1,0 +1,84 @@
+{
+  "title": "Ayarlar",
+  "sections": {
+    "appearance": "Görünüm",
+    "accessibility": "Erişilebilirlik",
+    "languageAndRegion": "Dil ve bölge",
+    "privacyAndData": "Gizlilik ve veri",
+    "account": "Hesap",
+    "about": "Hakkında ve kaynaklar"
+  },
+  "appearance": {
+    "modeLabel": "Tema modu",
+    "modes": {
+      "dark": "Koyu",
+      "light": "Açık",
+      "system": "Sistem"
+    },
+    "darkSurfaceLabel": "Koyu zemin",
+    "lightSurfaceLabel": "Açık zemin",
+    "surfaces": {
+      "black": "Siyah",
+      "graphite": "Grafit",
+      "cloud": "Bulut",
+      "light": "Açık"
+    },
+    "accentLabel": "Vurgu rengi",
+    "accents": {
+      "red": "Kırmızı",
+      "blue": "Mavi",
+      "cyan": "Camgöbeği",
+      "orange": "Turuncu"
+    }
+  },
+  "accessibility": {
+    "highContrastLabel": "Yüksek kontrast",
+    "highContrastHint": "Metin, kenarlık ve vurgu kontrastını artırır.",
+    "reduceMotionLabel": "Azaltılmış hareket",
+    "reduceMotionOptions": {
+      "system": "Sistem ayarını izle",
+      "on": "Açık",
+      "off": "Kapalı"
+    },
+    "textScaleLabel": "Metin boyutu",
+    "textScaleOptions": {
+      "default": "Standart",
+      "large": "Büyük",
+      "extraLarge": "Çok büyük"
+    }
+  },
+  "language": {
+    "uiLanguageLabel": "Arayüz dili",
+    "uiLanguages": {
+      "tr": "Türkçe",
+      "en": "English"
+    },
+    "contentLanguageLabel": "Eser başlık dili",
+    "contentLanguages": {
+      "tr": "Türkçe",
+      "en": "İngilizce",
+      "original": "Özgün başlık"
+    },
+    "discoveryRegionLabel": "Keşif bölgesi",
+    "regions": {
+      "TR": "Türkiye (TR)",
+      "US": "Amerika Birleşik Devletleri (US)",
+      "JP": "Japonya (JP)",
+      "KR": "Güney Kore (KR)",
+      "GB": "Birleşik Krallık (GB)"
+    }
+  },
+  "data": {
+    "exportTitle": "Verilerimi dışa aktar",
+    "exportDescription": "İlerlemen, puanların, özel notların ve izinli eser referansların JSON dosyası olarak hazırlanır.",
+    "exportAction": "Dışa aktarmayı başlat",
+    "exportPending": "Dışa aktarma isteği oluşturuldu ve işleniyor.",
+    "exportReady": "Dışa aktarma hazır.",
+    "deleteAccountTitle": "Hesabı sil",
+    "deleteAccountDescription": "Profil erişimi kapatılır, kişisel kayıtların ve yerel hassas oturum verilerin temizlenir.",
+    "deleteAccountAction": "Hesabımı sil",
+    "deleteConfirmTitle": "Hesabı silmeyi onayla",
+    "deleteConfirmBody": "Bu işlem geri alınamaz. Devam etmek için silme işlemini onayla.",
+    "deletePending": "Hesap silme isteği kaydedildi. İşlem tamamlandığında çıkış yapılacaktır."
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Statistics",
+  "overviewHeading": "Summary",
+  "watchTime": "Total watch time",
+  "estimatedWatchTime": "Estimated portion: {{duration}}",
+  "runtimeCoverage": "Runtime coverage: {{percent}}%",
+  "completedMovies": "Movies completed",
+  "completedEpisodes": "Episodes completed",
+  "chaptersRead": "Chapters read",
+  "volumesRead": "Volumes read",
+  "averageScore": "Average score",
+  "noScoreYet": "No scores yet",
+  "byCategory": "By category",
+  "pendingChangesNotice_one": "Summary includes {{count}} local change waiting to sync.",
+  "pendingChangesNotice_other": "Summary includes {{count}} local changes waiting to sync.",
+  "unknownRuntimeNote": "Episodes and movies without known runtime are counted in totals without adding minutes.",
+  "readingTimeNote": "Chapter counts are tracked separately and are not converted into estimated minutes.",
+  "viewFullStats": "View detailed stats"
+}

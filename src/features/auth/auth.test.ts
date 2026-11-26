@@ -51,9 +51,25 @@ jest.mock('expo-router', () => ({
   })),
 }));
 
-import { SqliteLibraryRepository } from '@/features/library';
+const mockDefaultGuestMergeAdapterState: { current: unknown } = { current: null };
+
+jest.mock('@/features/library', () => {
+  const actual: Record<string, unknown> = jest.requireActual('@/features/library');
+  return {
+    ...actual,
+    createDefaultGuestMergeRemoteAdapter: () => mockDefaultGuestMergeAdapterState.current,
+  };
+});
+
+import {
+  SqliteLibraryRepository,
+  executeGuestMerge,
+  type GuestMergeCommitPayload,
+  type GuestMergeRemoteAdapter,
+} from '@/features/library';
+import type { AppConfig } from '@/lib/config';
 import { createAppQueryClient } from '@/lib/query';
-import { MemorySqliteDriver } from '@/lib/storage';
+import { MemorySqliteDriver, createUuid, isValidUuid } from '@/lib/storage';
 import { RememberMeStorageAdapter, type SecureStoreDriver } from '@/lib/supabase';
 
 import {
@@ -61,6 +77,7 @@ import {
   parseAuthCallbackUrl,
   sanitizeInternalReturnRoute,
 } from './callback';
+import { resolveGuestMergeAdapter } from './guest-merge-modal';
 import { classifyAuthError, type AuthActionResult, type VerifyCallbackOutcome } from './repository';
 import { useAuthStore } from './store';
 import { LocalPrototypeAuthRepository } from './supabase-auth-repository';
@@ -463,6 +480,133 @@ describe('Auth module', () => {
 
       expect(classifyAuthError(new Error('Failed to fetch')).kind).toBe('network');
       expect(classifyAuthError(new Error('refresh_token_not_found')).kind).toBe('reauthRequired');
+    });
+  });
+
+  describe('Guest merge adapter resolution and UUID batch IDs', () => {
+    beforeEach(() => {
+      mockDefaultGuestMergeAdapterState.current = null;
+    });
+
+    it('returns explicit adapter when provided regardless of appEnv or catalogMode', () => {
+      const explicitAdapter: GuestMergeRemoteAdapter = {
+        async commitBatch(payload: GuestMergeCommitPayload) {
+          return {
+            status: 'committed',
+            batchId: payload.batchId,
+            alreadyApplied: false,
+            committedEntries: payload.entries,
+            committedUnits: payload.unitProgress,
+            committedManualMedia: payload.manualMedia,
+          };
+        },
+      };
+
+      const resolved = resolveGuestMergeAdapter(explicitAdapter, {
+        catalogMode: 'remote',
+        appEnv: 'production',
+      });
+      expect(resolved).toBe(explicitAdapter);
+    });
+
+    it('returns default Supabase guest merge adapter when available even in production or remote mode', () => {
+      const supabaseAdapter: GuestMergeRemoteAdapter = {
+        async commitBatch(payload: GuestMergeCommitPayload) {
+          return {
+            status: 'committed',
+            batchId: payload.batchId,
+            alreadyApplied: false,
+            committedEntries: payload.entries,
+            committedUnits: payload.unitProgress,
+            committedManualMedia: payload.manualMedia,
+          };
+        },
+      };
+      mockDefaultGuestMergeAdapterState.current = supabaseAdapter;
+
+      const resolved = resolveGuestMergeAdapter(undefined, {
+        catalogMode: 'remote',
+        appEnv: 'production',
+      });
+      expect(resolved).toBe(supabaseAdapter);
+    });
+
+    it('uses local prototype merge adapter only in prototype + development without Supabase', async () => {
+      const batchId = createUuid();
+      expect(isValidUuid(batchId)).toBe(true);
+
+      const adapter = resolveGuestMergeAdapter(undefined, {
+        catalogMode: 'prototype',
+        appEnv: 'development',
+      });
+      const result = await adapter.commitBatch({
+        accountScopeId: 'user:user-a',
+        batchId,
+        entries: [],
+        unitProgress: [],
+        manualMedia: [],
+      });
+
+      expect(result).toEqual({
+        status: 'committed',
+        batchId,
+        alreadyApplied: false,
+        committedEntries: [],
+        committedUnits: [],
+        committedManualMedia: [],
+      });
+    });
+
+    it('returns failing adapter and preserves guest data in staging, production, or remote mode without Supabase', async () => {
+      const nonPrototypeConfigs: readonly Pick<AppConfig, 'catalogMode' | 'appEnv'>[] = [
+        { catalogMode: 'prototype', appEnv: 'staging' },
+        { catalogMode: 'prototype', appEnv: 'production' },
+        { catalogMode: 'remote', appEnv: 'development' },
+        { catalogMode: 'remote', appEnv: 'production' },
+      ];
+
+      for (const config of nonPrototypeConfigs) {
+        const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+        await libraryRepo.initialize();
+        await libraryRepo.addOrGetEntry({
+          scopeId: 'guest',
+          media: {
+            mediaId: 'guest-anime-1',
+            mediaKind: 'anime',
+            trackingFormat: 'episode',
+            title: 'Guest Anime',
+            posterUrl: null,
+            totalUnits: 12,
+            releaseStatus: 'completed',
+            runtimeMinutes: 24,
+            isManual: false,
+          },
+        });
+
+        const adapter = resolveGuestMergeAdapter(undefined, config);
+        const batchId = createUuid();
+        expect(isValidUuid(batchId)).toBe(true);
+
+        const outcome = await executeGuestMerge(
+          libraryRepo,
+          'user:user-a',
+          batchId,
+          { conflictChoices: {}, includeManualMediaIds: [] },
+          adapter,
+        );
+
+        expect(outcome).toEqual({
+          status: 'failed',
+          error: {
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          },
+          guestPreserved: true,
+        });
+        expect(await libraryRepo.listEntries('guest')).toHaveLength(1);
+        expect(await libraryRepo.listEntries('user:user-a')).toHaveLength(0);
+      }
     });
   });
 });

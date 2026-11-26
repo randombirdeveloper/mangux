@@ -12,6 +12,7 @@
   "providerDisabled": "This catalog provider is currently disabled.",
   "unsupportedOperation": "This operation is not supported by the selected provider.",
   "storage": "Local storage operation failed. Your change was not saved.",
+  "storageInitTitle": "Local database unavailable",
   "saveFailed": "Could not save your changes. Your input was preserved so you can try again.",
   "unknown": "An unexpected error occurred. Please try again."
 }

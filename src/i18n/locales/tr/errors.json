@@ -12,6 +12,7 @@
   "providerDisabled": "Bu katalog kaynağı şu anda kapalı.",
   "unsupportedOperation": "Bu işlem seçili kaynak tarafından desteklenmiyor.",
   "storage": "Yerel depolama işlemi tamamlanamadı. Değişiklik kaydedilmedi.",
+  "storageInitTitle": "Yerel veritabanı açılamadı",
   "saveFailed": "Değişiklik kaydedilemedi. Girdilerin korundu, tekrar deneyebilirsin.",
   "unknown": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene."
 }

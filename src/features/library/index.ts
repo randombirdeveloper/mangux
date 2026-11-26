@@ -121,3 +121,44 @@ export { TrackingEditorSheet } from './tracking-editor-sheet';
 export type { TrackingEditorSheetProps } from './tracking-editor-sheet';
 export { LibraryScreen } from './library-screen';
 export type { LibraryScreenProps } from './library-screen';
+export {
+  SupabaseOutboxSyncAdapter,
+  createDefaultOutboxSyncAdapter,
+} from './supabase-outbox-adapter';
+export type {
+  SupabaseOutboxQueryResponse,
+  SupabaseOutboxRpcClient,
+} from './supabase-outbox-adapter';
+export {
+  SupabaseGuestMergeAdapter,
+  createDefaultGuestMergeRemoteAdapter,
+} from './supabase-guest-merge-adapter';
+export type {
+  SupabaseGuestMergeRpcClient,
+  SupabaseGuestMergeRpcResponse,
+} from './supabase-guest-merge-adapter';
+export {
+  SupabaseLibraryPullAdapter,
+  createDefaultLibraryPullAdapter,
+  pullAccountSnapshot,
+} from './supabase-library-pull';
+export type {
+  LibraryPullAdapter,
+  LibraryPullResult,
+  PullAccountSnapshotResult,
+  SupabaseLibraryPullClient,
+  SupabasePullQuery,
+  SupabasePullQueryResponse,
+} from './supabase-library-pull';
+export {
+  LibrarySyncOrchestrator,
+  computeSyncBackoffMs,
+} from './sync-orchestrator';
+export type {
+  ComputeSyncBackoffOptions,
+  LibrarySyncOrchestratorOptions,
+  SyncCycleResult,
+  SyncTriggerOptions,
+} from './sync-orchestrator';
+export { useLibrarySync } from './use-library-sync';
+export type { UseLibrarySyncOptions } from './use-library-sync';

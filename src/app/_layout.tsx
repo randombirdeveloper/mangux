@@ -1,17 +1,19 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { StorageErrorBanner } from '@/components/storage-error-banner';
 import {
   AuthRepositoryProvider,
   GuestMergeModal,
   getDefaultAuthRepository,
   useAuth,
   useAuthLifecycle,
+  useAuthStore,
 } from '@/features/auth';
 import {
   CatalogRepositoryProvider,
@@ -21,6 +23,7 @@ import {
   LibraryRepositoryProvider,
   SqliteLibraryRepository,
   setDefaultLibraryRepository,
+  useLibrarySync,
   type LibraryRepository,
 } from '@/features/library';
 import {
@@ -28,79 +31,33 @@ import {
   getDefaultProfileRepository,
 } from '@/features/profile';
 import { ensureI18nInitialized, initI18n } from '@/i18n';
+import { startNetworkMonitoring, stopNetworkMonitoring } from '@/lib/network';
 import { appQueryClient } from '@/lib/query';
 import {
-  ExpoSqliteDriver,
+  DeferredNativeSqliteDriver,
   MemorySqliteDriver,
-  type SqlValue,
   type SqliteDriver,
-  type SqliteRunResult,
+  type StorageHealthState,
 } from '@/lib/storage';
 import { ThemeProvider, useTheme } from '@/theme';
+import type { AppError } from '@/types';
 
 import { resolveSafeReturnHref } from './route-params';
 
 ensureI18nInitialized();
 
-class DeferredNativeSqliteDriver implements SqliteDriver {
-  private readonly databaseName: string;
-  private driverPromise: Promise<SqliteDriver> | null = null;
-
-  constructor(databaseName: string) {
-    this.databaseName = databaseName;
-  }
-
-  private resolveDriver(): Promise<SqliteDriver> {
-    if (this.driverPromise === null) {
-      this.driverPromise = ExpoSqliteDriver.open(this.databaseName).catch(
-        () => new MemorySqliteDriver(),
-      );
-    }
-    return this.driverPromise;
-  }
-
-  async exec(sql: string): Promise<void> {
-    const driver = await this.resolveDriver();
-    await driver.exec(sql);
-  }
-
-  async run(sql: string, params?: readonly SqlValue[]): Promise<SqliteRunResult> {
-    const driver = await this.resolveDriver();
-    return driver.run(sql, params);
-  }
-
-  async getFirst(sql: string, params?: readonly SqlValue[]): Promise<unknown | null> {
-    const driver = await this.resolveDriver();
-    return driver.getFirst(sql, params);
-  }
-
-  async getAll(sql: string, params?: readonly SqlValue[]): Promise<readonly unknown[]> {
-    const driver = await this.resolveDriver();
-    return driver.getAll(sql, params);
-  }
-
-  async withTransaction<T>(task: () => Promise<T>): Promise<T> {
-    const driver = await this.resolveDriver();
-    return driver.withTransaction(task);
-  }
-
-  async close(): Promise<void> {
-    if (this.driverPromise === null) {
-      return;
-    }
-    const driver = await this.driverPromise;
-    await driver.close();
-  }
-}
-
 let platformLibraryRepository: LibraryRepository | null = null;
+let platformNativeDriver: DeferredNativeSqliteDriver | null = null;
 
 function getPlatformLibraryRepository(): LibraryRepository {
   if (platformLibraryRepository === null) {
-    const driver: SqliteDriver =
-      Platform.OS === 'ios' || Platform.OS === 'android'
-        ? new DeferredNativeSqliteDriver('mangux.db')
-        : new MemorySqliteDriver();
+    let driver: SqliteDriver;
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      platformNativeDriver = new DeferredNativeSqliteDriver('mangux.db');
+      driver = platformNativeDriver;
+    } else {
+      driver = new MemorySqliteDriver();
+    }
     platformLibraryRepository = new SqliteLibraryRepository(driver);
     setDefaultLibraryRepository(platformLibraryRepository);
   }
@@ -121,7 +78,39 @@ function RootNavigatorShell(): ReactElement {
     dismissGuestMerge,
   } = useAuth();
 
+  const [storageHealth, setStorageHealth] = useState<StorageHealthState>(() =>
+    platformNativeDriver !== null
+      ? platformNativeDriver.getHealthState()
+      : { status: 'idle', error: null },
+  );
+
+  useEffect(() => {
+    const driver = platformNativeDriver;
+    if (driver === null) {
+      return undefined;
+    }
+    setStorageHealth(driver.getHealthState());
+    return driver.subscribeHealth(setStorageHealth);
+  }, []);
+
+  useEffect(() => {
+    startNetworkMonitoring();
+    return () => {
+      stopNetworkMonitoring();
+    };
+  }, []);
+
+  const handleSyncAuthError = useCallback((error: AppError) => {
+    useAuthStore.getState().setReauthRequired(error);
+  }, []);
+
   useAuthLifecycle();
+
+  useLibrarySync({
+    activeScopeId,
+    isAuthenticated,
+    onAuthError: handleSyncAuthError,
+  });
 
   useEffect(() => {
     void initI18n();
@@ -130,6 +119,13 @@ function RootNavigatorShell(): ReactElement {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  const handleRetryStorage = useCallback(() => {
+    const driver = platformNativeDriver;
+    if (driver !== null) {
+      void driver.retryOpen().catch(() => undefined);
+    }
+  }, []);
 
   const showGlobalGuestMerge =
     pendingGuestMerge && isAuthenticated && pathname !== '/auth/sign-in';
@@ -161,6 +157,13 @@ function RootNavigatorShell(): ReactElement {
         <Stack.Screen name="profile/statistics" />
         <Stack.Screen name="u/[handle]" />
       </Stack>
+      <StorageErrorBanner
+        visible={storageHealth.status === 'error'}
+        onRetry={handleRetryStorage}
+        {...(storageHealth.error !== null
+          ? { messageKey: storageHealth.error.messageKey }
+          : {})}
+      />
       <GuestMergeModal
         visible={showGlobalGuestMerge}
         accountScopeId={activeScopeId}

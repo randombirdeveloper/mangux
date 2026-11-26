@@ -64,8 +64,19 @@ import { SqliteLibraryRepository } from '@/features/library';
 import { InMemoryProfileRepository } from '@/features/profile';
 import { createAppQueryClient } from '@/lib/query';
 import { MemorySqliteDriver } from '@/lib/storage';
-import { RememberMeStorageAdapter, type SecureStoreDriver } from '@/lib/supabase';
+import {
+  RememberMeStorageAdapter,
+  createManguxSupabaseClient,
+  type SecureStoreDriver,
+} from '@/lib/supabase';
 
+import {
+  AccountDataRemoteError,
+  SupabaseAccountDataRemoteAdapter,
+  createDefaultAccountDataRemoteAdapter,
+  type AccountDataRemoteAdapter,
+  type AccountDataRpcClient,
+} from './account-data-remote';
 import {
   ACCOUNT_DELETION_CONFIRMATION_WORD,
   buildAccountDataExport,
@@ -341,5 +352,270 @@ describe('Settings account data export and deletion', () => {
     expect(secureStore.store.size).toBe(0);
     expect(useAuthStore.getState().status).toBe('guest');
     expect(useAuthStore.getState().activeScopeId).toBe('guest');
+  });
+
+  it('validates Supabase account export and deletion RPC responses and maps RPC errors', async () => {
+    const mockClient: AccountDataRpcClient = {
+      async rpc(fn: string, params?: { readonly p_confirmation: string }) {
+        if (fn === 'request_account_export') {
+          return {
+            data: {
+              requestId: 'exp-1',
+              status: 'pending',
+              requestedAt: '2026-11-26T00:00:00Z',
+            },
+            error: null,
+          };
+        }
+        return {
+          data: {
+            requestId: 'del-1',
+            status: 'pending',
+            profileClosed: params?.p_confirmation === 'DELETE',
+            requestedAt: '2026-11-26T00:01:00Z',
+          },
+          error: null,
+        };
+      },
+    };
+
+    const adapter = new SupabaseAccountDataRemoteAdapter(mockClient);
+    await expect(adapter.requestExport()).resolves.toEqual({
+      requestId: 'exp-1',
+      status: 'pending',
+      requestedAt: '2026-11-26T00:00:00Z',
+    });
+    await expect(adapter.requestDeletion('DELETE')).resolves.toEqual({
+      requestId: 'del-1',
+      status: 'pending',
+      profileClosed: true,
+      requestedAt: '2026-11-26T00:01:00Z',
+    });
+
+    const unauthorizedClient: AccountDataRpcClient = {
+      async rpc() {
+        return { data: null, error: { message: 'UNAUTHORIZED' } };
+      },
+    };
+    const unauthorizedAdapter = new SupabaseAccountDataRemoteAdapter(unauthorizedClient);
+    await expect(unauthorizedAdapter.requestExport()).rejects.toMatchObject({
+      appError: { kind: 'reauthRequired', messageKey: 'errors:reauthRequired', retryable: false },
+    });
+
+    const invalidConfirmationClient: AccountDataRpcClient = {
+      async rpc() {
+        return { data: null, error: { message: 'INVALID_DELETION_CONFIRMATION' } };
+      },
+    };
+    const invalidAdapter = new SupabaseAccountDataRemoteAdapter(invalidConfirmationClient);
+    await expect(invalidAdapter.requestDeletion('WRONG')).rejects.toMatchObject({
+      appError: {
+        kind: 'validation',
+        messageKey: 'errors:validation',
+        field: 'confirmation',
+        retryable: false,
+      },
+    });
+
+    const malformedPayloadClient: AccountDataRpcClient = {
+      async rpc() {
+        return { data: { unexpected: true }, error: null };
+      },
+    };
+    const malformedAdapter = new SupabaseAccountDataRemoteAdapter(malformedPayloadClient);
+    await expect(malformedAdapter.requestExport()).rejects.toMatchObject({
+      appError: { kind: 'network', messageKey: 'errors:network', retryable: true },
+    });
+
+    const networkRejectClient: AccountDataRpcClient = {
+      async rpc() {
+        throw new Error('Failed to fetch');
+      },
+    };
+    const networkAdapter = new SupabaseAccountDataRemoteAdapter(networkRejectClient);
+    await expect(networkAdapter.requestDeletion('DELETE')).rejects.toMatchObject({
+      appError: { kind: 'network', messageKey: 'errors:network', retryable: true },
+    });
+
+    expect(createDefaultAccountDataRemoteAdapter(null)).toBeNull();
+    const realTypedClient = createManguxSupabaseClient({
+      url: 'https://example.supabase.co',
+      publishableKey: 'sb_publishable_test_key',
+    });
+    expect(createDefaultAccountDataRemoteAdapter(realTypedClient)).toBeInstanceOf(
+      SupabaseAccountDataRemoteAdapter,
+    );
+    await realTypedClient?.auth.stopAutoRefresh();
+  });
+
+  it('calls remote export RPC before local export only when authenticated userId and remoteAdapter exist', async () => {
+    const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+    await libraryRepo.initialize();
+
+    const requestExport = jest.fn(async () => ({
+      requestId: 'exp-auth-1',
+      status: 'pending',
+      requestedAt: '2026-11-26T00:00:00Z',
+    }));
+    const remoteAdapter: AccountDataRemoteAdapter = {
+      requestExport,
+      requestDeletion: jest.fn(async () => ({
+        requestId: 'del-unused',
+        status: 'pending',
+        profileClosed: true,
+        requestedAt: '2026-11-26T00:00:00Z',
+      })),
+    };
+
+    await buildAccountDataExport({
+      scopeId: 'guest',
+      libraryRepository: libraryRepo,
+      userId: null,
+      remoteAdapter,
+    });
+    expect(requestExport).not.toHaveBeenCalled();
+
+    await buildAccountDataExport({
+      scopeId: 'user:alice',
+      libraryRepository: libraryRepo,
+      userId: 'alice',
+      remoteAdapter,
+    });
+    expect(requestExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves local scope, profile, cache, and auth session when remote deletion RPC fails or returns profileClosed false', async () => {
+    const secureStore = createMemorySecureStore();
+    const storage = new RememberMeStorageAdapter({
+      driver: secureStore.driver,
+      initialRememberMe: true,
+    });
+    const authRepo = new LocalPrototypeAuthRepository({ storage });
+    const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+    const profileRepo = new InMemoryProfileRepository();
+    const queryClient = createAppQueryClient();
+
+    await executeSignIn({
+      email: 'demo@mangux.app',
+      password: 'password123',
+      rememberMe: true,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      queryClient,
+    });
+
+    const scopeId = useAuthStore.getState().activeScopeId;
+    const userId = useAuthStore.getState().userId;
+    queryClient.setQueryData(['profile', scopeId], { cached: true });
+
+    await profileRepo.updateProfile(
+      userId ?? 'proto-user-1',
+      {
+        displayName: 'Demo User',
+        handle: 'demo_keep',
+        bio: 'Public bio',
+        visibility: 'public',
+        showStats: true,
+        showShowcase: true,
+        showcaseMediaIds: [],
+      },
+      {
+        isOnline: true,
+        showcaseCandidates: [],
+        stats: null,
+        attributions: [],
+      },
+    );
+
+    await libraryRepo.addOrGetEntry({
+      scopeId,
+      media: {
+        mediaId: 'm-keep-1',
+        mediaKind: 'anime',
+        trackingFormat: 'episode',
+        title: 'Keep Anime',
+        posterUrl: null,
+        totalUnits: 12,
+        releaseStatus: 'completed',
+        runtimeMinutes: 24,
+        isManual: false,
+      },
+    });
+
+    const failingAdapter: AccountDataRemoteAdapter = {
+      requestExport: jest.fn(async () => ({
+        requestId: 'exp-1',
+        status: 'pending',
+        requestedAt: '2026-11-26T00:00:00Z',
+      })),
+      requestDeletion: jest.fn(async () => {
+        throw new AccountDataRemoteError({
+          kind: 'reauthRequired',
+          messageKey: 'errors:reauthRequired',
+          retryable: false,
+        });
+      }),
+    };
+
+    const failedResult = await executeAccountDeletion({
+      confirmation: {
+        confirmed: true,
+        confirmationText: '  delete  ',
+      },
+      userId,
+      activeScopeId: scopeId,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      profileRepository: profileRepo,
+      queryClient,
+      remoteAdapter: failingAdapter,
+    });
+
+    expect(failingAdapter.requestDeletion).toHaveBeenCalledWith('DELETE');
+    expect(failedResult).toEqual({
+      ok: false,
+      error: {
+        kind: 'reauthRequired',
+        messageKey: 'errors:reauthRequired',
+        retryable: false,
+      },
+    });
+    expect((await profileRepo.getPublicProfileByHandle('demo_keep')).status).toBe('available');
+    expect(await profileRepo.isHandleRetired('demo_keep')).toBe(false);
+    expect(await libraryRepo.listEntries(scopeId)).toHaveLength(1);
+    expect(queryClient.getQueryData(['profile', scopeId])).toEqual({ cached: true });
+    expect(secureStore.store.size).toBeGreaterThan(0);
+    expect(useAuthStore.getState().status).toBe('authenticated');
+
+    const unclosedAdapter: AccountDataRemoteAdapter = {
+      requestExport: failingAdapter.requestExport,
+      requestDeletion: jest.fn(async () => ({
+        requestId: 'del-2',
+        status: 'pending',
+        profileClosed: false,
+        requestedAt: '2026-11-26T00:00:00Z',
+      })),
+    };
+
+    const unclosedResult = await executeAccountDeletion({
+      confirmation: {
+        confirmed: true,
+        confirmationText: ACCOUNT_DELETION_CONFIRMATION_WORD,
+      },
+      userId,
+      activeScopeId: scopeId,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      profileRepository: profileRepo,
+      queryClient,
+      remoteAdapter: unclosedAdapter,
+    });
+
+    expect(unclosedResult.ok).toBe(false);
+    expect((await profileRepo.getPublicProfileByHandle('demo_keep')).status).toBe('available');
+    expect(await libraryRepo.listEntries(scopeId)).toHaveLength(1);
+    expect(useAuthStore.getState().status).toBe('authenticated');
+
+    queryClient.clear();
   });
 });

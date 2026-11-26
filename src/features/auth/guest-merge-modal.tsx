@@ -4,13 +4,17 @@ import { useTranslation } from 'react-i18next';
 
 import { Badge, Button, ErrorBanner, Sheet, Switch } from '@/components/ui';
 import {
+  createDefaultGuestMergeRemoteAdapter,
   useGuestMerge,
   type ExecuteGuestMergeResult,
   type GuestConflictChoice,
   type GuestMergeCommitPayload,
   type GuestMergeRemoteAdapter,
 } from '@/features/library';
+import { appConfig, type AppConfig } from '@/lib/config';
+import { createUuid } from '@/lib/storage';
 import { useTheme } from '@/theme';
+import { createAppError } from '@/types';
 
 const DEFAULT_LOCAL_GUEST_MERGE_ADAPTER: GuestMergeRemoteAdapter = {
   async commitBatch(payload: GuestMergeCommitPayload) {
@@ -24,6 +28,39 @@ const DEFAULT_LOCAL_GUEST_MERGE_ADAPTER: GuestMergeRemoteAdapter = {
     };
   },
 };
+
+const FAILING_GUEST_MERGE_ADAPTER: GuestMergeRemoteAdapter = {
+  async commitBatch() {
+    return {
+      status: 'failed',
+      error: createAppError({
+        kind: 'network',
+        messageKey: 'errors:network',
+        retryable: true,
+      }),
+    };
+  },
+};
+
+export function resolveGuestMergeAdapter(
+  explicitAdapter?: GuestMergeRemoteAdapter,
+  config: Pick<AppConfig, 'catalogMode' | 'appEnv'> = appConfig,
+): GuestMergeRemoteAdapter {
+  if (explicitAdapter !== undefined) {
+    return explicitAdapter;
+  }
+
+  const defaultAdapter = createDefaultGuestMergeRemoteAdapter();
+  if (defaultAdapter !== null) {
+    return defaultAdapter;
+  }
+
+  if (config.catalogMode === 'prototype' && config.appEnv === 'development') {
+    return DEFAULT_LOCAL_GUEST_MERGE_ADAPTER;
+  }
+
+  return FAILING_GUEST_MERGE_ADAPTER;
+}
 
 export interface GuestMergeModalProps {
   readonly visible: boolean;
@@ -46,7 +83,7 @@ export function GuestMergeModal({
 }: GuestMergeModalProps): ReactElement {
   const { t } = useTranslation(['auth', 'common', 'errors']);
   const { colors, radii, spacing, typography, highContrast } = useTheme();
-  const resolvedAdapter = remoteAdapter ?? DEFAULT_LOCAL_GUEST_MERGE_ADAPTER;
+  const resolvedAdapter = resolveGuestMergeAdapter(remoteAdapter);
 
   const { preview, isLoading, isCommitting, error, commitMerge, skipMerge } = useGuestMerge(
     visible ? accountScopeId : null,
@@ -56,10 +93,11 @@ export function GuestMergeModal({
   const [conflictChoices, setConflictChoices] = useState<Record<string, GuestConflictChoice>>({});
   const [excludedManualIds, setExcludedManualIds] = useState<Record<string, boolean>>({});
 
-  const batchId = useMemo(
-    () => `guest-merge-${accountScopeId ?? 'none'}-${Date.now()}`,
-    [accountScopeId, visible],
-  );
+  const batchId = useMemo(() => {
+    void accountScopeId;
+    void visible;
+    return createUuid();
+  }, [accountScopeId, visible]);
 
   const handleSelectConflictChoice = (mediaId: string, choice: GuestConflictChoice): void => {
     setConflictChoices((prev) => ({

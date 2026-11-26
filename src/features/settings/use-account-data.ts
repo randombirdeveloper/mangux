@@ -16,6 +16,13 @@ import { useProfileRepository, type ProfileRepository } from '@/features/profile
 import { appQueryClient, clearScopedQueryCache } from '@/lib/query';
 import { createAppError, type AppError } from '@/types';
 
+import {
+  AccountDataRemoteError,
+  createDefaultAccountDataRemoteAdapter,
+  type AccountDataRemoteAdapter,
+  type AccountDeletionRequestResult,
+} from './account-data-remote';
+
 export type AccountExportStatus = 'idle' | 'pending' | 'ready' | 'error';
 export type AccountDeletionStatus = 'idle' | 'pending' | 'completed' | 'error';
 
@@ -24,11 +31,22 @@ export const ACCOUNT_DELETION_CONFIRMATION_WORD = 'DELETE';
 export interface BuildAccountDataExportOptions {
   readonly scopeId: string;
   readonly libraryRepository: LibraryRepository;
+  readonly userId?: string | null | undefined;
+  readonly remoteAdapter?: AccountDataRemoteAdapter | null | undefined;
 }
 
 export async function buildAccountDataExport(
   options: BuildAccountDataExportOptions,
 ): Promise<ScopeExportData> {
+  if (
+    options.userId !== undefined &&
+    options.userId !== null &&
+    options.remoteAdapter !== undefined &&
+    options.remoteAdapter !== null
+  ) {
+    await options.remoteAdapter.requestExport();
+  }
+
   await options.libraryRepository.initialize();
   const raw = await options.libraryRepository.exportScopeData(options.scopeId);
 
@@ -91,7 +109,8 @@ export interface ExecuteAccountDeletionOptions {
   readonly authRepository: AuthRepository;
   readonly libraryRepository: LibraryRepository;
   readonly profileRepository: ProfileRepository;
-  readonly queryClient?: QueryClient;
+  readonly queryClient?: QueryClient | undefined;
+  readonly remoteAdapter?: AccountDataRemoteAdapter | null | undefined;
 }
 
 export type ExecuteAccountDeletionResult =
@@ -123,6 +142,36 @@ export async function executeAccountDeletion(
   try {
     let publicProfileClosed = false;
     if (options.userId !== null) {
+      if (options.remoteAdapter !== undefined && options.remoteAdapter !== null) {
+        let remoteResult: AccountDeletionRequestResult;
+        try {
+          remoteResult = await options.remoteAdapter.requestDeletion(
+            options.confirmation.confirmationText.trim().toUpperCase(),
+          );
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof AccountDataRemoteError
+                ? error.appError
+                : createAppError({
+                    kind: 'network',
+                    messageKey: 'errors:network',
+                    retryable: true,
+                  }),
+          };
+        }
+        if (!remoteResult.profileClosed) {
+          return {
+            ok: false,
+            error: createAppError({
+              kind: 'network',
+              messageKey: 'errors:network',
+              retryable: true,
+            }),
+          };
+        }
+      }
       await options.profileRepository.closePublicProfile(options.userId);
       publicProfileClosed = true;
     }
@@ -173,6 +222,7 @@ export function useAccountData(): UseAccountDataResult {
   const authRepository = useAuthRepository();
   const libraryRepository = useLibraryRepository();
   const profileRepository = useProfileRepository();
+  const remoteAdapter = createDefaultAccountDataRemoteAdapter();
 
   const userId = useAuthStore((state) => state.userId);
   const activeScopeId = useAuthStore((state) => state.activeScopeId);
@@ -193,21 +243,26 @@ export function useAccountData(): UseAccountDataResult {
       const data = await buildAccountDataExport({
         scopeId: activeScopeId,
         libraryRepository,
+        userId,
+        remoteAdapter,
       });
       setExportData(data);
       setExportStatus('ready');
       return data;
-    } catch {
-      const storageError = createAppError({
-        kind: 'storage',
-        messageKey: 'errors:storage',
-        retryable: false,
-      });
-      setExportError(storageError);
+    } catch (error) {
+      const appError =
+        error instanceof AccountDataRemoteError
+          ? error.appError
+          : createAppError({
+              kind: 'storage',
+              messageKey: 'errors:storage',
+              retryable: false,
+            });
+      setExportError(appError);
       setExportStatus('error');
       return null;
     }
-  }, [activeScopeId, libraryRepository]);
+  }, [activeScopeId, libraryRepository, remoteAdapter, userId]);
 
   const deleteAccount = useCallback(
     async (
@@ -223,6 +278,7 @@ export function useAccountData(): UseAccountDataResult {
         authRepository,
         libraryRepository,
         profileRepository,
+        remoteAdapter,
       });
 
       if (!result.ok) {
@@ -234,7 +290,7 @@ export function useAccountData(): UseAccountDataResult {
       setDeletionStatus('completed');
       return result;
     },
-    [activeScopeId, authRepository, libraryRepository, profileRepository, userId],
+    [activeScopeId, authRepository, libraryRepository, profileRepository, remoteAdapter, userId],
   );
 
   const resetExportState = useCallback(() => {

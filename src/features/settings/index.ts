@@ -1,4 +1,14 @@
 export {
+  AccountDataRemoteError,
+  SupabaseAccountDataRemoteAdapter,
+  createDefaultAccountDataRemoteAdapter,
+  type AccountDataRemoteAdapter,
+  type AccountDataRpcClient,
+  type AccountDataRpcResponse,
+  type AccountDeletionRequestResult,
+  type AccountExportRequestResult,
+} from './account-data-remote';
+export {
   ACCOUNT_DELETION_CONFIRMATION_WORD,
   buildAccountDataExport,
   executeAccountDeletion,

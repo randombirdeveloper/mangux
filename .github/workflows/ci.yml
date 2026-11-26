@@ -23,3 +23,19 @@ jobs:
       - run: npm run check:i18n
       - run: npm test
       - run: npm run export:web
+
+  supabase-db:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: supabase start
+      - run: supabase test db
+      - run: |
+          supabase gen types typescript --local > /tmp/db.types.ts
+          test -s /tmp/db.types.ts
+          grep -q "export type Database" /tmp/db.types.ts
+      - if: always()
+        run: supabase stop

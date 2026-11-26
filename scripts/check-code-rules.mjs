@@ -75,11 +75,73 @@ function checkBoundaries(filePath, content) {
   }
 }
 
+function isProcessEnvExpression(node) {
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'process' &&
+    node.name.text === 'env'
+  );
+}
+
+function checkPublicEnvAccess(filePath, content) {
+  const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+  if (!rel.startsWith('src/') || rel.includes('.test.')) {
+    return;
+  }
+  const scriptKind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.ES2022, true, scriptKind);
+
+  function visit(node) {
+    if (ts.isElementAccessExpression(node)) {
+      const arg = node.argumentExpression;
+      if (
+        (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) &&
+        arg.text.startsWith('EXPO_PUBLIC_')
+      ) {
+        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        violations.push(
+          `${rel}:${pos.line + 1}: Bracket access to ${arg.text} is forbidden; use process.env.${arg.text}`,
+        );
+      }
+    } else if (ts.isPropertyAccessExpression(node) && node.name.text.startsWith('EXPO_PUBLIC_')) {
+      if (!isProcessEnvExpression(node.expression)) {
+        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        violations.push(
+          `${rel}:${pos.line + 1}: EXPO_PUBLIC_* must be accessed directly on process.env (${node.name.text})`,
+        );
+      }
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer !== undefined &&
+      isProcessEnvExpression(node.initializer)
+    ) {
+      for (const element of node.name.elements) {
+        const keyName =
+          element.propertyName !== undefined
+            ? element.propertyName.getText(sourceFile)
+            : element.name.getText(sourceFile);
+        if (keyName.startsWith('EXPO_PUBLIC_')) {
+          const pos = sourceFile.getLineAndCharacterOfPosition(element.getStart(sourceFile));
+          violations.push(
+            `${rel}:${pos.line + 1}: Destructuring ${keyName} from process.env is forbidden; use process.env.${keyName}`,
+          );
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+}
+
 for (const scanRoot of scanRoots) {
   for (const file of walkFiles(scanRoot)) {
     const content = fs.readFileSync(file, 'utf8');
     checkComments(file, content);
     checkBoundaries(file, content);
+    checkPublicEnvAccess(file, content);
   }
 }
 

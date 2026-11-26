@@ -48,10 +48,13 @@ function isForbiddenServiceRoleKey(key: string): boolean {
 }
 
 function readPublicEnvConfig(): { url: string | undefined; publishableKey: string | undefined } {
-  const env = typeof process !== 'undefined' ? process.env : undefined;
-  const url = env?.['EXPO_PUBLIC_SUPABASE_URL'];
+  const url =
+    typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_SUPABASE_URL : undefined;
   const publishableKey =
-    env?.['EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY'] ?? env?.['EXPO_PUBLIC_SUPABASE_ANON_KEY'];
+    (typeof process !== 'undefined'
+      ? process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+      : undefined) ??
+    (typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY : undefined);
   return { url, publishableKey };
 }
 

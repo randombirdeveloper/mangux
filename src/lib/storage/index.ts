@@ -9,3 +9,9 @@ export {
 export type { StorageMigration } from './migrations';
 export { MemorySqliteDriver } from './memory-sqlite';
 export { ExpoSqliteDriver } from './expo-sqlite-adapter';
+export {
+  DeferredNativeSqliteDriver,
+  StorageInitializationError,
+} from './deferred-native-driver';
+export type { StorageHealthState, StorageHealthStatus } from './deferred-native-driver';
+export { createUuid, isValidUuid } from './uuid';

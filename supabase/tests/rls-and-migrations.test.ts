@@ -169,3 +169,106 @@ describe('RLS policies and atomic RPC migration invariants', () => {
     expect(purgeBody).not.toContain('delete from public.user_unit_progress');
   });
 });
+
+describe('Supabase local config, seed, and pgTAP RLS/RPC test suite', () => {
+  const configPath = path.join(process.cwd(), 'supabase', 'config.toml');
+  const seedPath = path.join(process.cwd(), 'supabase', 'seed.sql');
+  const pgTapPath = path.join(process.cwd(), 'supabase', 'tests', 'database', 'rls_and_rpcs.test.sql');
+
+  it('provides supabase/config.toml with mangux project, Postgres 15, auth redirects, and seed enabled', () => {
+    expect(fs.existsSync(configPath)).toBe(true);
+    const configToml = fs.readFileSync(configPath, 'utf8');
+
+    expect(configToml).toContain('project_id = "mangux"');
+    expect(configToml).toContain('major_version = 15');
+    expect(configToml).toContain('site_url = "https://mangux.app"');
+    expect(configToml).toContain('"mangux://auth/callback"');
+    expect(configToml).toContain('"https://mangux.app/auth/callback"');
+    expect(configToml).toContain('[db.migrations]');
+    expect(configToml).toContain('[db.seed]');
+    expect(configToml).toContain('enabled = true');
+    expect(configToml).toContain('sql_paths = ["./seed.sql"]');
+  });
+
+  it('provides idempotent supabase/seed.sql with baseline provider_policy and reserved_handles', () => {
+    expect(fs.existsSync(seedPath)).toBe(true);
+    const seedSql = fs.readFileSync(seedPath, 'utf8');
+
+    expect(seedSql).toContain('insert into public.provider_policy');
+    expect(seedSql).toContain('on conflict (provider) do');
+    for (const provider of ['tmdb', 'anilist', 'kitsu', 'mal', 'mangaupdates']) {
+      expect(seedSql).toContain(`'${provider}'`);
+    }
+    expect(seedSql).toContain("'manual'");
+    expect(seedSql).toContain("'index'");
+
+    expect(seedSql).toContain('insert into public.reserved_handles');
+    expect(seedSql).toContain('on conflict (normalized_handle) do');
+    for (const handle of [
+      'admin',
+      'support',
+      'mangux',
+      'api',
+      'auth',
+      'u',
+      'media',
+      'settings',
+      'profile',
+      'null',
+      'undefined',
+      'system',
+    ]) {
+      expect(seedSql).toContain(`('${handle}'`);
+    }
+  });
+
+  it('provides pgTAP rls_and_rpcs.test.sql with exact plan count and full RLS/RPC coverage', () => {
+    expect(fs.existsSync(pgTapPath)).toBe(true);
+    const pgTapSql = fs.readFileSync(pgTapPath, 'utf8');
+
+    expect(pgTapSql).toMatch(/^\s*begin;/m);
+    expect(pgTapSql).toContain('select * from finish();');
+    expect(pgTapSql).toMatch(/^\s*rollback;\s*$/m);
+
+    const planMatch = /select\s+plan\((\d+)\);/.exec(pgTapSql);
+    expect(planMatch).not.toBeNull();
+    const plannedCount = Number(planMatch?.[1] ?? '0');
+    const assertionMatches = pgTapSql.match(/^\s*select\s+(?:is|isnt|ok|throws_ok|lives_ok)\(/gm) ?? [];
+    expect(plannedCount).toBeGreaterThan(0);
+    expect(assertionMatches.length).toBe(plannedCount);
+
+    for (const token of [
+      'auth.users',
+      'set local role anon',
+      'set local role authenticated',
+      'set local role service_role',
+      'request.jwt.claims',
+      'public.user_media',
+      'public.user_unit_progress',
+      'public.tracking_events',
+      'public.profiles',
+      'public.profile_highlights',
+      'public.user_preferences',
+      'public.account_export_requests',
+      'public.account_deletion_requests',
+      'apply_tracking_action',
+      'ACTION_ID_PAYLOAD_MISMATCH',
+      'authoritativeState',
+      'complete_unit',
+      'merge_guest_batch',
+      'BATCH_ID_PAYLOAD_MISMATCH',
+      'update_public_profile',
+      'get_public_profile_by_handle',
+      'retired_handles',
+      'HANDLE_RESERVED',
+      'HANDLE_RETIRED',
+      'HIGHLIGHT_MEDIA_NOT_PUBLIC_ELIGIBLE',
+      'request_account_export',
+      'request_account_deletion',
+      'INVALID_DELETION_CONFIRMATION',
+      'purge_provider_content',
+    ]) {
+      expect(pgTapSql).toContain(token);
+    }
+  });
+});

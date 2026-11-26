@@ -1,0 +1,59 @@
+appId: app.mangux.mobile
+name: Theme, Language TR/EN Switch, and Accessibility Controls
+tags:
+  - theme
+  - i18n
+  - accessibility
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-profile
+- assertVisible:
+    id: profile-guest-view
+- tapOn:
+    id: profile-open-settings
+- assertVisible: Settings
+- tapOn:
+    id: settings-ui-language
+- tapOn: Türkçe
+- assertVisible: Ayarlar
+- assertVisible: Görünüm
+- tapOn:
+    id: settings-dark-surface
+- tapOn: Grafit
+- tapOn:
+    id: settings-theme-mode
+- tapOn: Açık
+- tapOn:
+    id: settings-light-surface
+- tapOn: Bulut
+- tapOn:
+    id: settings-accent
+- tapOn: Camgöbeği
+- scrollUntilVisible:
+    element:
+      id: settings-reduce-motion
+    direction: DOWN
+- tapOn:
+    id: settings-high-contrast
+- tapOn:
+    id: settings-reduce-motion
+- tapOn: Açık
+- tapOn:
+    id: settings-text-scale
+- tapOn: Büyük
+- tapOn: Önceki ekrana dön
+- assertVisible: Ana Sayfa
+- assertVisible: Keşfet
+- assertVisible: Ara
+- assertVisible: Listeler
+- assertVisible: Profil
+- tapOn:
+    id: profile-open-settings
+- tapOn:
+    id: settings-ui-language
+- tapOn: English
+- assertVisible: Settings

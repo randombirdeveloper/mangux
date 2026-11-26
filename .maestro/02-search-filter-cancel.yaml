@@ -1,0 +1,30 @@
+appId: app.mangux.mobile
+name: Search Rapid Query, Filter Switch, and Cancellation
+tags:
+  - search
+  - discover
+  - cancellation
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-search
+- tapOn: Catalog search input
+- inputText: Gal
+- tapOn: Movie
+- assertNotVisible: Galata Şifreleri
+- tapOn: Clear input
+- tapOn: Catalog search input
+- inputText: Istanbul
+- tapOn: Submit
+- assertVisible: İstanbul Işıkları
+- tapOn:
+    id: bottom-tab-discover
+- assertVisible: Discover
+- tapOn: Anime
+- tapOn: Series
+- tapOn: Top rated
+- assertVisible: Galata Şifreleri
+- assertNotVisible: İstanbul Işıkları

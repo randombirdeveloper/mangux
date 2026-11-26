@@ -1,9 +1,15 @@
 import { z } from 'zod';
+import { setObservabilitySink, type ObservabilitySink } from '@/lib/observability';
 import {
   CURRENT_SCHEMA_VERSION,
+  DeferredNativeSqliteDriver,
   MemorySqliteDriver,
+  StorageInitializationError,
+  createUuid,
   getSchemaVersion,
+  isValidUuid,
   runMigrations,
+  type StorageHealthState,
 } from './index';
 
 const countRowSchema = z.object({
@@ -217,5 +223,88 @@ describe('SQLite storage layer', () => {
       media_id: 'media-10',
       status: 'inProgress',
     });
+  });
+});
+
+describe('DeferredNativeSqliteDriver', () => {
+  afterEach(() => {
+    setObservabilitySink(null);
+  });
+
+  it('surfaces StorageInitializationError without falling back to memory and recovers on retryOpen', async () => {
+    const capturedContexts: string[] = [];
+    const sink: ObservabilitySink = {
+      captureError: (context) => {
+        capturedContexts.push(context);
+      },
+      captureEvent: () => undefined,
+    };
+    setObservabilitySink(sink);
+
+    let shouldFail = true;
+    const backingMemoryDriver = new MemorySqliteDriver();
+    const driver = new DeferredNativeSqliteDriver('mangux.db', async () => {
+      if (shouldFail) {
+        throw new Error('Disk locked');
+      }
+      return backingMemoryDriver;
+    });
+
+    const observedStates: StorageHealthState[] = [];
+    const unsubscribe = driver.subscribeHealth((state) => {
+      observedStates.push(state);
+    });
+
+    expect(driver.getHealthState()).toEqual({ status: 'idle', error: null });
+
+    await expect(driver.getAll('SELECT 1')).rejects.toBeInstanceOf(StorageInitializationError);
+
+    expect(capturedContexts).toEqual(['storage.open']);
+    expect(driver.getHealthState()).toEqual({
+      status: 'error',
+      error: {
+        kind: 'storage',
+        messageKey: 'errors:storage',
+        retryable: false,
+      },
+    });
+    expect(observedStates).toEqual([
+      {
+        status: 'error',
+        error: {
+          kind: 'storage',
+          messageKey: 'errors:storage',
+          retryable: false,
+        },
+      },
+    ]);
+
+    shouldFail = false;
+    await expect(driver.retryOpen()).resolves.toBeUndefined();
+
+    expect(driver.getHealthState()).toEqual({ status: 'ready', error: null });
+    expect(observedStates[observedStates.length - 1]).toEqual({
+      status: 'ready',
+      error: null,
+    });
+
+    await runMigrations(driver);
+    expect(await getSchemaVersion(driver)).toBe(CURRENT_SCHEMA_VERSION);
+
+    unsubscribe();
+    await driver.close();
+    expect(driver.getHealthState()).toEqual({ status: 'idle', error: null });
+  });
+});
+
+describe('UUID helper', () => {
+  it('generates valid RFC 4122 v4 UUIDs and validates UUID strings', () => {
+    const generated = createUuid();
+    expect(isValidUuid(generated)).toBe(true);
+    expect(generated).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(isValidUuid('not-a-uuid')).toBe(false);
+    expect(isValidUuid('12345678-1234-4123-8123-1234567890ab')).toBe(true);
   });
 });

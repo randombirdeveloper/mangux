@@ -15,6 +15,8 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "test": "jest --runInBand",
     "export:web": "expo export --platform web",
+    "db:types": "supabase gen types typescript --local > src/lib/supabase/database.types.ts",
+    "db:test": "supabase test db",
     "verify": "npm run typecheck && npm run typecheck:edge && npm run lint && npm run check:rules && npm run check:i18n && npm test"
   },
   "dependencies": {

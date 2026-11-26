@@ -67,34 +67,59 @@ function normalizeEmptyToUndefined(value: string | undefined): string | undefine
 }
 
 export function parseAppConfig(raw: RawEnvInput): AppConfig {
-  const parsed = rawEnvSchema.parse({
-    EXPO_PUBLIC_APP_ENV: normalizeEmptyToUndefined(raw.EXPO_PUBLIC_APP_ENV),
-    EXPO_PUBLIC_CATALOG_MODE: normalizeEmptyToUndefined(raw.EXPO_PUBLIC_CATALOG_MODE),
-    EXPO_PUBLIC_SUPABASE_URL: raw.EXPO_PUBLIC_SUPABASE_URL,
-    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: raw.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    EXPO_PUBLIC_CATALOG_API_URL: raw.EXPO_PUBLIC_CATALOG_API_URL,
-    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL: raw.EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL,
+  const {
+    EXPO_PUBLIC_APP_ENV: rawAppEnv,
+    EXPO_PUBLIC_CATALOG_MODE: rawCatalogMode,
+    EXPO_PUBLIC_SUPABASE_URL: rawSupabaseUrl,
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: rawSupabasePublishableKey,
+    EXPO_PUBLIC_CATALOG_API_URL: rawCatalogApiUrl,
+    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL: rawPublicProfileBaseUrl,
+  } = raw;
+
+  const {
+    EXPO_PUBLIC_APP_ENV: appEnv,
+    EXPO_PUBLIC_CATALOG_MODE: catalogMode,
+    EXPO_PUBLIC_SUPABASE_URL: supabaseUrl,
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: supabasePublishableKey,
+    EXPO_PUBLIC_CATALOG_API_URL: catalogApiUrl,
+    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL: publicProfileBaseUrl,
+  } = rawEnvSchema.parse({
+    EXPO_PUBLIC_APP_ENV: normalizeEmptyToUndefined(rawAppEnv),
+    EXPO_PUBLIC_CATALOG_MODE: normalizeEmptyToUndefined(rawCatalogMode),
+    EXPO_PUBLIC_SUPABASE_URL: rawSupabaseUrl,
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: rawSupabasePublishableKey,
+    EXPO_PUBLIC_CATALOG_API_URL: rawCatalogApiUrl,
+    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL: rawPublicProfileBaseUrl,
   });
 
   return {
-    appEnv: parsed.EXPO_PUBLIC_APP_ENV,
-    catalogMode: parsed.EXPO_PUBLIC_CATALOG_MODE,
-    supabaseUrl: parsed.EXPO_PUBLIC_SUPABASE_URL,
-    supabasePublishableKey: parsed.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    catalogApiUrl: parsed.EXPO_PUBLIC_CATALOG_API_URL,
-    publicProfileBaseUrl: parsed.EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL,
+    appEnv,
+    catalogMode,
+    supabaseUrl,
+    supabasePublishableKey,
+    catalogApiUrl,
+    publicProfileBaseUrl,
   };
 }
 
 function readProcessEnv(): RawEnvInput {
-  const env = typeof process !== 'undefined' && process.env ? process.env : undefined;
   return {
-    EXPO_PUBLIC_APP_ENV: env?.EXPO_PUBLIC_APP_ENV,
-    EXPO_PUBLIC_CATALOG_MODE: env?.EXPO_PUBLIC_CATALOG_MODE,
-    EXPO_PUBLIC_SUPABASE_URL: env?.EXPO_PUBLIC_SUPABASE_URL,
-    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: env?.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    EXPO_PUBLIC_CATALOG_API_URL: env?.EXPO_PUBLIC_CATALOG_API_URL,
-    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL: env?.EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL,
+    EXPO_PUBLIC_APP_ENV:
+      typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_APP_ENV : undefined,
+    EXPO_PUBLIC_CATALOG_MODE:
+      typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_CATALOG_MODE : undefined,
+    EXPO_PUBLIC_SUPABASE_URL:
+      typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_SUPABASE_URL : undefined,
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:
+      typeof process !== 'undefined'
+        ? process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        : undefined,
+    EXPO_PUBLIC_CATALOG_API_URL:
+      typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_CATALOG_API_URL : undefined,
+    EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL:
+      typeof process !== 'undefined'
+        ? process.env.EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL
+        : undefined,
   };
 }
 

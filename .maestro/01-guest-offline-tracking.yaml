@@ -1,0 +1,48 @@
+appId: app.mangux.mobile
+name: Guest Offline Prototype Tracking and Persistence
+tags:
+  - guest
+  - offline
+  - persistence
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- assertVisible: Prototype
+- assertVisible: Trending
+- tapOn:
+    id: bottom-tab-search
+- tapOn: Catalog search input
+- inputText: Galata
+- tapOn: Submit
+- assertVisible: Galata Şifreleri
+- tapOn: Galata Şifreleri
+- assertVisible: Add to list
+- tapOn: Add to list
+- assertVisible: "+1"
+- tapOn: "+1"
+- assertVisible: "1 / ?"
+- assertVisible: In progress
+- tapOn: Go back
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-screen
+- assertVisible:
+    id: library-guest-banner
+- assertVisible:
+    id: library-card-proto-series-galata
+- assertVisible: Galata Şifreleri
+- assertVisible: "1 / ?"
+- stopApp
+- launchApp:
+    clearState: false
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-card-proto-series-galata
+- assertVisible: Galata Şifreleri
+- assertVisible: "1 / ?"

@@ -1,0 +1,65 @@
+appId: app.mangux.mobile
+name: Sign-In Prompt and Guest Merge Preview, Skip, and Confirm
+tags:
+  - auth
+  - guest-merge
+env:
+  MAESTRO_TEST_EMAIL: ${MAESTRO_TEST_EMAIL:-test@mangux.app}
+  MAESTRO_TEST_PASSWORD: ${MAESTRO_TEST_PASSWORD:-Password123!}
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-guest-banner
+- tapOn:
+    id: library-add-manual-button
+- assertVisible:
+    id: manual-media-modal
+- tapOn:
+    id: manual-media-title-input
+- inputText: Guest Merge Sample
+- tapOn:
+    id: manual-media-save-button
+- assertVisible: Guest Merge Sample
+- tapOn:
+    id: library-guest-sign-in-button
+- assertVisible:
+    id: sign-in-email-input
+- assertVisible:
+    id: sign-in-password-input
+- assertVisible:
+    id: sign-in-remember-me
+- assertVisible:
+    id: sign-in-submit
+- tapOn:
+    id: sign-in-continue-guest
+- assertVisible:
+    id: library-screen
+- assertVisible: Guest Merge Sample
+- tapOn:
+    id: library-guest-sign-in-button
+- tapOn:
+    id: sign-in-email-input
+- inputText: ${MAESTRO_TEST_EMAIL}
+- tapOn:
+    id: sign-in-password-input
+- inputText: ${MAESTRO_TEST_PASSWORD}
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: guest-merge-modal
+    timeout: 15000
+- assertVisible: "1 new entry will be added"
+- assertVisible:
+    id: guest-merge-confirm
+- assertVisible:
+    id: guest-merge-skip
+- tapOn:
+    id: guest-merge-confirm
+- assertNotVisible:
+    id: guest-merge-modal

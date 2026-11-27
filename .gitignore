@@ -22,5 +22,5 @@ coverage/
 *.tsbuildinfo
 supabase/.temp/
 supabase/.branches/
-revised/
-screenshots/
+/revised/
+/screenshots/

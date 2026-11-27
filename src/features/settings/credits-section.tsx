@@ -17,45 +17,45 @@ export interface CreditsSectionProps {
 
 export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
   const { t } = useTranslation(['credits', 'legal', 'common']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast } = useTheme();
 
   const capabilities = getCapabilitiesForCatalogMode(appConfig.catalogMode);
   const activeAttributions = getProviderAttributions(capabilities);
   const isPrototypeMode = appConfig.catalogMode === 'prototype';
   const hasActiveTmdb = activeAttributions.some((item) => item.provider === TMDB_ATTRIBUTION.provider);
 
+  const cardStyle = [
+    styles.card,
+    {
+      backgroundColor: colors.surfaceRaised,
+      borderColor: highContrast ? colors.border : colors.borderSubtle,
+      borderWidth: highContrast ? 2 : 1,
+      borderRadius: 15,
+      padding: 13,
+      gap: spacing.xs,
+    },
+  ];
+
   return (
-    <View style={{ gap: spacing.sm }} testID={testID ?? 'settings-credits-section'}>
+    <View style={{ gap: 10 }} testID={testID ?? 'settings-credits-section'}>
       <Text
         style={{
           color: colors.muted,
-          fontSize: typography.body.fontSize,
-          lineHeight: typography.body.lineHeight,
+          fontSize: typography.micro.fontSize,
+          lineHeight: typography.micro.lineHeight,
         }}
       >
         {t('credits:intro')}
       </Text>
 
       {isPrototypeMode ? (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: colors.surfaceRaised,
-              borderColor: colors.border,
-              borderWidth: highContrast ? 2 : 1,
-              borderRadius: radii.md,
-              padding: spacing.md,
-              gap: spacing.xs,
-            },
-          ]}
-        >
+        <View style={cardStyle}>
           <View style={styles.titleRow}>
             <Text
               style={{
                 color: colors.text,
-                fontSize: typography.bodyStrong.fontSize,
-                fontWeight: typography.bodyStrong.fontWeight,
+                fontSize: typography.caption.fontSize + 1,
+                fontWeight: '700',
                 flex: 1,
               }}
             >
@@ -66,8 +66,8 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
           <Text
             style={{
               color: colors.muted,
-              fontSize: typography.caption.fontSize,
-              lineHeight: typography.caption.lineHeight,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
             }}
           >
             {t('credits:prototype.notice')}
@@ -75,26 +75,13 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         </View>
       ) : null}
 
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceRaised,
-            borderColor: colors.border,
-            borderWidth: highContrast ? 2 : 1,
-            borderRadius: radii.md,
-            padding: spacing.md,
-            gap: spacing.xs,
-          },
-        ]}
-        testID="credits-tmdb-card"
-      >
+      <View style={cardStyle} testID="credits-tmdb-card">
         <View style={styles.titleRow}>
           <Text
             style={{
               color: colors.text,
-              fontSize: typography.bodyStrong.fontSize,
-              fontWeight: typography.bodyStrong.fontWeight,
+              fontSize: typography.caption.fontSize + 1,
+              fontWeight: '700',
               flex: 1,
             }}
           >
@@ -105,33 +92,21 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {t('credits:tmdb.notice')}
         </Text>
       </View>
 
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceRaised,
-            borderColor: colors.border,
-            borderWidth: highContrast ? 2 : 1,
-            borderRadius: radii.md,
-            padding: spacing.md,
-            gap: spacing.xs,
-          },
-        ]}
-      >
+      <View style={cardStyle}>
         <View style={styles.titleRow}>
           <Text
             style={{
               color: colors.text,
-              fontSize: typography.bodyStrong.fontSize,
-              fontWeight: typography.bodyStrong.fontWeight,
+              fontSize: typography.caption.fontSize + 1,
+              fontWeight: '700',
               flex: 1,
             }}
           >
@@ -142,32 +117,20 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {t('credits:manual.notice')}
         </Text>
       </View>
 
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceRaised,
-            borderColor: colors.border,
-            borderWidth: highContrast ? 2 : 1,
-            borderRadius: radii.md,
-            padding: spacing.md,
-            gap: spacing.xs,
-          },
-        ]}
-      >
+      <View style={cardStyle}>
         <Text
           style={{
             color: colors.text,
-            fontSize: typography.bodyStrong.fontSize,
-            fontWeight: typography.bodyStrong.fontWeight,
+            fontSize: typography.caption.fontSize + 1,
+            fontWeight: '700',
           }}
         >
           {t('legal:privacyTitle')}
@@ -175,8 +138,8 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {t('legal:privacyBody')}
@@ -184,9 +147,9 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         <Text
           style={{
             color: colors.text,
-            fontSize: typography.bodyStrong.fontSize,
-            fontWeight: typography.bodyStrong.fontWeight,
-            marginTop: spacing.xs,
+            fontSize: typography.caption.fontSize + 1,
+            fontWeight: '700',
+            marginTop: spacing.xxs,
           }}
         >
           {t('legal:termsTitle')}
@@ -194,8 +157,8 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {t('legal:termsBody')}

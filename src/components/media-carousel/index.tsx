@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   FlatList,
   Pressable,
@@ -7,32 +8,48 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
+  type ListRenderItemInfo,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ListRenderItemInfo,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { Badge } from '@/components/ui';
+import { Badge, IconButton, ScrimGradient } from '@/components/ui';
 import { formatLocalizedNumber } from '@/i18n';
-import { useTheme } from '@/theme';
+import { resolveCatalogImageSource } from '@/lib/media/catalog-image-source';
+import { isPressableHovered, useTheme } from '@/theme';
 import type { MediaKind, MediaSourceRating, UiLanguage } from '@/types';
+import { resolveCarouselImagePolicy } from './policy';
 
 export interface MediaCarouselItem {
   readonly id: string;
   readonly title: string;
-  readonly subtitle?: string | null;
+  readonly subtitle?: string | null | undefined;
+  readonly overview?: string | null | undefined;
+  readonly genres?: readonly string[] | undefined;
+  readonly posterUrl?: string | null | undefined;
   readonly kind: MediaKind;
   readonly imageUrl: string | null;
-  readonly isPrototype?: boolean;
-  readonly sourceRating?: MediaSourceRating | null;
+  readonly releaseYear?: number | null | undefined;
+  readonly badgeLabel?: string | undefined;
+  readonly isPrototype?: boolean | undefined;
+  readonly sourceRating?: MediaSourceRating | null | undefined;
 }
 
 export interface MediaCarouselProps {
   readonly items: readonly MediaCarouselItem[];
   readonly onSelectItem: (item: MediaCarouselItem) => void;
-  readonly prefetchEnabled?: boolean;
-  readonly testID?: string;
+  readonly inspectLabel?: string | undefined;
+  readonly secondaryActionLabel?: string | undefined;
+  readonly onSecondaryAction?: ((item: MediaCarouselItem) => void) | undefined;
+  readonly containerWidth?: number | undefined;
+  readonly horizontalInset?: number | undefined;
+  readonly height?: number | undefined;
+  readonly prefetchEnabled?: boolean | undefined;
+  readonly noStore?: boolean | undefined;
+  readonly compact?: boolean | undefined;
+  readonly testID?: string | undefined;
 }
 
 function resolveUiLanguage(language: string): UiLanguage {
@@ -42,36 +59,58 @@ function resolveUiLanguage(language: string): UiLanguage {
 export function MediaCarousel({
   items,
   onSelectItem,
+  inspectLabel,
+  secondaryActionLabel,
+  onSecondaryAction,
+  containerWidth,
+  horizontalInset,
+  height,
   prefetchEnabled = true,
+  noStore = false,
+  compact = false,
   testID,
 }: MediaCarouselProps): ReactElement | null {
   const { t, i18n } = useTranslation(['common', 'catalog']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, radii, spacing, typography, highContrast, reduceMotion } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
+  const listRef = useRef<FlatList<MediaCarouselItem> | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedIds, setFailedIds] = useState<Readonly<Record<string, boolean>>>({});
+  const [failedPosterIds, setFailedPosterIds] = useState<Readonly<Record<string, boolean>>>({});
 
   const locale = resolveUiLanguage(i18n.language);
-  const horizontalInset = spacing.md;
-  const itemGap = spacing.sm;
-  const cardWidth = Math.max(240, Math.min(windowWidth - horizontalInset * 2, 520));
-  const cardHeight = Math.round(cardWidth * 0.58);
+  const effectiveContainerWidth = containerWidth ?? Math.min(windowWidth, 1200);
+  const effectiveInset = horizontalInset ?? 20;
+  const itemGap = 12;
+  const cardWidth = Math.max(260, effectiveContainerWidth - effectiveInset * 2);
+  const cardHeight = height ?? (compact ? 224 : 288);
   const snapInterval = cardWidth + itemGap;
+  const isSpotlight = cardWidth >= 680;
+  const imagePolicy = resolveCarouselImagePolicy(noStore);
 
   useEffect(() => {
-    if (!prefetchEnabled || items.length === 0) {
+    if (items.length === 0) {
+      setActiveIndex(0);
+      return;
+    }
+    setActiveIndex((prev) => Math.min(prev, items.length - 1));
+  }, [items.length]);
+
+  useEffect(() => {
+    if (!prefetchEnabled || !imagePolicy.prefetchEnabled || items.length === 0) {
       return;
     }
     const candidates = [items[activeIndex], items[activeIndex + 1]];
     const urls = candidates
-      .map((entry) => entry?.imageUrl ?? null)
-      .filter((url): url is string => url !== null && url.length > 0);
+      .flatMap((entry) => [entry?.imageUrl ?? null, entry?.posterUrl ?? null])
+      .filter((url): url is string => url !== null && url.length > 0)
+      .filter((url) => typeof resolveCatalogImageSource(url) !== 'number');
     if (urls.length > 0) {
       void Image.prefetch(urls).catch(() => {
         return;
       });
     }
-  }, [activeIndex, items, prefetchEnabled]);
+  }, [activeIndex, imagePolicy.prefetchEnabled, items, prefetchEnabled]);
 
   const handleScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -83,26 +122,83 @@ export function MediaCarousel({
     [items.length, snapInterval],
   );
 
+  const getItemLayout = useCallback(
+    (_: ArrayLike<MediaCarouselItem> | null | undefined, index: number) => ({
+      length: snapInterval,
+      offset: snapInterval * index,
+      index,
+    }),
+    [snapInterval],
+  );
+
+  const scrollToSlide = useCallback(
+    (nextIndex: number) => {
+      if (items.length === 0) {
+        return;
+      }
+      const clamped = Math.max(0, Math.min(items.length - 1, nextIndex));
+      setActiveIndex(clamped);
+      listRef.current?.scrollToIndex({
+        index: clamped,
+        animated: !reduceMotion,
+      });
+    },
+    [items.length, reduceMotion],
+  );
+
   const handleImageError = useCallback((id: string) => {
     setFailedIds((prev) => ({ ...prev, [id]: true }));
+  }, []);
+
+  const handlePosterError = useCallback((id: string) => {
+    setFailedPosterIds((prev) => ({ ...prev, [id]: true }));
   }, []);
 
   const renderItem = useCallback(
     ({ item, index }: ListRenderItemInfo<MediaCarouselItem>) => {
       const hasImage =
         item.imageUrl !== null && item.imageUrl.length > 0 && !failedIds[item.id];
+      const hasPoster =
+        item.posterUrl !== null &&
+        item.posterUrl !== undefined &&
+        item.posterUrl.length > 0 &&
+        !failedPosterIds[item.id];
       const kindLabel = t(`common:mediaKinds.${item.kind}`);
-      const ratingLabel =
+      const shortScore =
         item.sourceRating !== null && item.sourceRating !== undefined
-          ? t('common:units.scoreOutOf', {
-              score: formatLocalizedNumber(item.sourceRating.score, locale, {
-                maximumFractionDigits: 1,
-              }),
-              scale: formatLocalizedNumber(item.sourceRating.scale, locale, {
-                maximumFractionDigits: 0,
-              }),
+          ? formatLocalizedNumber(item.sourceRating.score, locale, {
+              maximumFractionDigits: 1,
             })
           : null;
+
+      const metaParts: string[] = [kindLabel];
+      if (item.releaseYear !== undefined && item.releaseYear !== null) {
+        metaParts.push(String(item.releaseYear));
+      }
+      if (item.subtitle !== null && item.subtitle !== undefined && item.subtitle.length > 0) {
+        metaParts.push(item.subtitle);
+      }
+
+      const spotlightMetaParts: string[] = [];
+      if (item.releaseYear !== undefined && item.releaseYear !== null) {
+        spotlightMetaParts.push(String(item.releaseYear));
+      }
+      if (item.genres !== undefined && item.genres.length > 0) {
+        spotlightMetaParts.push(...item.genres.slice(0, 3));
+      } else if (
+        item.subtitle !== null &&
+        item.subtitle !== undefined &&
+        item.subtitle.length > 0
+      ) {
+        spotlightMetaParts.push(item.subtitle);
+      }
+      const spotlightMetaText =
+        spotlightMetaParts.length > 0 ? spotlightMetaParts.join(' · ') : metaParts.join(' · ');
+
+      const trimmedOverview =
+        item.overview !== null && item.overview !== undefined ? item.overview.trim() : '';
+      const topBadgeLabel = item.badgeLabel ?? t('catalog:home.featuredTitle');
+      const actionText = inspectLabel ?? t('common:actions.open');
 
       return (
         <Pressable
@@ -113,103 +209,327 @@ export function MediaCarousel({
             index: index + 1,
             total: items.length,
           })}
-          style={[
-            styles.slide,
-            {
-              width: cardWidth,
-              height: cardHeight,
-              borderRadius: radii.xl,
-              backgroundColor: colors.surfaceOverlay,
-              borderColor: colors.border,
-              borderWidth: highContrast ? 2 : 1,
-              marginRight: index === items.length - 1 ? 0 : itemGap,
-            },
-          ]}
+          style={(state) => {
+            const hovered = isPressableHovered(state);
+            return [
+              styles.slide,
+              {
+                width: cardWidth,
+                height: cardHeight,
+                borderRadius: radii.lg,
+                backgroundColor: colors.surfaceOverlay,
+                borderColor: hovered
+                  ? colors.borderHover
+                  : highContrast
+                    ? colors.focus
+                    : colors.accentSoftBorder,
+                borderWidth: highContrast ? 2 : 1,
+                marginRight: index === items.length - 1 ? 0 : itemGap,
+                transform: reduceMotion
+                  ? undefined
+                  : [{ scale: state.pressed ? 0.99 : hovered ? 1.005 : 1 }],
+              },
+            ];
+          }}
         >
           {hasImage && item.imageUrl !== null ? (
             <Image
-              source={{ uri: item.imageUrl }}
+              source={resolveCatalogImageSource(item.imageUrl)}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
-              transition={200}
-              cachePolicy="memory-disk"
+              transition={reduceMotion ? 0 : 200}
+              cachePolicy={imagePolicy.cachePolicy}
               onError={() => handleImageError(item.id)}
               accessibilityLabel={item.title}
             />
-          ) : null}
-          <View
-            style={[
-              styles.overlay,
-              {
-                backgroundColor: hasImage ? colors.scrim : colors.surfaceRaised,
-                padding: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
-          >
-            <View style={[styles.badgeRow, { gap: spacing.xs }]}>
-              <Badge label={kindLabel} tone="neutral" />
-              {item.isPrototype ? (
-                <Badge label={t('common:badges.prototype')} tone="accent" />
-              ) : null}
-              {ratingLabel !== null ? (
-                <Badge label={`★ ${ratingLabel}`} tone="neutral" />
-              ) : null}
+          ) : (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <View
+                style={[
+                  styles.fallbackWarmGlow,
+                  { backgroundColor: colors.accent, opacity: 0.26 },
+                ]}
+              />
+              <View
+                style={[
+                  styles.fallbackCoolGlow,
+                  { backgroundColor: colors.accentSoft, opacity: 0.72 },
+                ]}
+              />
             </View>
-            <Text
-              style={{
-                color: hasImage ? colors.onScrim : colors.text,
-                fontSize: typography.title.fontSize,
-                lineHeight: typography.title.lineHeight,
-                fontWeight: typography.title.fontWeight,
-              }}
-              numberOfLines={2}
-            >
-              {item.title}
-            </Text>
-            {item.subtitle !== null && item.subtitle !== undefined && item.subtitle.length > 0 ? (
-              <Text
-                style={{
-                  color: hasImage ? colors.onScrimMuted : colors.muted,
-                  fontSize: typography.caption.fontSize,
-                  lineHeight: typography.caption.lineHeight,
-                }}
-                numberOfLines={2}
-              >
-                {item.subtitle}
-              </Text>
-            ) : null}
-          </View>
+          )}
+
+          {isSpotlight ? (
+            <>
+              <ScrimGradient variant="spotlight" />
+              <View style={[styles.spotlightContent, { padding: spacing.xl, gap: spacing.xl }]}>
+                <View style={[styles.spotlightEditorial, { gap: spacing.sm }]}>
+                  <View style={[styles.spotlightPillRow, { gap: spacing.xs }]}>
+                    <Badge label={topBadgeLabel} tone="accent" iconName="sparkles" />
+                    <Badge label={kindLabel} tone="overlay" />
+                    {shortScore !== null ? (
+                      <Badge label={`★ ${shortScore}`} tone="overlay" />
+                    ) : null}
+                  </View>
+                  <Text
+                    style={{
+                      color: colors.onScrim,
+                      fontSize: typography.headline.fontSize,
+                      lineHeight: typography.headline.lineHeight,
+                      fontWeight: typography.headline.fontWeight,
+                      letterSpacing: -1.1,
+                    }}
+                    numberOfLines={2}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.onScrimMuted,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                      fontWeight: typography.caption.fontWeight,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {spotlightMetaText}
+                  </Text>
+                  {trimmedOverview.length > 0 ? (
+                    <Text
+                      style={{
+                        color: colors.onScrimMuted,
+                        fontSize: typography.body.fontSize,
+                        lineHeight: typography.body.lineHeight,
+                        fontWeight: typography.body.fontWeight,
+                      }}
+                      numberOfLines={3}
+                    >
+                      {trimmedOverview}
+                    </Text>
+                  ) : null}
+                  <View
+                    style={[
+                      styles.spotlightActionRow,
+                      { gap: spacing.sm, marginTop: spacing.xs },
+                    ]}
+                  >
+                    <View
+                      pointerEvents="none"
+                      accessible={false}
+                      style={[
+                        styles.heroAction,
+                        {
+                          backgroundColor: colors.heroActionBg,
+                          borderRadius: radii.sm,
+                          paddingHorizontal: spacing.md,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: colors.heroActionText,
+                          fontSize: typography.label.fontSize,
+                          lineHeight: typography.label.lineHeight,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {actionText}
+                      </Text>
+                      <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+                    </View>
+                    {secondaryActionLabel !== undefined && onSecondaryAction !== undefined ? (
+                      <Pressable
+                        onPress={(event: GestureResponderEvent) => {
+                          event.stopPropagation();
+                          onSecondaryAction(item);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={secondaryActionLabel}
+                        style={(buttonState) => {
+                          const buttonHovered = isPressableHovered(buttonState);
+                          return [
+                            styles.secondaryAction,
+                            {
+                              backgroundColor: colors.pillOverlayBg,
+                              borderRadius: radii.sm,
+                              paddingHorizontal: spacing.md,
+                              borderWidth: highContrast ? 1.5 : 1,
+                              borderColor:
+                                buttonHovered || highContrast
+                                  ? colors.onScrim
+                                  : colors.borderHover,
+                              opacity: buttonState.pressed ? 0.82 : 1,
+                            },
+                          ];
+                        }}
+                      >
+                        <Ionicons name="compass-outline" size={17} color={colors.onScrim} />
+                        <Text
+                          style={{
+                            color: colors.onScrim,
+                            fontSize: typography.label.fontSize,
+                            lineHeight: typography.label.lineHeight,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {secondaryActionLabel}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                {hasPoster && item.posterUrl !== null && item.posterUrl !== undefined ? (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.spotlightPosterFrame,
+                      {
+                        width: cardWidth >= 960 ? 168 : 144,
+                        borderRadius: radii.md,
+                        borderColor: highContrast ? colors.onScrim : colors.borderHover,
+                        backgroundColor: colors.surfaceOverlay,
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={resolveCatalogImageSource(item.posterUrl)}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      cachePolicy={imagePolicy.cachePolicy}
+                      transition={reduceMotion ? 0 : 200}
+                      onError={() => handlePosterError(item.id)}
+                      accessibilityLabel={item.title}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <>
+              <ScrimGradient variant="hero" />
+              <View style={styles.heroTop}>
+                <Badge label={topBadgeLabel} tone="overlay" iconName="sparkles" />
+                {shortScore !== null ? (
+                  <Badge label={`★ ${shortScore}`} tone="overlay" />
+                ) : null}
+              </View>
+              <View style={styles.heroBottom}>
+                <Text
+                  style={{
+                    color: colors.onScrimMuted,
+                    fontSize: typography.micro.fontSize,
+                    lineHeight: typography.micro.lineHeight,
+                  }}
+                  numberOfLines={1}
+                >
+                  {metaParts.join(' · ')}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.onScrim,
+                    fontSize: typography.headline.fontSize,
+                    lineHeight: typography.headline.lineHeight,
+                    fontWeight: typography.headline.fontWeight,
+                    letterSpacing: -1.4,
+                  }}
+                  numberOfLines={2}
+                >
+                  {item.title}
+                </Text>
+                {!compact && trimmedOverview.length > 0 ? (
+                  <Text
+                    style={{
+                      color: colors.onScrimMuted,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                    }}
+                    numberOfLines={2}
+                  >
+                    {trimmedOverview}
+                  </Text>
+                ) : null}
+                <View pointerEvents="none" accessible={false} style={styles.actionRow}>
+                  <View
+                    style={[
+                      styles.heroAction,
+                      {
+                        backgroundColor: colors.heroActionBg,
+                        borderRadius: radii.sm,
+                        paddingHorizontal: spacing.md,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.heroActionText,
+                        fontSize: typography.label.fontSize,
+                        lineHeight: typography.label.lineHeight,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {actionText}
+                    </Text>
+                    <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+                  </View>
+                </View>
+              </View>
+            </>
+          )}
         </Pressable>
       );
     },
     [
       cardHeight,
       cardWidth,
-      colors.border,
-      colors.muted,
+      colors.accent,
+      colors.accentSoft,
+      colors.accentSoftBorder,
+      colors.borderHover,
+      colors.focus,
+      colors.heroActionBg,
+      colors.heroActionText,
       colors.onScrim,
       colors.onScrimMuted,
-      colors.scrim,
+      colors.pillOverlayBg,
       colors.surfaceOverlay,
-      colors.surfaceRaised,
-      colors.text,
+      compact,
       failedIds,
+      failedPosterIds,
       handleImageError,
+      handlePosterError,
       highContrast,
+      imagePolicy.cachePolicy,
+      inspectLabel,
+      isSpotlight,
       itemGap,
       items.length,
       locale,
+      onSecondaryAction,
       onSelectItem,
-      radii.xl,
+      radii.lg,
+      radii.md,
+      radii.sm,
+      reduceMotion,
+      secondaryActionLabel,
       spacing.md,
+      spacing.sm,
+      spacing.xl,
       spacing.xs,
       t,
+      typography.body.fontSize,
+      typography.body.fontWeight,
+      typography.body.lineHeight,
       typography.caption.fontSize,
+      typography.caption.fontWeight,
       typography.caption.lineHeight,
-      typography.title.fontSize,
-      typography.title.lineHeight,
-      typography.title.fontWeight,
+      typography.headline.fontSize,
+      typography.headline.fontWeight,
+      typography.headline.lineHeight,
+      typography.label.fontSize,
+      typography.label.lineHeight,
+      typography.micro.fontSize,
+      typography.micro.lineHeight,
     ],
   );
 
@@ -221,12 +541,20 @@ export function MediaCarousel({
     <View
       testID={testID}
       accessibilityLabel={t('catalog:carousel.regionLabel')}
-      style={{ gap: spacing.sm }}
+      style={styles.wrapper}
     >
       <FlatList
+        ref={listRef}
         data={items}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
+        getItemLayout={getItemLayout}
+        onScrollToIndexFailed={(info) => {
+          listRef.current?.scrollToOffset({
+            offset: info.index * snapInterval,
+            animated: !reduceMotion,
+          });
+        }}
         horizontal
         showsHorizontalScrollIndicator={false}
         snapToInterval={snapInterval}
@@ -234,32 +562,72 @@ export function MediaCarousel({
         decelerationRate="fast"
         disableIntervalMomentum
         onMomentumScrollEnd={handleScrollEnd}
-        contentContainerStyle={{ paddingHorizontal: horizontalInset }}
+        contentContainerStyle={{ paddingHorizontal: effectiveInset }}
       />
       {items.length > 1 ? (
         <View
-          accessible
-          accessibilityRole="text"
-          accessibilityLabel={t('common:a11y.pageIndicator', {
-            current: activeIndex + 1,
-            total: items.length,
-          })}
-          style={[styles.indicatorRow, { gap: spacing.xs }]}
+          style={[
+            styles.footerRow,
+            {
+              paddingHorizontal: effectiveInset,
+              gap: spacing.sm,
+            },
+          ]}
         >
-          {items.map((item, idx) => {
-            const active = idx === activeIndex;
-            return (
-              <View
-                key={item.id}
-                style={{
-                  width: active ? 20 : 8,
-                  height: 8,
-                  borderRadius: radii.pill,
-                  backgroundColor: active ? colors.accent : colors.border,
-                }}
-              />
-            );
-          })}
+          {isSpotlight ? (
+            <IconButton
+              iconName="chevron-back"
+              variant="default"
+              size="sm"
+              disabled={activeIndex <= 0}
+              onPress={() => scrollToSlide(activeIndex - 1)}
+              accessibilityLabel={t('catalog:carousel.prevSlideA11y')}
+            />
+          ) : null}
+          <View
+            accessibilityLabel={t('common:a11y.pageIndicator', {
+              current: activeIndex + 1,
+              total: items.length,
+            })}
+            style={styles.indicatorRow}
+          >
+            {items.map((item, idx) => {
+              const active = idx === activeIndex;
+              return (
+                <Pressable
+                  key={item.id}
+                  hitSlop={8}
+                  onPress={() => scrollToSlide(idx)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('catalog:carousel.goToSlideA11y', {
+                    index: idx + 1,
+                    total: items.length,
+                  })}
+                  accessibilityState={{ selected: active }}
+                  style={styles.dotButton}
+                >
+                  <View
+                    style={{
+                      width: active ? 20 : 6,
+                      height: 6,
+                      borderRadius: radii.pill,
+                      backgroundColor: active ? colors.accentText : colors.borderSubtle,
+                    }}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+          {isSpotlight ? (
+            <IconButton
+              iconName="chevron-forward"
+              variant="default"
+              size="sm"
+              disabled={activeIndex >= items.length - 1}
+              onPress={() => scrollToSlide(activeIndex + 1)}
+              accessibilityLabel={t('catalog:carousel.nextSlideA11y')}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -267,20 +635,102 @@ export function MediaCarousel({
 }
 
 const styles = StyleSheet.create({
+  wrapper: {
+    gap: 8,
+  },
   slide: {
     overflow: 'hidden',
     justifyContent: 'flex-end',
+    position: 'relative',
   },
-  overlay: {
-    width: '100%',
+  fallbackWarmGlow: {
+    position: 'absolute',
+    right: -30,
+    top: -20,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
   },
-  badgeRow: {
+  fallbackCoolGlow: {
+    position: 'absolute',
+    left: -40,
+    bottom: -30,
+    width: 260,
+    height: 220,
+    borderRadius: 130,
+  },
+  spotlightContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  spotlightEditorial: {
+    flex: 1,
+    maxWidth: '62%',
+  },
+  spotlightPillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
   },
+  spotlightActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+  },
+  spotlightPosterFrame: {
+    aspectRatio: 2 / 3,
+    overflow: 'hidden',
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  heroTop: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  heroBottom: {
+    padding: 16,
+    gap: 8,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  heroAction: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  secondaryAction: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   indicatorRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  dotButton: {
+    minHeight: 28,
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -9,8 +9,10 @@ import {
   unitProgressRecordSchema,
   userMediaEntrySchema,
   type AppError,
+  type EpisodeProgress,
   type MediaKind,
   type MediaReleaseStatus,
+  type MediaSeason,
   type MediaUnit,
   type TrackingEventRecord,
   type TrackingStatus,
@@ -36,6 +38,12 @@ export const manualMediaInputSchema = z.object({
   runtimeMinutes: z.number().positive().nullable().optional(),
   lastChapterLabel: z.string().trim().min(1).max(64).nullable().optional(),
   releaseStatus: mediaReleaseStatusSchema.optional(),
+  initialStatus: trackingStatusSchema.optional(),
+  initialSeasonNumber: z.number().int().nonnegative().nullable().optional(),
+  initialEpisodeNumber: z.number().nonnegative().nullable().optional(),
+  initialChapterCount: z.number().nonnegative().nullable().optional(),
+  initialVolumeCount: z.number().int().nonnegative().nullable().optional(),
+  initialMovieWatched: z.boolean().optional(),
 });
 export type ManualMediaInput = z.infer<typeof manualMediaInputSchema>;
 
@@ -93,6 +101,7 @@ export const conflictFieldSchema = z.enum([
   'privateNote',
   'unitProgress',
   'chapterProgress',
+  'episodeProgress',
 ]);
 export type ConflictField = z.infer<typeof conflictFieldSchema>;
 
@@ -119,9 +128,38 @@ export type EntryConflictRecord = z.infer<typeof entryConflictRecordSchema>;
 export const conflictResolutionChoiceSchema = z.enum(['keepLocal', 'keepServer']);
 export type ConflictResolutionChoice = z.infer<typeof conflictResolutionChoiceSchema>;
 
+export type LibraryListSortBy = 'updatedAt' | 'lastProgressAt' | 'title' | 'rating';
+
 export interface LibraryListFilter {
   readonly status?: TrackingStatus;
   readonly mediaKind?: MediaKind;
+  readonly searchQuery?: string;
+  readonly sortBy?: LibraryListSortBy;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+export interface OutboxSummary {
+  readonly pendingCount: number;
+  readonly failedCount: number;
+  readonly conflictCount: number;
+}
+
+export interface TrackingEventsPageOptions {
+  readonly mediaId?: string;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface TrackingEventsPage {
+  readonly items: TrackingEventRecord[];
+  readonly hasMore: boolean;
+  readonly totalCount: number;
+}
+
+export interface ApplyRemoteSnapshotOptions {
+  readonly reconcileDeletions?: boolean;
+  readonly protectedMediaIds?: ReadonlySet<string>;
 }
 
 export interface AddEntryInput {
@@ -210,6 +248,28 @@ export interface CompleteUnitInput {
   readonly mediaId: string;
   readonly unit: MediaUnit;
   readonly allUnits?: readonly MediaUnit[];
+  readonly seasons?: readonly MediaSeason[];
+  readonly confirmResume?: boolean;
+  readonly actionId?: string;
+}
+
+export interface SetEpisodeProgressInput {
+  readonly scopeId: string;
+  readonly mediaId: string;
+  readonly seasonNumber: number | null;
+  readonly episodeNumber: number;
+  readonly units?: readonly MediaUnit[];
+  readonly seasons?: readonly MediaSeason[];
+  readonly confirmResume?: boolean;
+  readonly actionId?: string;
+}
+
+export interface SetChapterUnitsInput {
+  readonly scopeId: string;
+  readonly mediaId: string;
+  readonly targetUnitId: string | null;
+  readonly units: readonly MediaUnit[];
+  readonly volumeCount?: number;
   readonly confirmResume?: boolean;
   readonly actionId?: string;
 }
@@ -362,6 +422,7 @@ export interface ScopeExportData {
     readonly showInShowcase: boolean;
     readonly runCount: number;
     readonly chapterProgress: UserMediaEntry['chapterProgress'];
+    readonly episodeProgress?: EpisodeProgress | null;
     readonly isManual: boolean;
     readonly updatedAt: string;
   }>;

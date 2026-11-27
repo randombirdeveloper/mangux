@@ -11,6 +11,26 @@ const rlsSql = fs.readFileSync(
   'utf8',
 );
 
+const hardeningSql = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261126000003_p0_production_hardening.sql'),
+  'utf8',
+);
+
+const tierListsSql = fs.readFileSync(
+  path.join(process.cwd(), 'supabase', 'migrations', '20261126000004_tier_lists.sql'),
+  'utf8',
+);
+
+const episodeProgressSql = fs.readFileSync(
+  path.join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '20261127000008_episode_and_range_progress.sql',
+  ),
+  'utf8',
+);
+
 const REQUIRED_TABLES = [
   'media',
   'media_aliases',
@@ -267,8 +287,248 @@ describe('Supabase local config, seed, and pgTAP RLS/RPC test suite', () => {
       'request_account_deletion',
       'INVALID_DELETION_CONFIRMATION',
       'purge_provider_content',
+      'ACCOUNT_DELETED',
+      'resolve_conflict',
+      'recompute_user_stats',
+      'get_account_deletion_status',
+      'get_account_sync_snapshot_meta',
+      'get_user_export_snapshot',
+      'claim_next_account_export_job',
+      'claim_next_account_deletion_job',
+      'reapply_post_backup_deletions',
+      'search_catalog_index',
+      'get_discovery_shelf_page',
+      'get_catalog_media_detail',
+      'claim_catalog_worker_job',
+      'commit_catalog_discover_batch',
+      'commit_catalog_detail_batch',
     ]) {
       expect(pgTapSql).toContain(token);
     }
+  });
+});
+
+describe('P0 production hardening migration and config invariants', () => {
+  it('defines active account guard and hardens RLS write policies', () => {
+    expect(hardeningSql).toContain('create or replace function public.is_active_account(p_user_id uuid)');
+    expect(hardeningSql).toContain("adr.status in ('pending', 'processing', 'completed')");
+
+    for (const table of [
+      'user_media',
+      'user_unit_progress',
+      'tracking_events',
+      'user_preferences',
+      'profile_highlights',
+      'profiles',
+      'guest_merge_batches',
+    ]) {
+      expect(hardeningSql).toContain(`create policy ${table}_owner_insert on public.${table}`);
+      expect(hardeningSql).toContain(`create policy ${table}_owner_update on public.${table}`);
+      expect(hardeningSql).toContain(`create policy ${table}_owner_delete on public.${table}`);
+    }
+
+    expect(hardeningSql).toContain('create policy media_owner_manual_insert on public.media');
+    expect(hardeningSql).toContain('public.is_active_account(auth.uid())');
+
+    for (const restricted of [
+      'user_stats',
+      'account_export_requests',
+      'account_deletion_requests',
+    ]) {
+      expect(hardeningSql).toContain(`drop policy if exists ${restricted}_owner_insert on public.${restricted};`);
+      expect(hardeningSql).toContain(`drop policy if exists ${restricted}_owner_update on public.${restricted};`);
+      expect(hardeningSql).toContain(`drop policy if exists ${restricted}_owner_delete on public.${restricted};`);
+      expect(hardeningSql).toContain(`revoke insert, update, delete on public.${restricted} from authenticated;`);
+    }
+  });
+
+  it('creates cascade-safe retired handles, deletion status/restore ledger, and partial unique indexes', () => {
+    expect(hardeningSql).toContain('alter column previous_user_id drop not null');
+    expect(hardeningSql).toContain('foreign key (previous_user_id) references auth.users(id) on delete set null');
+    expect(hardeningSql).toContain('create table if not exists public.deletion_status_records');
+    expect(hardeningSql).toContain('revoke all on public.deletion_status_records from anon, authenticated;');
+    expect(hardeningSql).toContain('create table if not exists public.account_deletion_ledger');
+    expect(hardeningSql).toContain('revoke all on public.account_deletion_ledger from anon, authenticated;');
+    expect(hardeningSql).toContain('create unique index if not exists idx_account_deletion_active_user');
+    expect(hardeningSql).toContain('create unique index if not exists idx_account_export_active_user');
+    expect(hardeningSql).toContain('create unique index if not exists idx_catalog_dlq_unresolved_job_key');
+    expect(hardeningSql).toContain("'account-exports'");
+    expect(hardeningSql).toContain("'avatars'");
+  });
+
+  it('defines authoritative stats projection, lifecycle RPCs, and catalog index/worker RPCs', () => {
+    for (const fn of [
+      'recompute_user_stats',
+      'apply_tracking_action',
+      'merge_guest_batch',
+      'update_public_profile',
+      'get_public_profile_by_handle',
+      'request_account_export',
+      'request_account_deletion',
+      'get_account_deletion_status',
+      'get_account_sync_snapshot_meta',
+      'get_user_export_snapshot',
+      'claim_next_account_export_job',
+      'claim_next_account_deletion_job',
+      'reapply_post_backup_deletions',
+      'search_catalog_index',
+      'get_discovery_shelf_page',
+      'get_catalog_media_detail',
+      'claim_catalog_worker_job',
+      'commit_catalog_discover_batch',
+      'commit_catalog_detail_batch',
+    ]) {
+      expect(hardeningSql).toContain(`create or replace function public.${fn}`);
+    }
+
+    expect(hardeningSql).toContain('drop function if exists public.get_public_profile_by_handle(text);');
+    expect(hardeningSql).toContain("'resolve_conflict'");
+    expect(hardeningSql).toContain('for update skip locked');
+    expect(hardeningSql).toContain('reapplied_after_restore_at = now()');
+  });
+
+  it('configures staging redirect URLs and edge function JWT verification flags in supabase/config.toml', () => {
+    const configToml = fs.readFileSync(path.join(process.cwd(), 'supabase', 'config.toml'), 'utf8');
+    expect(configToml).toContain('"mangux-staging://auth/callback"');
+    expect(configToml).toContain('"https://staging.mangux.app/auth/callback"');
+    expect(configToml).toContain('[functions.catalog-api]');
+    expect(configToml).toContain('[functions.catalog-worker]');
+    expect(configToml).toContain('[functions.public-profile]');
+    expect(configToml).toContain('[functions.account-lifecycle]');
+    expect(configToml).toContain('[functions.public-tiers]');
+    expect(configToml).toContain('verify_jwt = false');
+  });
+});
+
+describe('Tier lists schema, RLS, RPCs, and pgTAP suite', () => {
+  const TIER_TABLES = [
+    'tier_boards',
+    'tier_rows',
+    'tier_items',
+    'tier_publications',
+    'tier_mutation_receipts',
+    'tier_profile_pins',
+    'tier_reports',
+    'tier_author_blocks',
+    'tier_moderation',
+    'tier_moderation_audit',
+  ];
+
+  it('creates mangux_internal schema, 5 provider_policy tier flags, and all 10 tier tables with RLS', () => {
+    expect(tierListsSql).toContain('create schema if not exists mangux_internal;');
+    expect(tierListsSql).toContain('revoke all on schema mangux_internal from public, anon, authenticated;');
+
+    for (const col of [
+      'allow_tier_local_ref',
+      'allow_tier_remote_ref',
+      'allow_tier_public_text',
+      'allow_tier_public_poster',
+      'allow_tier_template_clone',
+    ]) {
+      expect(tierListsSql).toContain(col);
+    }
+
+    for (const table of TIER_TABLES) {
+      expect(tierListsSql).toContain(`create table if not exists public.${table}`);
+      expect(tierListsSql).toContain(`alter table public.${table} enable row level security;`);
+      expect(tierListsSql).toContain(`create policy ${table}_service_role_all on public.${table}`);
+    }
+
+    for (const restricted of [
+      'tier_publications',
+      'tier_mutation_receipts',
+      'tier_reports',
+      'tier_moderation',
+      'tier_moderation_audit',
+    ]) {
+      expect(tierListsSql).toContain(`revoke all on public.${restricted} from anon, authenticated;`);
+    }
+  });
+
+  it('defines all tier list RPCs and lifecycle/purge/profile updates', () => {
+    for (const fn of [
+      'get_tier_board_manifest',
+      'get_tier_board',
+      'save_tier_board',
+      'preview_tier_publication',
+      'publish_tier_board',
+      'unpublish_tier_board',
+      'delete_tier_board',
+      'clone_public_tier_template',
+      'import_guest_tier_boards',
+      'set_profile_tier_pins',
+      'get_public_tier_board',
+      'report_public_tier_board',
+      'block_tier_author_by_share',
+      'unblock_tier_author',
+      'moderate_tier_board',
+      'purge_provider_content',
+      'get_public_profile_by_handle',
+      'get_user_export_snapshot',
+      'request_account_deletion',
+      'reapply_post_backup_deletions',
+    ]) {
+      expect(tierListsSql).toContain(`create or replace function public.${fn}`);
+    }
+  });
+
+  it('provides pgTAP tier_lists_rls_and_rpcs.test.sql with exact plan count', () => {
+    const pgTapPath = path.join(
+      process.cwd(),
+      'supabase',
+      'tests',
+      'database',
+      'tier_lists_rls_and_rpcs.test.sql',
+    );
+    expect(fs.existsSync(pgTapPath)).toBe(true);
+    const pgTapSql = fs.readFileSync(pgTapPath, 'utf8');
+
+    expect(pgTapSql).toMatch(/^\s*begin;/m);
+    expect(pgTapSql).toContain('select * from finish();');
+    expect(pgTapSql).toMatch(/^\s*rollback;\s*$/m);
+
+    const planMatch = /select\s+plan\((\d+)\);/.exec(pgTapSql);
+    expect(planMatch).not.toBeNull();
+    const plannedCount = Number(planMatch?.[1] ?? '0');
+    const assertionMatches =
+      pgTapSql.match(/^\s*select\s+(?:is|isnt|ok|throws_ok|lives_ok)\(/gm) ?? [];
+    expect(plannedCount).toBeGreaterThan(0);
+    expect(assertionMatches.length).toBe(plannedCount);
+  });
+});
+
+describe('Episode and range progress migration invariants', () => {
+  it('adds episode columns, expands tracking_events check constraint, and updates tracking and merge RPCs', () => {
+    expect(episodeProgressSql).toContain('alter table public.user_media');
+    expect(episodeProgressSql).toContain('episode_season_number integer');
+    expect(episodeProgressSql).toContain('episode_number numeric(14,4)');
+    expect(episodeProgressSql).toContain('add constraint tracking_events_event_type_check');
+    expect(episodeProgressSql).toContain("'set_episode_progress'");
+    expect(episodeProgressSql).toContain("'set_chapter_units'");
+
+    expect(episodeProgressSql).toContain('create or replace function public.apply_tracking_action');
+    expect(episodeProgressSql).toContain('set search_path = public, pg_temp');
+    expect(episodeProgressSql).toContain('public.is_active_account(v_user_id)');
+    expect(episodeProgressSql).toContain("'episodeSeasonNumber', v_existing.episode_season_number");
+    expect(episodeProgressSql).toContain("'episodeNumber', v_existing.episode_number");
+    expect(episodeProgressSql).toContain("elsif v_event_type = 'set_episode_progress' then");
+    expect(episodeProgressSql).toContain("elsif v_event_type = 'set_chapter_units' then");
+    expect(episodeProgressSql).toContain('completedUnitPayloads');
+    expect(episodeProgressSql).toContain('undoneUnitIds');
+    expect(episodeProgressSql).toContain('perform public.recompute_user_stats(v_user_id);');
+
+    expect(episodeProgressSql).toContain('create or replace function public.merge_guest_batch');
+    expect(episodeProgressSql).toContain('set search_path = public, extensions, pg_temp');
+    expect(episodeProgressSql).toContain('episode_season_number');
+    expect(episodeProgressSql).toContain('episode_number');
+    expect(episodeProgressSql).toContain("'accountEpisodeNumber'");
+    expect(episodeProgressSql).toContain("'guestEpisodeNumber'");
+
+    const pgTapSql = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'tests', 'database', 'rls_and_rpcs.test.sql'),
+      'utf8',
+    );
+    expect(pgTapSql).toContain('set_episode_progress');
+    expect(pgTapSql).toContain('set_chapter_units');
   });
 });

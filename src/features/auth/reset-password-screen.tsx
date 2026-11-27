@@ -1,11 +1,29 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState, type ReactElement } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeadBar } from '@/components/head-bar';
-import { Button, EmptyState, ErrorBanner, TextInput } from '@/components/ui';
+import {
+  BrandMark,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  SymbolBlock,
+  TextInput,
+} from '@/components/ui';
 import { useTheme } from '@/theme';
 
+import { AuthBanner } from './sign-in-screen';
 import { useAuth } from './use-auth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -27,7 +45,8 @@ export function ResetPasswordScreen({
   onBack,
 }: ResetPasswordScreenProps): ReactElement {
   const { t } = useTranslation(['auth', 'common', 'errors']);
-  const { colors, spacing, typography } = useTheme();
+  const { colors, typography, highContrast } = useTheme();
+  const insets = useSafeAreaInsets();
   const { lastAuthError, requestPasswordReset, updatePassword, clearAuthError } = useAuth();
 
   const [emailInput, setEmailInput] = useState('');
@@ -112,10 +131,13 @@ export function ResetPasswordScreen({
             : t('errors:unknown')
       : null;
 
+  const isSentNotice = mode === 'request' && sent;
+  const dockBackAction = onBackToSignIn ?? onBack;
+
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
       <HeadBar
-        title={t('auth:resetPassword.title')}
+        title={t('auth:headerLabel')}
         showBack={onBack !== undefined}
         {...(onBack !== undefined ? { onBack } : {})}
       />
@@ -126,7 +148,7 @@ export function ResetPasswordScreen({
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { padding: spacing.md, gap: spacing.md },
+            { paddingHorizontal: 20, paddingTop: 5, paddingBottom: 28, gap: 14 },
           ]}
           keyboardShouldPersistTaps="handled"
         >
@@ -139,74 +161,175 @@ export function ResetPasswordScreen({
             />
           ) : null}
 
-          {mode === 'request' && sent ? (
-            <EmptyState
-              title={t('auth:resetPassword.sentTitle')}
-              description={t('auth:resetPassword.sentBody')}
-              {...(onBackToSignIn !== undefined
-                ? {
-                    primaryAction: {
-                      label: t('auth:callback.backToSignIn'),
-                      onPress: onBackToSignIn,
-                    },
+          {isSentNotice ? (
+            <View style={styles.noticeCenter} testID="reset-password-sent">
+              <BrandMark size="lg" iconName="mail-open-outline" />
+              <Text
+                style={{
+                  color: colors.accentText,
+                  fontSize: 10,
+                  lineHeight: 14,
+                  fontWeight: '700',
+                  letterSpacing: 1.5,
+                  textTransform: 'uppercase',
+                }}
+              >
+                {t('auth:emailSent.resetEyebrow')}
+              </Text>
+              <Text
+                accessibilityRole="header"
+                style={{
+                  color: colors.text,
+                  fontSize: typography.headline.fontSize,
+                  lineHeight: typography.headline.lineHeight,
+                  fontWeight: '700',
+                  letterSpacing: -1.3,
+                }}
+              >
+                {t('auth:emailSent.title')}
+              </Text>
+              <Text
+                style={{
+                  color: colors.muted,
+                  fontSize: typography.caption.fontSize,
+                  lineHeight: typography.caption.lineHeight,
+                }}
+              >
+                {t('auth:emailSent.resetBody')}
+              </Text>
+
+              <View
+                style={[
+                  styles.emailCard,
+                  {
+                    backgroundColor: colors.surfaceRaised,
+                    borderColor: highContrast ? colors.border : colors.borderSubtle,
+                    borderWidth: highContrast ? 2 : 1,
+                  },
+                ]}
+              >
+                <SymbolBlock iconName="mail-outline" />
+                <View style={styles.emailCardMeta}>
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.bodyStrong.fontSize,
+                      fontWeight: '700',
+                    }}
+                    numberOfLines={1}
+                  >
+                    {emailInput.trim()}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                  >
+                    {t('auth:emailSent.inboxHint')}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  if (!submitting) {
+                    void handleRequestReset();
                   }
-                : {})}
-              testID="reset-password-sent"
-            />
+                }}
+                disabled={submitting}
+                hitSlop={6}
+                accessibilityRole="button"
+                style={[styles.resendRow, { opacity: submitting ? 0.55 : 1 }]}
+              >
+                <Text
+                  style={{
+                    color: colors.accentText,
+                    fontSize: typography.micro.fontSize,
+                    fontWeight: '700',
+                  }}
+                >
+                  {t('auth:emailSent.resendLink')}
+                </Text>
+                <Ionicons name="refresh" size={16} color={colors.accentText} />
+              </Pressable>
+            </View>
           ) : null}
 
           {mode === 'request' && !sent ? (
             <>
-              <Text
-                style={{
-                  color: colors.muted,
-                  fontSize: typography.body.fontSize,
-                  lineHeight: typography.body.lineHeight,
-                }}
-              >
-                {t('auth:resetPassword.subtitle')}
-              </Text>
+              <AuthBanner />
 
-              <TextInput
-                label={t('auth:signIn.emailLabel')}
-                value={emailInput}
-                onChangeText={(text) => {
-                  setEmailInput(text);
-                  if (emailError !== null) {
-                    setEmailError(null);
-                  }
-                }}
-                placeholder={t('auth:signIn.emailPlaceholder')}
-                error={emailError}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  void handleRequestReset();
-                }}
-                testID="reset-password-email-input"
-              />
+              <View style={styles.leadBlock}>
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    color: colors.text,
+                    fontSize: typography.headline.fontSize,
+                    lineHeight: typography.headline.lineHeight,
+                    fontWeight: '700',
+                    letterSpacing: -1.3,
+                  }}
+                >
+                  {t('auth:resetPassword.title')}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.muted,
+                    fontSize: typography.caption.fontSize,
+                    lineHeight: typography.caption.lineHeight,
+                  }}
+                >
+                  {t('auth:resetPassword.subtitle')}
+                </Text>
+              </View>
 
-              <Button
-                label={t('auth:resetPassword.submit')}
-                onPress={() => {
-                  void handleRequestReset();
-                }}
-                loading={submitting}
-                fullWidth
-                testID="reset-password-submit"
-              />
-
-              {onBackToSignIn !== undefined ? (
-                <Button
-                  label={t('auth:callback.backToSignIn')}
-                  onPress={onBackToSignIn}
-                  variant="ghost"
-                  fullWidth
-                  testID="reset-password-back-sign-in"
+              <View style={styles.formBlock}>
+                <TextInput
+                  label={t('auth:signIn.emailLabel')}
+                  value={emailInput}
+                  onChangeText={(text) => {
+                    setEmailInput(text);
+                    if (emailError !== null) {
+                      setEmailError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signIn.emailPlaceholder')}
+                  error={emailError}
+                  rightSlot={<Ionicons name="mail-outline" size={20} color={colors.muted} />}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleRequestReset();
+                  }}
+                  testID="reset-password-email-input"
                 />
-              ) : null}
+
+                <Button
+                  label={t('auth:resetPassword.sendLink')}
+                  onPress={() => {
+                    void handleRequestReset();
+                  }}
+                  variant="primary"
+                  leftSlot={<Ionicons name="mail-outline" size={19} color={colors.onAccent} />}
+                  loading={submitting}
+                  fullWidth
+                  testID="reset-password-submit"
+                />
+
+                {onBackToSignIn !== undefined ? (
+                  <Button
+                    label={t('auth:callback.backToSignIn')}
+                    onPress={onBackToSignIn}
+                    variant="ghost"
+                    fullWidth
+                    testID="reset-password-back-sign-in"
+                  />
+                ) : null}
+              </View>
             </>
           ) : null}
 
@@ -227,58 +350,101 @@ export function ResetPasswordScreen({
 
           {mode === 'update' && !updated ? (
             <>
-              <TextInput
-                label={t('auth:resetPassword.newPasswordLabel')}
-                value={newPasswordInput}
-                onChangeText={(text) => {
-                  setNewPasswordInput(text);
-                  if (passwordError !== null) {
-                    setPasswordError(null);
-                  }
-                }}
-                placeholder={t('auth:signUp.passwordPlaceholder')}
-                error={passwordError}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="next"
-                testID="reset-password-new-input"
-              />
+              <AuthBanner />
 
-              <TextInput
-                label={t('auth:signUp.confirmPasswordLabel')}
-                value={confirmPasswordInput}
-                onChangeText={(text) => {
-                  setConfirmPasswordInput(text);
-                  if (confirmError !== null) {
-                    setConfirmError(null);
-                  }
-                }}
-                placeholder={t('auth:signUp.confirmPasswordPlaceholder')}
-                error={confirmError}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  void handleUpdatePassword();
-                }}
-                testID="reset-password-confirm-input"
-              />
+              <View style={styles.leadBlock}>
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    color: colors.text,
+                    fontSize: typography.headline.fontSize,
+                    lineHeight: typography.headline.lineHeight,
+                    fontWeight: '700',
+                    letterSpacing: -1.3,
+                  }}
+                >
+                  {t('auth:resetPassword.newPasswordLabel')}
+                </Text>
+              </View>
 
-              <Button
-                label={t('auth:resetPassword.updatePasswordSubmit')}
-                onPress={() => {
-                  void handleUpdatePassword();
-                }}
-                loading={submitting}
-                fullWidth
-                testID="reset-password-update-submit"
-              />
+              <View style={styles.formBlock}>
+                <TextInput
+                  label={t('auth:resetPassword.newPasswordLabel')}
+                  value={newPasswordInput}
+                  onChangeText={(text) => {
+                    setNewPasswordInput(text);
+                    if (passwordError !== null) {
+                      setPasswordError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.passwordPlaceholder')}
+                  error={passwordError}
+                  secureTextEntry
+                  showPasswordToggle
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  testID="reset-password-new-input"
+                />
+
+                <TextInput
+                  label={t('auth:signUp.confirmPasswordLabel')}
+                  value={confirmPasswordInput}
+                  onChangeText={(text) => {
+                    setConfirmPasswordInput(text);
+                    if (confirmError !== null) {
+                      setConfirmError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.confirmPasswordPlaceholder')}
+                  error={confirmError}
+                  secureTextEntry
+                  showPasswordToggle
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleUpdatePassword();
+                  }}
+                  testID="reset-password-confirm-input"
+                />
+
+                <Button
+                  label={t('auth:resetPassword.updatePasswordSubmit')}
+                  onPress={() => {
+                    void handleUpdatePassword();
+                  }}
+                  variant="primary"
+                  loading={submitting}
+                  fullWidth
+                  testID="reset-password-update-submit"
+                />
+              </View>
             </>
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {isSentNotice && dockBackAction !== undefined ? (
+        <View
+          style={[
+            styles.dock,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.borderSubtle,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
+          ]}
+        >
+          <Button
+            label={t('common:actions.backToSignIn')}
+            onPress={dockBackAction}
+            variant="primary"
+            leftSlot={<Ionicons name="arrow-back" size={19} color={colors.onAccent} />}
+            fullWidth
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -292,5 +458,41 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+  },
+  leadBlock: {
+    gap: 6,
+  },
+  formBlock: {
+    gap: 12,
+  },
+  noticeCenter: {
+    marginTop: 36,
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  emailCard: {
+    width: '100%',
+    borderRadius: 15,
+    padding: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  emailCardMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  resendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+  },
+  dock: {
+    borderTopWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
 });

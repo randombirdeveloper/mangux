@@ -1,0 +1,127 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { ReactElement, ReactNode } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+
+import { isPressableHovered, useTheme } from '@/theme';
+
+import type { IoniconName } from './brand-mark';
+
+export interface SectionHeaderProps {
+  readonly title: string;
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
+  readonly actionIconName?: IoniconName;
+  readonly meta?: string;
+  readonly rightSlot?: ReactNode;
+  readonly testID?: string;
+  readonly style?: StyleProp<ViewStyle>;
+}
+
+export function SectionHeader({
+  title,
+  actionLabel,
+  onAction,
+  actionIconName,
+  meta,
+  rightSlot,
+  testID,
+  style,
+}: SectionHeaderProps): ReactElement {
+  const { colors, typography } = useTheme();
+
+  return (
+    <View testID={testID} style={[styles.container, style]}>
+      <Text
+        accessibilityRole="header"
+        style={[
+          styles.title,
+          {
+            color: colors.text,
+            fontSize: typography.sectionTitle.fontSize,
+            lineHeight: typography.sectionTitle.lineHeight,
+            fontWeight: typography.sectionTitle.fontWeight,
+          },
+        ]}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+      {rightSlot !== undefined ? (
+        <View style={styles.right}>{rightSlot}</View>
+      ) : actionLabel !== undefined && onAction !== undefined ? (
+        <Pressable
+          onPress={onAction}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={actionLabel}
+          style={(state) => {
+            const hovered = isPressableHovered(state);
+            return [
+              styles.actionLink,
+              {
+                opacity: state.pressed ? 0.72 : hovered ? 0.85 : 1,
+              },
+            ];
+          }}
+        >
+          <Text
+            style={{
+              color: colors.accentText,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
+              fontWeight: '700',
+            }}
+            numberOfLines={1}
+          >
+            {actionLabel}
+          </Text>
+          {actionIconName !== undefined ? (
+            <Ionicons name={actionIconName} size={16} color={colors.accentText} />
+          ) : null}
+        </Pressable>
+      ) : meta !== undefined ? (
+        <Text
+          style={{
+            color: colors.muted,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
+          }}
+          numberOfLines={1}
+        >
+          {meta}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  title: {
+    flex: 1,
+    minWidth: 0,
+    letterSpacing: -0.5,
+  },
+  right: {
+    flexShrink: 0,
+  },
+  actionLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 28,
+    flexShrink: 0,
+  },
+});

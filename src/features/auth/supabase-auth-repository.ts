@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { getAppConfig } from '@/lib/config';
 import {
   RememberMeStorageAdapter,
   getSharedAuthStorage,
@@ -7,7 +8,7 @@ import {
   type StorageErrorReason,
   type TypedSupabaseClient,
 } from '@/lib/supabase';
-import { createAppError } from '@/types';
+import { createAppError, type AppError } from '@/types';
 
 import {
   classifyAuthError,
@@ -51,6 +52,64 @@ function toAuthSession(
   };
 }
 
+function buildAuthEventSignature(
+  event: AuthStateChangeEvent,
+  accessToken?: string,
+): string {
+  if (event.kind === 'signedOut') {
+    return 'signedOut::';
+  }
+  if (event.kind === 'reauthRequired') {
+    return `reauthRequired:${event.error.kind}:`;
+  }
+  const userId = event.session?.userId ?? '';
+  return `${event.kind}:${userId}:${accessToken ?? ''}`;
+}
+
+function classifyVerifyCallbackError(error: unknown): AppError {
+  const baseError = classifyAuthError(error);
+  if (baseError.kind === 'network' || baseError.kind === 'timeout' || baseError.kind === 'rateLimited') {
+    return baseError;
+  }
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && 'message' in error
+        ? String(Reflect.get(error, 'message'))
+        : '';
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String(Reflect.get(error, 'code'))
+      : '';
+  const combined = `${code} ${message}`.toLowerCase();
+  if (
+    combined.includes('flow_state_not_found') ||
+    combined.includes('already_used') ||
+    combined.includes('already used') ||
+    combined.includes('token_already_used') ||
+    combined.includes('replayed') ||
+    combined.includes('already_confirmed') ||
+    combined.includes('already confirmed') ||
+    combined.includes('code_verifier')
+  ) {
+    return createAppError({
+      kind: 'conflict',
+      messageKey: 'auth:callback.replayedBody',
+      field: 'token',
+      serverRevision: 0,
+      retryable: false,
+    });
+  }
+  if (combined.includes('otp_expired') || combined.includes('expired')) {
+    return createAppError({
+      kind: 'reauthRequired',
+      messageKey: 'auth:callback.expiredBody',
+      retryable: false,
+    });
+  }
+  return baseError;
+}
+
 export interface SupabaseAuthRepositoryOptions {
   readonly client: TypedSupabaseClient;
   readonly storage: RememberMeStorageAdapter;
@@ -60,6 +119,8 @@ export class SupabaseAuthRepository implements AuthRepository {
   private readonly client: TypedSupabaseClient;
   private readonly storage: RememberMeStorageAdapter;
   private readonly listeners = new Set<(event: AuthStateChangeEvent) => void>();
+  private authSubscription: { unsubscribe: () => void } | null = null;
+  private lastEmittedEventKey: string | null = null;
   private lastKnownSession: AuthSession | null = null;
   private pendingStorageFailure = false;
 
@@ -87,6 +148,17 @@ export class SupabaseAuthRepository implements AuthRepository {
   public async bootstrap(): Promise<AuthBootstrapResult> {
     this.pendingStorageFailure = false;
     try {
+      await this.storage.bootstrapFromDriver();
+      if (this.pendingStorageFailure) {
+        return {
+          status: 'reauthRequired',
+          error: createAppError({
+            kind: 'reauthRequired',
+            messageKey: 'errors:reauthRequired',
+            retryable: false,
+          }),
+        };
+      }
       const { data, error } = await this.client.auth.getSession();
       if (this.pendingStorageFailure) {
         return {
@@ -193,7 +265,7 @@ export class SupabaseAuthRepository implements AuthRepository {
       }
       const session = toAuthSession(data.session, input.rememberMe);
       this.lastKnownSession = session;
-      this.emit({ kind: 'signedIn', session });
+      this.emit({ kind: 'signedIn', session }, data.session.access_token);
       return { ok: true, data: session };
     } catch (caught) {
       return { ok: false, error: classifyAuthError(caught) };
@@ -216,7 +288,7 @@ export class SupabaseAuthRepository implements AuthRepository {
       if (data.session !== null) {
         const session = toAuthSession(data.session, this.storage.isRememberMeEnabled());
         this.lastKnownSession = session;
-        this.emit({ kind: 'signedIn', session });
+        this.emit({ kind: 'signedIn', session }, data.session.access_token);
         return {
           ok: true,
           data: {
@@ -244,10 +316,11 @@ export class SupabaseAuthRepository implements AuthRepository {
     redirectTo?: string,
   ): Promise<AuthActionResult<void>> {
     try {
+      const resolvedRedirectTo = redirectTo ?? `${getAppConfig().publicProfileBaseUrl}/auth/callback`;
       const { error } = await this.client.auth.resend({
         type: 'signup',
         email: email.trim(),
-        ...(redirectTo !== undefined ? { options: { emailRedirectTo: redirectTo } } : {}),
+        options: { emailRedirectTo: resolvedRedirectTo },
       });
       if (error !== null) {
         return { ok: false, error: classifyAuthError(error) };
@@ -298,15 +371,15 @@ export class SupabaseAuthRepository implements AuthRepository {
       if (callback.code !== null) {
         const { data, error } = await this.client.auth.exchangeCodeForSession(callback.code);
         if (error !== null) {
-          return { ok: false, error: classifyAuthError(error) };
+          return { ok: false, error: classifyVerifyCallbackError(error) };
         }
         const session =
           data.session !== null
             ? toAuthSession(data.session, this.storage.isRememberMeEnabled())
             : null;
-        if (session !== null) {
+        if (session !== null && data.session !== null) {
           this.lastKnownSession = session;
-          this.emit({ kind: 'signedIn', session });
+          this.emit({ kind: 'signedIn', session }, data.session.access_token);
         }
         return {
           ok: true,
@@ -324,15 +397,15 @@ export class SupabaseAuthRepository implements AuthRepository {
           token_hash: callback.tokenHash,
         });
         if (error !== null) {
-          return { ok: false, error: classifyAuthError(error) };
+          return { ok: false, error: classifyVerifyCallbackError(error) };
         }
         const session =
           data.session !== null
             ? toAuthSession(data.session, this.storage.isRememberMeEnabled())
             : null;
-        if (session !== null) {
+        if (session !== null && data.session !== null) {
           this.lastKnownSession = session;
-          this.emit({ kind: 'signedIn', session });
+          this.emit({ kind: 'signedIn', session }, data.session.access_token);
         }
         return {
           ok: true,
@@ -350,15 +423,15 @@ export class SupabaseAuthRepository implements AuthRepository {
           refresh_token: callback.refreshToken,
         });
         if (error !== null) {
-          return { ok: false, error: classifyAuthError(error) };
+          return { ok: false, error: classifyVerifyCallbackError(error) };
         }
         const session =
           data.session !== null
             ? toAuthSession(data.session, this.storage.isRememberMeEnabled())
             : null;
-        if (session !== null) {
+        if (session !== null && data.session !== null) {
           this.lastKnownSession = session;
-          this.emit({ kind: 'signedIn', session });
+          this.emit({ kind: 'signedIn', session }, data.session.access_token);
         }
         return {
           ok: true,
@@ -380,7 +453,7 @@ export class SupabaseAuthRepository implements AuthRepository {
         }),
       };
     } catch (caught) {
-      return { ok: false, error: classifyAuthError(caught) };
+      return { ok: false, error: classifyVerifyCallbackError(caught) };
     }
   }
 
@@ -420,31 +493,40 @@ export class SupabaseAuthRepository implements AuthRepository {
 
   public subscribeAuthChanges(listener: (event: AuthStateChangeEvent) => void): () => void {
     this.listeners.add(listener);
-    const { data } = this.client.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
-        this.lastKnownSession = null;
-        listener({ kind: 'signedOut' });
-        return;
-      }
-      if (event === 'PASSWORD_RECOVERY') {
-        const mapped =
-          session !== null ? toAuthSession(session, this.storage.isRememberMeEnabled()) : null;
-        listener({ kind: 'passwordRecovery', session: mapped });
-        return;
-      }
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session !== null) {
-        const mapped = toAuthSession(session, this.storage.isRememberMeEnabled());
-        this.lastKnownSession = mapped;
-        listener({
-          kind: event === 'SIGNED_IN' ? 'signedIn' : 'tokenRefreshed',
-          session: mapped,
-        });
-      }
-    });
+    if (this.authSubscription === null) {
+      const { data } = this.client.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT') {
+          this.lastKnownSession = null;
+          this.emit({ kind: 'signedOut' });
+          return;
+        }
+        if (event === 'PASSWORD_RECOVERY') {
+          const mapped =
+            session !== null ? toAuthSession(session, this.storage.isRememberMeEnabled()) : null;
+          this.emit({ kind: 'passwordRecovery', session: mapped }, session?.access_token);
+          return;
+        }
+        if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session !== null) {
+          const mapped = toAuthSession(session, this.storage.isRememberMeEnabled());
+          this.lastKnownSession = mapped;
+          this.emit(
+            {
+              kind: event === 'SIGNED_IN' ? 'signedIn' : 'tokenRefreshed',
+              session: mapped,
+            },
+            session.access_token,
+          );
+        }
+      });
+      this.authSubscription = data.subscription;
+    }
 
     return () => {
       this.listeners.delete(listener);
-      data.subscription.unsubscribe();
+      if (this.listeners.size === 0 && this.authSubscription !== null) {
+        this.authSubscription.unsubscribe();
+        this.authSubscription = null;
+      }
     };
   }
 
@@ -453,7 +535,12 @@ export class SupabaseAuthRepository implements AuthRepository {
     await this.storage.clearPersistedKeys();
   }
 
-  private emit(event: AuthStateChangeEvent): void {
+  private emit(event: AuthStateChangeEvent, accessToken?: string): void {
+    const signature = buildAuthEventSignature(event, accessToken);
+    if (this.lastEmittedEventKey === signature) {
+      return;
+    }
+    this.lastEmittedEventKey = signature;
     for (const listener of this.listeners) {
       listener(event);
     }
@@ -542,6 +629,19 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
     if (this.sessionRejected) {
       this.currentSession = null;
       await this.clearAuthStorage();
+      return {
+        status: 'reauthRequired',
+        error: createAppError({
+          kind: 'reauthRequired',
+          messageKey: 'errors:reauthRequired',
+          retryable: false,
+        }),
+      };
+    }
+
+    await this.storage.bootstrapFromDriver();
+    if (this.storageUnreadable) {
+      this.currentSession = null;
       return {
         status: 'reauthRequired',
         error: createAppError({
@@ -800,6 +900,29 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
         error: createAppError({
           kind: 'reauthRequired',
           messageKey: 'auth:callback.expiredBody',
+          retryable: false,
+        }),
+      };
+    }
+    if (tokenValue.includes('invalid')) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'validation',
+          messageKey: 'auth:callback.expiredBody',
+          field: 'token',
+          retryable: false,
+        }),
+      };
+    }
+    if (this.verifiedTokens.has(callback.dedupeKey) || tokenValue.includes('replayed')) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'conflict',
+          messageKey: 'auth:callback.replayedBody',
+          field: 'token',
+          serverRevision: 0,
           retryable: false,
         }),
       };

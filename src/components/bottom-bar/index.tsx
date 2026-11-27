@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTheme } from '@/theme';
+import { isPressableHovered, useTheme } from '@/theme';
 
 import {
   BOTTOM_TAB_ORDER,
@@ -96,8 +96,6 @@ export interface BottomBarProps {
   readonly testID?: string;
 }
 
-const MIN_TOUCH_TARGET = 48;
-
 export function BottomBar({
   activeTab,
   onSelectTab,
@@ -105,7 +103,7 @@ export function BottomBar({
   testID,
 }: BottomBarProps): ReactElement {
   const { t } = useTranslation('navigation');
-  const { colors, radii, spacing, typography, reduceMotion, highContrast } = useTheme();
+  const { colors, textScaleMultiplier, reduceMotion, highContrast } = useTheme();
   const insets = useSafeAreaInsets();
 
   const { isMeasured, handleTabLayout, indicatorAnimatedStyle } = useTabIndicator({
@@ -118,6 +116,8 @@ export function BottomBar({
     return found ?? BOTTOM_TAB_ITEMS[0];
   }).filter((item): item is TabVisualConfig => item !== undefined);
 
+  const labelFontSize = Math.min(Math.round(10 * textScaleMultiplier), 13);
+
   return (
     <View
       accessibilityRole="tablist"
@@ -126,12 +126,12 @@ export function BottomBar({
       style={[
         styles.outer,
         {
-          backgroundColor: colors.surfaceRaised,
-          borderTopColor: colors.border,
+          backgroundColor: colors.tabBar,
+          borderTopColor: colors.tabBarBorder,
           borderTopWidth: highContrast ? 2 : 1,
-          paddingBottom: Math.max(insets.bottom, spacing.xs),
-          paddingTop: spacing.xs,
-          paddingHorizontal: spacing.xs,
+          paddingBottom: Math.max(insets.bottom, 4),
+          paddingTop: 8,
+          paddingHorizontal: 6,
         },
       ]}
     >
@@ -142,10 +142,9 @@ export function BottomBar({
             style={[
               styles.capsule,
               {
-                backgroundColor: colors.accent,
-                borderRadius: radii.pill,
-                borderWidth: highContrast ? 1.5 : 0,
-                borderColor: colors.focus,
+                backgroundColor: colors.accentSoft,
+                borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
+                borderWidth: highContrast ? 1.5 : 1,
               },
               indicatorAnimatedStyle,
             ]}
@@ -156,12 +155,7 @@ export function BottomBar({
           const badgeCount = badges?.[item.routeName];
           const label = t(item.labelKey);
           const a11yLabel = t(item.a11yKey);
-          const contentColor =
-            selected && isMeasured
-              ? colors.onAccent
-              : selected
-                ? colors.accentText
-                : colors.muted;
+          const contentColor = selected ? colors.accentText : colors.muted;
 
           return (
             <Pressable
@@ -176,22 +170,36 @@ export function BottomBar({
               }
               accessibilityState={{ selected }}
               testID={`bottom-tab-${item.routeName}`}
-              style={[
-                styles.tabButton,
-                {
-                  minHeight: MIN_TOUCH_TARGET,
-                  paddingHorizontal: spacing.xxs,
-                  paddingVertical: spacing.xxs,
-                  borderRadius: radii.pill,
-                  backgroundColor:
-                    selected && !isMeasured ? colors.surfaceOverlay : 'transparent',
-                },
-              ]}
+              style={(state) => {
+                const hovered = isPressableHovered(state);
+                return [
+                  styles.tabButton,
+                  {
+                    backgroundColor:
+                      hovered && !selected ? colors.surfaceHover : 'transparent',
+                    opacity: state.pressed ? 0.82 : 1,
+                    transform: reduceMotion
+                      ? undefined
+                      : [{ scale: hovered && !selected ? 1.03 : 1 }],
+                  },
+                ];
+              }}
             >
-              <View style={styles.iconContainer}>
+              <View
+                style={[
+                  styles.iconContainer,
+                  selected && !isMeasured
+                    ? {
+                        backgroundColor: colors.accentSoft,
+                        borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
+                        borderWidth: highContrast ? 1.5 : 1,
+                      }
+                    : undefined,
+                ]}
+              >
                 <Ionicons
                   name={selected ? item.activeIcon : item.icon}
-                  size={20}
+                  size={22}
                   color={contentColor}
                 />
                 {badgeCount !== undefined && badgeCount > 0 ? (
@@ -199,8 +207,8 @@ export function BottomBar({
                     style={[
                       styles.badgeDot,
                       {
-                        backgroundColor: selected ? colors.onAccent : colors.accent,
-                        borderColor: colors.surfaceRaised,
+                        backgroundColor: colors.accent,
+                        borderColor: colors.tabBar,
                       },
                     ]}
                   />
@@ -209,10 +217,11 @@ export function BottomBar({
               <Text
                 style={{
                   color: contentColor,
-                  fontSize: Math.min(typography.label.fontSize, 13),
-                  lineHeight: Math.min(typography.label.lineHeight, 17),
+                  fontSize: labelFontSize,
+                  lineHeight: Math.round(labelFontSize * 1.3),
                   fontWeight: selected ? '700' : '500',
                   textAlign: 'center',
+                  letterSpacing: selected ? -0.1 : 0,
                 }}
                 numberOfLines={1}
                 ellipsizeMode="tail"
@@ -242,30 +251,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'stretch',
     position: 'relative',
+    gap: 2,
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
   },
   capsule: {
     position: 'absolute',
     top: 2,
     bottom: 2,
+    borderRadius: 14,
     left: 0,
   },
   tabButton: {
     flex: 1,
+    minHeight: 55,
+    paddingTop: 6,
+    paddingBottom: 4,
+    borderRadius: 14,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
+    justifyContent: 'flex-start',
+    gap: 3,
   },
   iconContainer: {
     position: 'relative',
+    width: 36,
+    height: 30,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeDot: {
     position: 'absolute',
-    top: -2,
-    right: -6,
-    width: 8,
-    height: 8,
+    top: 1,
+    right: -1,
+    width: 7,
+    height: 7,
     borderRadius: 4,
     borderWidth: 1,
   },

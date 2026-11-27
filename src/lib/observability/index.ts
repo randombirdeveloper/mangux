@@ -3,5 +3,19 @@ export {
   sanitizeTelemetryPayload,
   sanitizeTelemetryString,
 } from './sanitizer';
-export { reportError, reportEvent, setObservabilitySink } from './telemetry';
-export type { ObservabilitySink } from './telemetry';
+export {
+  BETA_ID_TTL_MS,
+  getOrRotateBetaId,
+  isBetaTelemetryOptedIn,
+  reportBetaProductEvent,
+  reportError,
+  reportEvent,
+  reportTechnicalHealthEvent,
+  setBetaTelemetryOptIn,
+  setObservabilitySink,
+} from './telemetry';
+export type {
+  BetaProductEventName,
+  ObservabilitySink,
+  TechnicalHealthDomain,
+} from './telemetry';

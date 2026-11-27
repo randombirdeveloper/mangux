@@ -1,0 +1,69 @@
+appId: ${APP_ID}
+name: Tier Lists Local Editing, Accessible Moves, Persistence, and Public Sharing
+tags:
+  - tier-lists
+  - guest
+  - offline
+  - accessibility
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-screen
+- tapOn:
+    id: library-tier-lists-button
+- assertVisible:
+    id: tier-lists-hub-screen
+- tapOn:
+    id: tier-lists-create-button
+- assertVisible:
+    id: new-tier-board-screen
+- tapOn:
+    id: new-tier-board-title-input
+- inputText: Favorite Anime Ranking
+- tapOn:
+    id: new-tier-board-submit
+- assertVisible:
+    id: tier-board-editor-screen
+- tapOn:
+    id: tier-editor-add-media-button
+- assertVisible:
+    id: media-picker-sheet
+- tapOn:
+    id: media-picker-search-input
+- inputText: Galata
+- tapOn:
+    id: media-picker-item-proto-series-galata
+- tapOn:
+    id: media-picker-confirm-add
+- assertVisible:
+    id: tier-item-card-proto-series-galata
+- tapOn:
+    id: tier-card-menu-proto-series-galata
+- assertVisible:
+    id: tier-card-menu-sheet
+- tapOn:
+    id: tier-card-move-tier-0
+- tapOn:
+    id: tier-editor-undo-button
+- tapOn:
+    id: tier-card-menu-proto-series-galata
+- tapOn:
+    id: tier-card-move-tier-0
+- stopApp
+- launchApp:
+    clearState: false
+- tapOn:
+    id: bottom-tab-library
+- tapOn:
+    id: library-tier-lists-button
+- assertVisible: Favorite Anime Ranking
+- tapOn: Favorite Anime Ranking
+- assertVisible:
+    id: tier-board-detail-screen
+- assertVisible:
+    id: tier-item-card-proto-series-galata

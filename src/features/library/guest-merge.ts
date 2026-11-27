@@ -18,12 +18,15 @@ import {
   type ScopeSnapshot,
 } from './types';
 
+export type GuestMergeEntryResolution = 'keep_guest' | 'keep_account';
+
 export interface GuestMergeCommitPayload {
   readonly accountScopeId: string;
   readonly batchId: string;
   readonly entries: readonly UserMediaEntry[];
   readonly unitProgress: readonly UnitProgressRecord[];
   readonly manualMedia: readonly ManualMediaRecord[];
+  readonly entryResolutions?: Readonly<Record<string, GuestMergeEntryResolution>>;
 }
 
 export type GuestMergeCommitResult =
@@ -168,6 +171,8 @@ function buildAutoMergedEntry(
         : match.accountEntry.privateNote,
     isFavorite: match.accountEntry.isFavorite || match.guestEntry.isFavorite,
     chapterProgress,
+    episodeProgress:
+      match.accountEntry.episodeProgress ?? match.guestEntry.episodeProgress ?? null,
     runCount: Math.max(match.accountEntry.runCount, match.guestEntry.runCount),
     revision: match.accountEntry.revision + 1,
     updatedAt: nowIso,
@@ -228,6 +233,7 @@ export async function executeGuestMerge(
   const entriesToCommit: UserMediaEntry[] = [];
   const unitsToCommit: UnitProgressRecord[] = [];
   const manualMediaToCommit: ManualMediaRecord[] = [];
+  const entryResolutions: Record<string, GuestMergeEntryResolution> = {};
 
   for (const newEntry of preview.newEntries) {
     entriesToCommit.push({
@@ -236,6 +242,7 @@ export async function executeGuestMerge(
       syncState: 'synced',
       updatedAt: nowIso,
     });
+    entryResolutions[newEntry.mediaId] = 'keep_guest';
     const entryUnits = guestSnapshot.unitProgress.filter((u) => u.mediaId === newEntry.mediaId);
     for (const unit of entryUnits) {
       unitsToCommit.push({ ...unit, scopeId: accountScopeId });
@@ -244,6 +251,7 @@ export async function executeGuestMerge(
 
   for (const match of preview.autoMergeableMatches) {
     entriesToCommit.push(buildAutoMergedEntry(match, accountScopeId, nowIso));
+    entryResolutions[match.mediaId] = 'keep_guest';
     for (const unit of match.mergedUnits) {
       unitsToCommit.push({ ...unit, scopeId: accountScopeId });
     }
@@ -252,6 +260,7 @@ export async function executeGuestMerge(
   for (const conflict of preview.conflicts) {
     const choice = resolutions.conflictChoices[conflict.mediaId] ?? 'keepAccount';
     entriesToCommit.push(buildConflictResolvedEntry(conflict, choice, accountScopeId, nowIso));
+    entryResolutions[conflict.mediaId] = choice === 'keepAccount' ? 'keep_account' : 'keep_guest';
     const guestUnits = guestSnapshot.unitProgress.filter((u) => u.mediaId === conflict.mediaId);
     const accountUnits = accountSnapshot.unitProgress.filter((u) => u.mediaId === conflict.mediaId);
 
@@ -282,6 +291,7 @@ export async function executeGuestMerge(
       syncState: 'synced',
       updatedAt: nowIso,
     });
+    entryResolutions[manualEntry.mediaId] = 'keep_guest';
     const manualRecord = guestSnapshot.manualMedia.find((m) => m.id === manualEntry.mediaId);
     if (manualRecord !== undefined) {
       manualMediaToCommit.push({ ...manualRecord, scopeId: accountScopeId, updatedAt: nowIso });
@@ -307,6 +317,7 @@ export async function executeGuestMerge(
       entries: entriesToCommit,
       unitProgress: unitsToCommit,
       manualMedia: manualMediaToCommit,
+      entryResolutions,
     });
   } catch {
     return {

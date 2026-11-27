@@ -2,6 +2,8 @@ import { runMigrations, type SqliteDriver } from '@/lib/storage';
 import {
   createAppError,
   type ChapterProgressMode,
+  type EpisodeProgress,
+  type MediaUnit,
   type TrackingEventRecord,
   type TrackingStatus,
   type UnitProgressRecord,
@@ -9,12 +11,18 @@ import {
 } from '@/types';
 import type { LibraryRepository } from './repository';
 import {
+  buildManualEpisodeUnitsForEntry,
   buildManualMediaArtifacts,
+  buildSeasonNumberMap,
   canTransitionChapterModeToUnits,
   canonicalizeJson,
   computeActionPayloadHash,
+  computeChapterUnitRangeChanges,
+  computeEpisodeUnitRangeChanges,
   createNextRunId,
   determineInitialChapterProgress,
+  isEpisodePositionHigher,
+  parseEpisodePositionFromUnit,
   resolveStatusOnProgress,
   selectNextNormalReleasedUnit,
   shouldSuggestCompletion,
@@ -31,6 +39,8 @@ import {
   buildManualMediaAddPayload,
   buildNoteChangePayload,
   buildScoreChangePayload,
+  buildSetChapterUnitsPayload,
+  buildSetEpisodeProgressPayload,
   buildShowcaseChangePayload,
   buildStartRewatchPayload,
   buildStatusChangePayload,
@@ -39,14 +49,20 @@ import {
   findUnitProgress,
   getEntryFromDriver,
   getEntryOrThrow,
+  getLocalMetaFlagFromDriver,
   insertManualMedia,
   insertUserMedia,
+  listContinueEntriesFromDriver,
   listEntriesFromDriver,
+  listOfflineSearchCandidatesFromDriver,
   listManualMediaFromDriver,
   listTrackingEventsFromDriver,
+  listTrackingEventsPageFromDriver,
+  listUnitProgressForMediaIdsFromDriver,
   listUnitProgressFromDriver,
   recordTrackingEventAndOutbox,
   runIdempotentEntryMutation,
+  setLocalMetaFlagInDriver,
   updateUserMedia,
   upsertUnitProgress,
 } from './sqlite/event-store';
@@ -59,17 +75,21 @@ import {
 } from './sqlite/scope-ops';
 import {
   getEntryConflict,
+  getOutboxSummary,
   incrementOutboxAttempt,
   listOutbox,
   markEntryConflict,
   markOutboxFailed,
   markOutboxSynced,
+  requeueMissingUnitCompletions,
   resolveEntryConflict,
 } from './sqlite/sync-ops';
 import {
   isGuestScope,
+  manualMediaInputSchema,
   type AddEntryInput,
   type AddEntryResult,
+  type ApplyRemoteSnapshotOptions,
   type CompleteMovieInput,
   type CompleteMovieResult,
   type CompleteUnitInput,
@@ -87,15 +107,20 @@ import {
   type MutationResult,
   type OutboxItem,
   type OutboxStatus,
+  type OutboxSummary,
   type ScopeExportData,
   type ScopeSnapshot,
   type SetChapterCounterInput,
   type SetChapterLabelInput,
+  type SetChapterUnitsInput,
+  type SetEpisodeProgressInput,
   type SetFavoriteInput,
   type SetPrivateNoteInput,
   type SetScoreInput,
   type SetShowcaseInput,
   type StartRewatchInput,
+  type TrackingEventsPage,
+  type TrackingEventsPageOptions,
   type UndoActionInput,
   type UndoActionResult,
   type UpdateStatusInput,
@@ -136,12 +161,32 @@ export class SqliteLibraryRepository implements LibraryRepository {
     return listEntriesFromDriver(this.driver, scopeId, filter);
   }
 
+  listOfflineSearchCandidates(
+    scopeId: string,
+    mediaKind: UserMediaEntry['mediaKind'] | undefined,
+    limit: number,
+    offset: number,
+  ) {
+    return listOfflineSearchCandidatesFromDriver(this.driver, scopeId, mediaKind, limit, offset);
+  }
+
+  listContinueEntries(scopeId: string, limit?: number): Promise<UserMediaEntry[]> {
+    return listContinueEntriesFromDriver(this.driver, scopeId, limit);
+  }
+
   getEntry(scopeId: string, mediaId: string): Promise<UserMediaEntry | null> {
     return getEntryFromDriver(this.driver, scopeId, mediaId);
   }
 
   listUnitProgress(scopeId: string, mediaId?: string): Promise<readonly UnitProgressRecord[]> {
     return listUnitProgressFromDriver(this.driver, scopeId, mediaId);
+  }
+
+  listUnitProgressForMediaIds(
+    scopeId: string,
+    mediaIds: readonly string[],
+  ): Promise<UnitProgressRecord[]> {
+    return listUnitProgressForMediaIdsFromDriver(this.driver, scopeId, mediaIds);
   }
 
   listManualMedia(scopeId: string): Promise<readonly ManualMediaRecord[]> {
@@ -155,8 +200,27 @@ export class SqliteLibraryRepository implements LibraryRepository {
     return listTrackingEventsFromDriver(this.driver, scopeId, mediaId);
   }
 
+  listTrackingEventsPage(
+    scopeId: string,
+    options: TrackingEventsPageOptions,
+  ): Promise<TrackingEventsPage> {
+    return listTrackingEventsPageFromDriver(this.driver, scopeId, options);
+  }
+
   listOutbox(scopeId: string, status?: OutboxStatus): Promise<readonly OutboxItem[]> {
     return listOutbox(this.driver, scopeId, status);
+  }
+
+  getOutboxSummary(scopeId: string): Promise<OutboxSummary> {
+    return getOutboxSummary(this.driver, scopeId);
+  }
+
+  getLocalMetaFlag(key: string): Promise<string | null> {
+    return getLocalMetaFlagFromDriver(this.driver, key);
+  }
+
+  setLocalMetaFlag(key: string, value: string): Promise<void> {
+    return setLocalMetaFlagInDriver(this.driver, this.now, key, value);
   }
 
   getEntryConflict(scopeId: string, mediaId: string): Promise<EntryConflictRecord | null> {
@@ -202,8 +266,10 @@ export class SqliteLibraryRepository implements LibraryRepository {
         activeRunId: 'run-1',
         runCount: 1,
         chapterProgress,
+        episodeProgress: null,
         revision: 1,
         updatedAt: nowIso,
+        lastProgressAt: null,
         syncState,
         isManual: input.media.isManual,
         snapshotTitle: input.media.title,
@@ -237,6 +303,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
     if (!built.ok) {
       throw new LibraryDomainError(built.error);
     }
+    const parsedInput = manualMediaInputSchema.parse(input.input);
 
     const actionId = input.actionId ?? this.generateId('act');
     const payload = buildManualMediaAddPayload(built.manualMedia);
@@ -293,8 +360,10 @@ export class SqliteLibraryRepository implements LibraryRepository {
         activeRunId: 'run-1',
         runCount: 1,
         chapterProgress,
+        episodeProgress: null,
         revision: 1,
         updatedAt: nowIso,
+        lastProgressAt: null,
         syncState,
         isManual: true,
         snapshotTitle: built.snapshot.title,
@@ -317,63 +386,125 @@ export class SqliteLibraryRepository implements LibraryRepository {
         createdAt: nowIso,
       });
 
-      return { manualMedia: built.manualMedia, entry, event };
+      let latestEntry = entry;
+      const initProgressActionId = `${actionId}-init-progress`;
+      const initStatusActionId = `${actionId}-init-status`;
+
+      if (latestEntry.trackingFormat === 'movie' && parsedInput.initialMovieWatched === true) {
+        const movieResult = await this.applyCompleteMovieInTx({
+          scopeId: input.scopeId,
+          mediaId: latestEntry.mediaId,
+          runtimeMinutes: latestEntry.snapshotRuntimeMinutes,
+          actionId: initProgressActionId,
+        });
+        if (movieResult.outcome === 'applied') {
+          latestEntry = movieResult.entry;
+        }
+      } else if (
+        latestEntry.trackingFormat === 'episode' &&
+        parsedInput.initialEpisodeNumber !== undefined &&
+        parsedInput.initialEpisodeNumber !== null &&
+        (parsedInput.initialEpisodeNumber > 0 ||
+          (parsedInput.initialSeasonNumber !== undefined &&
+            parsedInput.initialSeasonNumber !== null &&
+            parsedInput.initialSeasonNumber > 1))
+      ) {
+        const epResult = await this.applySetEpisodeProgressInTx({
+          scopeId: input.scopeId,
+          mediaId: latestEntry.mediaId,
+          seasonNumber: parsedInput.initialSeasonNumber ?? null,
+          episodeNumber: parsedInput.initialEpisodeNumber,
+          actionId: initProgressActionId,
+        });
+        if (epResult.outcome === 'applied') {
+          latestEntry = epResult.entry;
+        }
+      } else if (latestEntry.trackingFormat === 'chapter') {
+        const initVolumes = parsedInput.initialVolumeCount ?? 0;
+        if (
+          built.manualMedia.lastChapterLabel !== null &&
+          built.manualMedia.lastChapterLabel.trim().length > 0
+        ) {
+          if (initVolumes > 0) {
+            const labelResult = await this.applySetChapterLabelInTx({
+              scopeId: input.scopeId,
+              mediaId: latestEntry.mediaId,
+              lastLabel: built.manualMedia.lastChapterLabel,
+              volumeCount: initVolumes,
+              actionId: initProgressActionId,
+            });
+            if (labelResult.outcome === 'applied') {
+              latestEntry = labelResult.entry;
+            }
+          }
+        } else if (
+          (parsedInput.initialChapterCount !== undefined &&
+            parsedInput.initialChapterCount !== null &&
+            parsedInput.initialChapterCount > 0) ||
+          initVolumes > 0
+        ) {
+          const counterResult = await this.applySetChapterCounterInTx({
+            scopeId: input.scopeId,
+            mediaId: latestEntry.mediaId,
+            chapterCount: parsedInput.initialChapterCount ?? 0,
+            volumeCount: initVolumes,
+            actionId: initProgressActionId,
+          });
+          if (counterResult.outcome === 'applied') {
+            latestEntry = counterResult.entry;
+          }
+        }
+      }
+
+      if (
+        parsedInput.initialStatus !== undefined &&
+        parsedInput.initialStatus !== latestEntry.status
+      ) {
+        const statusResult = await this.applyUpdateStatusInTx({
+          scopeId: input.scopeId,
+          mediaId: latestEntry.mediaId,
+          status: parsedInput.initialStatus,
+          actionId: initStatusActionId,
+        });
+        if (statusResult.outcome === 'applied') {
+          latestEntry = statusResult.entry;
+        }
+      }
+
+      return { manualMedia: built.manualMedia, entry: latestEntry, event };
     });
   }
 
   completeMovie(input: CompleteMovieInput): Promise<CompleteMovieResult> {
+    return this.driver.withTransaction(() => this.applyCompleteMovieInTx(input));
+  }
+
+  private async applyCompleteMovieInTx(input: CompleteMovieInput): Promise<CompleteMovieResult> {
     const actionId = input.actionId ?? this.generateId('act');
+    const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
+    const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
+    if (!statusCheck.allowed) {
+      return {
+        outcome: 'requiresResumeConfirmation',
+        entry,
+        currentStatus: statusCheck.currentStatus,
+      };
+    }
 
-    return this.driver.withTransaction(async () => {
-      const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
-      const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
-      if (!statusCheck.allowed) {
-        return {
-          outcome: 'requiresResumeConfirmation',
-          entry,
-          currentStatus: statusCheck.currentStatus,
-        };
-      }
+    const runtimeMinutes =
+      input.runtimeMinutes !== undefined ? input.runtimeMinutes : entry.snapshotRuntimeMinutes;
+    const runtimeIsEstimate = input.runtimeIsEstimate ?? false;
 
-      const runtimeMinutes =
-        input.runtimeMinutes !== undefined ? input.runtimeMinutes : entry.snapshotRuntimeMinutes;
-      const runtimeIsEstimate = input.runtimeIsEstimate ?? false;
+    const payload = buildCompleteMoviePayload(
+      entry.activeRunId,
+      runtimeMinutes,
+      runtimeIsEstimate,
+    );
+    const payloadHash = computeActionPayloadHash('complete_movie', payload);
 
-      const payload = buildCompleteMoviePayload(
-        entry.activeRunId,
-        runtimeMinutes,
-        runtimeIsEstimate,
-      );
-      const payloadHash = computeActionPayloadHash('complete_movie', payload);
-
-      const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
-      if (existingEvent !== null) {
-        assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
-        const existingUnit = await findUnitProgress(
-          this.driver,
-          input.scopeId,
-          input.mediaId,
-          entry.activeRunId,
-          'movie',
-        );
-        if (existingUnit === null) {
-          throw new LibraryDomainError(
-            createAppError({
-              kind: 'storage',
-              messageKey: 'errors.unitProgressMissing',
-              retryable: false,
-            }),
-          );
-        }
-        return {
-          outcome: 'applied',
-          entry,
-          unitProgress: existingUnit,
-          event: existingEvent,
-          alreadyCompletedInRun: true,
-        };
-      }
-
+    const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
+    if (existingEvent !== null) {
+      assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
       const existingUnit = await findUnitProgress(
         this.driver,
         input.scopeId,
@@ -381,79 +512,104 @@ export class SqliteLibraryRepository implements LibraryRepository {
         entry.activeRunId,
         'movie',
       );
-      const nowIso = this.now();
-
-      if (existingUnit !== null && existingUnit.undoneAt === null) {
-        const previousEvent = await findExistingEvent(
-          this.driver,
-          input.scopeId,
-          existingUnit.actionId,
+      if (existingUnit === null) {
+        throw new LibraryDomainError(
+          createAppError({
+            kind: 'storage',
+            messageKey: 'errors.unitProgressMissing',
+            retryable: false,
+          }),
         );
-        const fallbackEvent: TrackingEventRecord = previousEvent ?? {
-          actionId: existingUnit.actionId,
-          scopeId: input.scopeId,
-          mediaId: input.mediaId,
-          runId: entry.activeRunId,
-          eventType: 'complete_movie',
-          payloadJson: canonicalizeJson(payload),
-          payloadHash,
-          expectedRevision: entry.revision,
-          createdAt: existingUnit.completedAt,
-        };
-        return {
-          outcome: 'applied',
-          entry,
-          unitProgress: existingUnit,
-          event: fallbackEvent,
-          alreadyCompletedInRun: true,
-        };
       }
-
-      const unitRecord: UnitProgressRecord = {
-        id: existingUnit?.id ?? this.generateId('up'),
-        scopeId: input.scopeId,
-        mediaId: input.mediaId,
-        unitId: 'movie',
-        runId: entry.activeRunId,
-        unitType: 'movie',
-        runtimeMinutes,
-        runtimeIsEstimate,
-        completedAt: nowIso,
-        undoneAt: null,
-        actionId,
+      return {
+        outcome: 'applied',
+        entry,
+        unitProgress: existingUnit,
+        event: existingEvent,
+        alreadyCompletedInRun: true,
       };
+    }
 
-      await upsertUnitProgress(this.driver, unitRecord);
+    const existingUnit = await findUnitProgress(
+      this.driver,
+      input.scopeId,
+      input.mediaId,
+      entry.activeRunId,
+      'movie',
+    );
+    const nowIso = this.now();
 
-      const updatedEntry: UserMediaEntry = {
-        ...entry,
-        status: 'completed',
-        revision: entry.revision + 1,
-        updatedAt: nowIso,
-        syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
-      };
-      await updateUserMedia(this.driver, updatedEntry);
-
-      const event = await recordTrackingEventAndOutbox(this.driver, {
-        actionId,
+    if (existingUnit !== null && existingUnit.undoneAt === null) {
+      const previousEvent = await findExistingEvent(
+        this.driver,
+        input.scopeId,
+        existingUnit.actionId,
+      );
+      const fallbackEvent: TrackingEventRecord = previousEvent ?? {
+        actionId: existingUnit.actionId,
         scopeId: input.scopeId,
         mediaId: input.mediaId,
         runId: entry.activeRunId,
         eventType: 'complete_movie',
-        payload,
+        payloadJson: canonicalizeJson(payload),
         payloadHash,
         expectedRevision: entry.revision,
-        createdAt: nowIso,
-      });
-
+        createdAt: existingUnit.completedAt,
+      };
       return {
         outcome: 'applied',
-        entry: updatedEntry,
-        unitProgress: unitRecord,
-        event,
-        alreadyCompletedInRun: false,
+        entry,
+        unitProgress: existingUnit,
+        event: fallbackEvent,
+        alreadyCompletedInRun: true,
       };
+    }
+
+    const unitRecord: UnitProgressRecord = {
+      id: existingUnit?.id ?? this.generateId('up'),
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      unitId: 'movie',
+      runId: entry.activeRunId,
+      unitType: 'movie',
+      runtimeMinutes,
+      runtimeIsEstimate,
+      completedAt: nowIso,
+      undoneAt: null,
+      actionId,
+    };
+
+    await upsertUnitProgress(this.driver, unitRecord);
+
+    const updatedEntry: UserMediaEntry = {
+      ...entry,
+      status: 'completed',
+      revision: entry.revision + 1,
+      updatedAt: nowIso,
+      lastProgressAt: nowIso,
+      syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
+    };
+    await updateUserMedia(this.driver, updatedEntry);
+
+    const event = await recordTrackingEventAndOutbox(this.driver, {
+      actionId,
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      runId: entry.activeRunId,
+      eventType: 'complete_movie',
+      payload,
+      payloadHash,
+      expectedRevision: entry.revision,
+      createdAt: nowIso,
     });
+
+    return {
+      outcome: 'applied',
+      entry: updatedEntry,
+      unitProgress: unitRecord,
+      event,
+      alreadyCompletedInRun: false,
+    };
   }
 
   async incrementProgress(input: IncrementProgressInput): Promise<IncrementProgressResult> {
@@ -532,6 +688,61 @@ export class SqliteLibraryRepository implements LibraryRepository {
         .filter((u) => u.runId === entry.activeRunId && u.undoneAt === null)
         .map((u) => u.unitId),
     );
+
+    if (entry.trackingFormat === 'episode' && units.length === 0) {
+      if (entry.isManual) {
+        const manualUnits = buildManualEpisodeUnitsForEntry(entry, completedIdsInRun.size);
+        const firstManualUnit = manualUnits[0];
+        if (firstManualUnit === undefined) {
+          return {
+            outcome: 'noEligibleUnit',
+            entry,
+            reason: 'allCompleted',
+          };
+        }
+        const manualResult = await this.completeUnit({
+          scopeId: input.scopeId,
+          mediaId: input.mediaId,
+          unit: firstManualUnit,
+          allUnits: manualUnits,
+          ...(input.confirmResume !== undefined ? { confirmResume: input.confirmResume } : {}),
+          ...(input.actionId !== undefined ? { actionId: input.actionId } : {}),
+        });
+        if (manualResult.outcome === 'requiresResumeConfirmation') {
+          return manualResult;
+        }
+        return {
+          outcome: 'applied',
+          entry: manualResult.entry,
+          unitProgress: manualResult.unitProgress,
+          event: manualResult.event,
+          suggestCompletion: manualResult.suggestCompletion,
+        };
+      }
+
+      const currentEp = entry.episodeProgress ?? null;
+      if (currentEp !== null && currentEp.episodeNumber > 0) {
+        const nextEpisodeNumber = Math.floor(currentEp.episodeNumber) + 1;
+        const epSetResult = await this.setEpisodeProgress({
+          scopeId: input.scopeId,
+          mediaId: input.mediaId,
+          seasonNumber: currentEp.seasonNumber,
+          episodeNumber: nextEpisodeNumber,
+          ...(input.confirmResume !== undefined ? { confirmResume: input.confirmResume } : {}),
+          ...(input.actionId !== undefined ? { actionId: input.actionId } : {}),
+        });
+        if (epSetResult.outcome === 'requiresResumeConfirmation') {
+          return epSetResult;
+        }
+        return {
+          outcome: 'applied',
+          entry: epSetResult.entry,
+          unitProgress: null,
+          event: epSetResult.event,
+          suggestCompletion: epSetResult.suggestCompletion,
+        };
+      }
+    }
 
     const nextUnit = selectNextNormalReleasedUnit(units, completedIdsInRun);
     if (nextUnit === null) {
@@ -677,12 +888,27 @@ export class SqliteLibraryRepository implements LibraryRepository {
         };
       }
 
+      let nextEpisodeProgress: EpisodeProgress | null = entry.episodeProgress ?? null;
+      if (input.unit.unitType === 'episode') {
+        const seasonNumberById = buildSeasonNumberMap(input.seasons);
+        const unitPosition = parseEpisodePositionFromUnit(input.unit, seasonNumberById);
+        if (
+          unitPosition !== null &&
+          (!input.unit.isSpecial || nextEpisodeProgress === null) &&
+          isEpisodePositionHigher(unitPosition, nextEpisodeProgress)
+        ) {
+          nextEpisodeProgress = unitPosition;
+        }
+      }
+
       const updatedEntry: UserMediaEntry = {
         ...entry,
         status: statusCheck.nextStatus,
         chapterProgress: nextChapterProgress,
+        episodeProgress: nextEpisodeProgress,
         revision: entry.revision + 1,
         updatedAt: nowIso,
+        lastProgressAt: nowIso,
         syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
       };
       await updateUserMedia(this.driver, updatedEntry);
@@ -722,13 +948,282 @@ export class SqliteLibraryRepository implements LibraryRepository {
     });
   }
 
-  async setChapterCounter(input: SetChapterCounterInput): Promise<MutationResult> {
-    if (!Number.isFinite(input.chapterCount) || input.chapterCount < 0) {
+  async setEpisodeProgress(input: SetEpisodeProgressInput): Promise<MutationResult> {
+    if (!Number.isFinite(input.episodeNumber) || input.episodeNumber < 0) {
       throw new LibraryDomainError(
         createAppError({
           kind: 'validation',
-          messageKey: 'errors.invalidChapterCount',
-          field: 'chapterCount',
+          messageKey: 'errors.invalidEpisodeProgress',
+          field: 'episodeNumber',
+          retryable: false,
+        }),
+      );
+    }
+    if (
+      input.seasonNumber !== null &&
+      (!Number.isInteger(input.seasonNumber) || input.seasonNumber < 0)
+    ) {
+      throw new LibraryDomainError(
+        createAppError({
+          kind: 'validation',
+          messageKey: 'errors.invalidEpisodeProgress',
+          field: 'seasonNumber',
+          retryable: false,
+        }),
+      );
+    }
+
+    return this.driver.withTransaction(() => this.applySetEpisodeProgressInTx(input));
+  }
+
+  private async applySetEpisodeProgressInTx(
+    input: SetEpisodeProgressInput,
+  ): Promise<MutationResult> {
+    const actionId = input.actionId ?? this.generateId('act');
+    const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
+    const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
+    if (!statusCheck.allowed) {
+      return {
+        outcome: 'requiresResumeConfirmation',
+        entry,
+        currentStatus: statusCheck.currentStatus,
+      };
+    }
+
+    const units = input.units ?? [];
+    const seasons = input.seasons ?? [];
+    const episodeUnits = units.filter((unit) => unit.unitType === 'episode');
+    const existingRecords = await listUnitProgressFromDriver(
+      this.driver,
+      input.scopeId,
+      input.mediaId,
+    );
+    const activeRunRecords = existingRecords.filter((u) => u.runId === entry.activeRunId);
+    const existingByUnitId = new Map<string, UnitProgressRecord>();
+    const completedIdsInRun = new Set<string>();
+    for (const record of activeRunRecords) {
+      existingByUnitId.set(record.unitId, record);
+      if (record.undoneAt === null) {
+        completedIdsInRun.add(record.unitId);
+      }
+    }
+
+    let completedUnitsToInsert: MediaUnit[] = [];
+    let undoneUnitIds: string[] = [];
+    let nextEpisodeProgress: EpisodeProgress | null;
+
+    if (episodeUnits.length > 0) {
+      const range = computeEpisodeUnitRangeChanges(units, seasons, completedIdsInRun, {
+        seasonNumber: input.seasonNumber,
+        episodeNumber: input.episodeNumber,
+      });
+      completedUnitsToInsert = [...range.completedUnits];
+      undoneUnitIds = [...range.undoneUnitIds];
+      nextEpisodeProgress = range.nextEpisodeProgress;
+    } else {
+      nextEpisodeProgress =
+        input.episodeNumber === 0 && (input.seasonNumber === null || input.seasonNumber <= 1)
+          ? null
+          : {
+              seasonNumber: input.seasonNumber,
+              episodeNumber: input.episodeNumber,
+            };
+
+      if (entry.isManual) {
+        const isFirstOrFlatSeason = input.seasonNumber === null || input.seasonNumber === 1;
+        if (isFirstOrFlatSeason && Number.isInteger(input.episodeNumber)) {
+          const targetCount = input.episodeNumber;
+          for (let epIndex = 1; epIndex <= targetCount; epIndex += 1) {
+            const unitId = `manual-ep-${epIndex}`;
+            if (!completedIdsInRun.has(unitId)) {
+              completedUnitsToInsert.push({
+                id: unitId,
+                mediaId: entry.mediaId,
+                seasonId: null,
+                unitType: 'episode',
+                providerUnitId: null,
+                numberLabel:
+                  input.seasonNumber === 1 ? `S1E${epIndex}` : String(epIndex),
+                sortKey: epIndex,
+                title: null,
+                overview: null,
+                runtimeMinutes: entry.snapshotRuntimeMinutes,
+                runtimeIsEstimate: false,
+                isSpecial: false,
+                isReleased: true,
+                releaseDate: null,
+              });
+            }
+          }
+          for (const record of activeRunRecords) {
+            if (record.undoneAt !== null || record.unitType !== 'episode') {
+              continue;
+            }
+            if (targetCount === 0) {
+              undoneUnitIds.push(record.unitId);
+              continue;
+            }
+            const flatMatch = /^manual-ep-(\d+)$/.exec(record.unitId);
+            if (flatMatch !== null && flatMatch[1] !== undefined) {
+              if (Number(flatMatch[1]) > targetCount) {
+                undoneUnitIds.push(record.unitId);
+              }
+              continue;
+            }
+            const seasonMatch = /^manual-ep-s(\d+)-(\d+)$/.exec(record.unitId);
+            if (seasonMatch !== null && seasonMatch[1] !== undefined) {
+              if (Number(seasonMatch[1]) > 1) {
+                undoneUnitIds.push(record.unitId);
+              }
+            }
+          }
+        } else if (input.seasonNumber !== null && input.seasonNumber > 1) {
+          for (const record of activeRunRecords) {
+            if (record.undoneAt !== null || record.unitType !== 'episode') {
+              continue;
+            }
+            const seasonMatch = /^manual-ep-s(\d+)-(\d+)$/.exec(record.unitId);
+            if (
+              seasonMatch !== null &&
+              seasonMatch[1] !== undefined &&
+              seasonMatch[2] !== undefined
+            ) {
+              const recSeason = Number(seasonMatch[1]);
+              const recEp = Number(seasonMatch[2]);
+              if (
+                recSeason > input.seasonNumber ||
+                (recSeason === input.seasonNumber && recEp > input.episodeNumber)
+              ) {
+                undoneUnitIds.push(record.unitId);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const payload = buildSetEpisodeProgressPayload({
+      runId: entry.activeRunId,
+      previousEpisodeProgress: entry.episodeProgress ?? null,
+      nextEpisodeProgress,
+      completedUnits: completedUnitsToInsert.map((u) => u.id),
+      undoneUnitIds,
+      completedUnitPayloads: completedUnitsToInsert.map((u) => ({
+        unitId: u.id,
+        unitType: u.unitType,
+        runtimeMinutes: u.runtimeMinutes,
+        runtimeIsEstimate: u.runtimeIsEstimate,
+      })),
+    });
+    const payloadHash = computeActionPayloadHash('set_episode_progress', {
+      runId: entry.activeRunId,
+      nextEpisodeProgress,
+    });
+
+    const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
+    if (existingEvent !== null) {
+      assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
+      return {
+        outcome: 'applied',
+        entry,
+        event: existingEvent,
+        suggestCompletion: false,
+      };
+    }
+
+    const nowIso = this.now();
+    for (const unit of completedUnitsToInsert) {
+      const existingUnit = existingByUnitId.get(unit.id);
+      await upsertUnitProgress(this.driver, {
+        id: existingUnit?.id ?? this.generateId('up'),
+        scopeId: input.scopeId,
+        mediaId: input.mediaId,
+        unitId: unit.id,
+        runId: entry.activeRunId,
+        unitType: unit.unitType,
+        runtimeMinutes: unit.runtimeMinutes,
+        runtimeIsEstimate: unit.runtimeIsEstimate,
+        completedAt: nowIso,
+        undoneAt: null,
+        actionId,
+      });
+    }
+
+    for (const unitId of undoneUnitIds) {
+      await this.driver.run(
+        'UPDATE user_unit_progress SET undone_at = ? WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+        [nowIso, input.scopeId, input.mediaId, entry.activeRunId, unitId],
+      );
+    }
+
+    const hasProgress =
+      (nextEpisodeProgress !== null && nextEpisodeProgress.episodeNumber > 0) ||
+      completedUnitsToInsert.length > 0;
+    const nextStatus: TrackingStatus = hasProgress ? statusCheck.nextStatus : entry.status;
+
+    const updatedEntry: UserMediaEntry = {
+      ...entry,
+      status: nextStatus,
+      episodeProgress: nextEpisodeProgress,
+      revision: entry.revision + 1,
+      updatedAt: nowIso,
+      lastProgressAt: nowIso,
+      syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
+    };
+    await updateUserMedia(this.driver, updatedEntry);
+
+    const event = await recordTrackingEventAndOutbox(this.driver, {
+      actionId,
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      runId: entry.activeRunId,
+      eventType: 'set_episode_progress',
+      payload,
+      payloadHash,
+      expectedRevision: entry.revision,
+      createdAt: nowIso,
+    });
+
+    const nextCompletedSet = new Set(completedIdsInRun);
+    for (const unitId of undoneUnitIds) {
+      nextCompletedSet.delete(unitId);
+    }
+    for (const unit of completedUnitsToInsert) {
+      nextCompletedSet.add(unit.id);
+    }
+
+    let suggestCompletion = false;
+    if (episodeUnits.length > 0) {
+      suggestCompletion = shouldSuggestCompletion(updatedEntry, units, nextCompletedSet);
+    } else if (
+      updatedEntry.isManual &&
+      updatedEntry.snapshotReleaseStatus === 'completed' &&
+      updatedEntry.snapshotTotalUnits !== null &&
+      nextEpisodeProgress !== null &&
+      (nextEpisodeProgress.seasonNumber === null || nextEpisodeProgress.seasonNumber === 1) &&
+      nextEpisodeProgress.episodeNumber >= updatedEntry.snapshotTotalUnits
+    ) {
+      suggestCompletion = true;
+    }
+
+    return {
+      outcome: 'applied',
+      entry: updatedEntry,
+      event,
+      suggestCompletion,
+    };
+  }
+
+  async setChapterUnits(input: SetChapterUnitsInput): Promise<MutationResult> {
+    if (
+      input.volumeCount !== undefined &&
+      (!Number.isInteger(input.volumeCount) || input.volumeCount < 0)
+    ) {
+      throw new LibraryDomainError(
+        createAppError({
+          kind: 'validation',
+          messageKey: 'errors.invalidVolumeCount',
+          field: 'volumeCount',
           retryable: false,
         }),
       );
@@ -746,13 +1241,58 @@ export class SqliteLibraryRepository implements LibraryRepository {
         };
       }
 
+      const existingRecords = await listUnitProgressFromDriver(
+        this.driver,
+        input.scopeId,
+        input.mediaId,
+      );
+      const activeRunRecords = existingRecords.filter((u) => u.runId === entry.activeRunId);
+      const existingByUnitId = new Map<string, UnitProgressRecord>();
+      const activeIdsInRun = new Set<string>(
+        entry.chapterProgress.mode === 'units' ? entry.chapterProgress.completedUnitIds : [],
+      );
+      for (const record of activeRunRecords) {
+        existingByUnitId.set(record.unitId, record);
+        if (record.undoneAt === null && record.unitType === 'chapter') {
+          activeIdsInRun.add(record.unitId);
+        }
+      }
+
+      const range = computeChapterUnitRangeChanges(
+        input.units,
+        activeIdsInRun,
+        input.targetUnitId,
+      );
+      if (!range.ok) {
+        throw new LibraryDomainError(
+          createAppError({
+            kind: 'validation',
+            messageKey: 'errors.invalidChapterUnit',
+            field: 'targetUnitId',
+            retryable: false,
+          }),
+        );
+      }
+
+      const nextVolumeCount = input.volumeCount ?? entry.chapterProgress.volumeCount;
+      const nextCompletedUnitIds = [...range.nextCompletedUnitIds];
       const nextChapterProgress: ChapterProgressMode = {
-        mode: 'counter',
-        chapterCount: input.chapterCount,
-        volumeCount: input.volumeCount ?? entry.chapterProgress.volumeCount,
+        mode: 'units',
+        completedUnitIds: nextCompletedUnitIds,
+        volumeCount: nextVolumeCount,
       };
-      const payload = buildChapterProgressPayload(entry.chapterProgress, nextChapterProgress);
-      const payloadHash = computeActionPayloadHash('set_counter', payload);
+      const payload = buildSetChapterUnitsPayload({
+        runId: entry.activeRunId,
+        previousChapterProgress: entry.chapterProgress,
+        nextChapterProgress,
+        completedUnits: range.completedUnits.map((u) => u.id),
+        undoneUnitIds: range.undoneUnitIds,
+      });
+      const payloadHash = computeActionPayloadHash('set_chapter_units', {
+        runId: entry.activeRunId,
+        targetUnitId: input.targetUnitId,
+        volumeCount: nextVolumeCount,
+      });
 
       const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
       if (existingEvent !== null) {
@@ -766,14 +1306,39 @@ export class SqliteLibraryRepository implements LibraryRepository {
       }
 
       const nowIso = this.now();
-      const nextStatus: TrackingStatus =
-        input.chapterCount > 0 ? statusCheck.nextStatus : entry.status;
+      for (const unit of range.completedUnits) {
+        const existingUnit = existingByUnitId.get(unit.id);
+        await upsertUnitProgress(this.driver, {
+          id: existingUnit?.id ?? this.generateId('up'),
+          scopeId: input.scopeId,
+          mediaId: input.mediaId,
+          unitId: unit.id,
+          runId: entry.activeRunId,
+          unitType: unit.unitType,
+          runtimeMinutes: unit.runtimeMinutes,
+          runtimeIsEstimate: unit.runtimeIsEstimate,
+          completedAt: nowIso,
+          undoneAt: null,
+          actionId,
+        });
+      }
+
+      for (const unitId of range.undoneUnitIds) {
+        await this.driver.run(
+          'UPDATE user_unit_progress SET undone_at = ? WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+          [nowIso, input.scopeId, input.mediaId, entry.activeRunId, unitId],
+        );
+      }
+
+      const hasProgress = nextCompletedUnitIds.length > 0 || nextVolumeCount > 0;
+      const nextStatus: TrackingStatus = hasProgress ? statusCheck.nextStatus : entry.status;
       const updatedEntry: UserMediaEntry = {
         ...entry,
         status: nextStatus,
         chapterProgress: nextChapterProgress,
         revision: entry.revision + 1,
         updatedAt: nowIso,
+        lastProgressAt: nowIso,
         syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
       };
       await updateUserMedia(this.driver, updatedEntry);
@@ -783,14 +1348,18 @@ export class SqliteLibraryRepository implements LibraryRepository {
         scopeId: input.scopeId,
         mediaId: input.mediaId,
         runId: entry.activeRunId,
-        eventType: 'set_counter',
+        eventType: 'set_chapter_units',
         payload,
         payloadHash,
         expectedRevision: entry.revision,
         createdAt: nowIso,
       });
 
-      const suggestCompletion = shouldSuggestCompletion(updatedEntry, [], new Set());
+      const suggestCompletion = shouldSuggestCompletion(
+        updatedEntry,
+        input.units,
+        new Set(nextCompletedUnitIds),
+      );
 
       return {
         outcome: 'applied',
@@ -799,6 +1368,90 @@ export class SqliteLibraryRepository implements LibraryRepository {
         suggestCompletion,
       };
     });
+  }
+
+  async setChapterCounter(input: SetChapterCounterInput): Promise<MutationResult> {
+    if (!Number.isFinite(input.chapterCount) || input.chapterCount < 0) {
+      throw new LibraryDomainError(
+        createAppError({
+          kind: 'validation',
+          messageKey: 'errors.invalidChapterCount',
+          field: 'chapterCount',
+          retryable: false,
+        }),
+      );
+    }
+    return this.driver.withTransaction(() => this.applySetChapterCounterInTx(input));
+  }
+
+  private async applySetChapterCounterInTx(
+    input: SetChapterCounterInput,
+  ): Promise<MutationResult> {
+    const actionId = input.actionId ?? this.generateId('act');
+    const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
+    const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
+    if (!statusCheck.allowed) {
+      return {
+        outcome: 'requiresResumeConfirmation',
+        entry,
+        currentStatus: statusCheck.currentStatus,
+      };
+    }
+
+    const nextVolumeCount = input.volumeCount ?? entry.chapterProgress.volumeCount;
+    const nextChapterProgress: ChapterProgressMode = {
+      mode: 'counter',
+      chapterCount: input.chapterCount,
+      volumeCount: nextVolumeCount,
+    };
+    const payload = buildChapterProgressPayload(entry.chapterProgress, nextChapterProgress);
+    const payloadHash = computeActionPayloadHash('set_counter', payload);
+
+    const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
+    if (existingEvent !== null) {
+      assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
+      return {
+        outcome: 'applied',
+        entry,
+        event: existingEvent,
+        suggestCompletion: false,
+      };
+    }
+
+    const nowIso = this.now();
+    const hasProgress = input.chapterCount > 0 || nextVolumeCount > 0;
+    const nextStatus: TrackingStatus = hasProgress ? statusCheck.nextStatus : entry.status;
+    const updatedEntry: UserMediaEntry = {
+      ...entry,
+      status: nextStatus,
+      chapterProgress: nextChapterProgress,
+      revision: entry.revision + 1,
+      updatedAt: nowIso,
+      lastProgressAt: nowIso,
+      syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
+    };
+    await updateUserMedia(this.driver, updatedEntry);
+
+    const event = await recordTrackingEventAndOutbox(this.driver, {
+      actionId,
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      runId: entry.activeRunId,
+      eventType: 'set_counter',
+      payload,
+      payloadHash,
+      expectedRevision: entry.revision,
+      createdAt: nowIso,
+    });
+
+    const suggestCompletion = shouldSuggestCompletion(updatedEntry, [], new Set());
+
+    return {
+      outcome: 'applied',
+      entry: updatedEntry,
+      event,
+      suggestCompletion,
+    };
   }
 
   async setChapterLabel(input: SetChapterLabelInput): Promise<MutationResult> {
@@ -813,68 +1466,74 @@ export class SqliteLibraryRepository implements LibraryRepository {
         }),
       );
     }
+    return this.driver.withTransaction(() =>
+      this.applySetChapterLabelInTx({ ...input, lastLabel: trimmed }),
+    );
+  }
+
+  private async applySetChapterLabelInTx(
+    input: SetChapterLabelInput,
+  ): Promise<MutationResult> {
     const actionId = input.actionId ?? this.generateId('act');
-
-    return this.driver.withTransaction(async () => {
-      const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
-      const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
-      if (!statusCheck.allowed) {
-        return {
-          outcome: 'requiresResumeConfirmation',
-          entry,
-          currentStatus: statusCheck.currentStatus,
-        };
-      }
-
-      const nextChapterProgress: ChapterProgressMode = {
-        mode: 'label',
-        lastLabel: trimmed,
-        volumeCount: input.volumeCount ?? entry.chapterProgress.volumeCount,
+    const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
+    const statusCheck = resolveStatusOnProgress(entry.status, input.confirmResume ?? false);
+    if (!statusCheck.allowed) {
+      return {
+        outcome: 'requiresResumeConfirmation',
+        entry,
+        currentStatus: statusCheck.currentStatus,
       };
-      const payload = buildChapterProgressPayload(entry.chapterProgress, nextChapterProgress);
-      const payloadHash = computeActionPayloadHash('set_label', payload);
+    }
 
-      const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
-      if (existingEvent !== null) {
-        assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
-        return {
-          outcome: 'applied',
-          entry,
-          event: existingEvent,
-          suggestCompletion: false,
-        };
-      }
+    const nextChapterProgress: ChapterProgressMode = {
+      mode: 'label',
+      lastLabel: input.lastLabel.trim(),
+      volumeCount: input.volumeCount ?? entry.chapterProgress.volumeCount,
+    };
+    const payload = buildChapterProgressPayload(entry.chapterProgress, nextChapterProgress);
+    const payloadHash = computeActionPayloadHash('set_label', payload);
 
-      const nowIso = this.now();
-      const updatedEntry: UserMediaEntry = {
-        ...entry,
-        status: statusCheck.nextStatus,
-        chapterProgress: nextChapterProgress,
-        revision: entry.revision + 1,
-        updatedAt: nowIso,
-        syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
-      };
-      await updateUserMedia(this.driver, updatedEntry);
-
-      const event = await recordTrackingEventAndOutbox(this.driver, {
-        actionId,
-        scopeId: input.scopeId,
-        mediaId: input.mediaId,
-        runId: entry.activeRunId,
-        eventType: 'set_label',
-        payload,
-        payloadHash,
-        expectedRevision: entry.revision,
-        createdAt: nowIso,
-      });
-
+    const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
+    if (existingEvent !== null) {
+      assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
       return {
         outcome: 'applied',
-        entry: updatedEntry,
-        event,
+        entry,
+        event: existingEvent,
         suggestCompletion: false,
       };
+    }
+
+    const nowIso = this.now();
+    const updatedEntry: UserMediaEntry = {
+      ...entry,
+      status: statusCheck.nextStatus,
+      chapterProgress: nextChapterProgress,
+      revision: entry.revision + 1,
+      updatedAt: nowIso,
+      lastProgressAt: nowIso,
+      syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
+    };
+    await updateUserMedia(this.driver, updatedEntry);
+
+    const event = await recordTrackingEventAndOutbox(this.driver, {
+      actionId,
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      runId: entry.activeRunId,
+      eventType: 'set_label',
+      payload,
+      payloadHash,
+      expectedRevision: entry.revision,
+      createdAt: nowIso,
     });
+
+    return {
+      outcome: 'applied',
+      entry: updatedEntry,
+      event,
+      suggestCompletion: false,
+    };
   }
 
   convertChapterModeToUnits(input: ConvertChapterModeInput): Promise<MutationResult> {
@@ -919,78 +1578,79 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   updateStatus(input: UpdateStatusInput): Promise<MutationResult> {
+    return this.driver.withTransaction(() => this.applyUpdateStatusInTx(input));
+  }
+
+  private async applyUpdateStatusInTx(input: UpdateStatusInput): Promise<MutationResult> {
     const actionId = input.actionId ?? this.generateId('act');
+    const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
+    const payload = buildStatusChangePayload(entry.status, input.status);
+    const payloadHash = computeActionPayloadHash('status_change', payload);
 
-    return this.driver.withTransaction(async () => {
-      const entry = await getEntryOrThrow(this.driver, input.scopeId, input.mediaId);
-      const payload = buildStatusChangePayload(entry.status, input.status);
-      const payloadHash = computeActionPayloadHash('status_change', payload);
-
-      const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
-      if (existingEvent !== null) {
-        assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
-        return {
-          outcome: 'applied',
-          entry,
-          event: existingEvent,
-          suggestCompletion: false,
-        };
-      }
-
-      const nowIso = this.now();
-      if (entry.trackingFormat === 'movie' && input.status === 'completed') {
-        const existingMovieUnit = await findUnitProgress(
-          this.driver,
-          input.scopeId,
-          input.mediaId,
-          entry.activeRunId,
-          'movie',
-        );
-        if (existingMovieUnit === null || existingMovieUnit.undoneAt !== null) {
-          await upsertUnitProgress(this.driver, {
-            id: existingMovieUnit?.id ?? this.generateId('up'),
-            scopeId: input.scopeId,
-            mediaId: input.mediaId,
-            unitId: 'movie',
-            runId: entry.activeRunId,
-            unitType: 'movie',
-            runtimeMinutes: entry.snapshotRuntimeMinutes,
-            runtimeIsEstimate: false,
-            completedAt: nowIso,
-            undoneAt: null,
-            actionId,
-          });
-        }
-      }
-
-      const updatedEntry: UserMediaEntry = {
-        ...entry,
-        status: input.status,
-        revision: entry.revision + 1,
-        updatedAt: nowIso,
-        syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
-      };
-      await updateUserMedia(this.driver, updatedEntry);
-
-      const event = await recordTrackingEventAndOutbox(this.driver, {
-        actionId,
-        scopeId: input.scopeId,
-        mediaId: input.mediaId,
-        runId: entry.activeRunId,
-        eventType: 'status_change',
-        payload,
-        payloadHash,
-        expectedRevision: entry.revision,
-        createdAt: nowIso,
-      });
-
+    const existingEvent = await findExistingEvent(this.driver, input.scopeId, actionId);
+    if (existingEvent !== null) {
+      assertSamePayloadHash(existingEvent, payloadHash, entry.revision);
       return {
         outcome: 'applied',
-        entry: updatedEntry,
-        event,
+        entry,
+        event: existingEvent,
         suggestCompletion: false,
       };
+    }
+
+    const nowIso = this.now();
+    if (entry.trackingFormat === 'movie' && input.status === 'completed') {
+      const existingMovieUnit = await findUnitProgress(
+        this.driver,
+        input.scopeId,
+        input.mediaId,
+        entry.activeRunId,
+        'movie',
+      );
+      if (existingMovieUnit === null || existingMovieUnit.undoneAt !== null) {
+        await upsertUnitProgress(this.driver, {
+          id: existingMovieUnit?.id ?? this.generateId('up'),
+          scopeId: input.scopeId,
+          mediaId: input.mediaId,
+          unitId: 'movie',
+          runId: entry.activeRunId,
+          unitType: 'movie',
+          runtimeMinutes: entry.snapshotRuntimeMinutes,
+          runtimeIsEstimate: false,
+          completedAt: nowIso,
+          undoneAt: null,
+          actionId,
+        });
+      }
+    }
+
+    const updatedEntry: UserMediaEntry = {
+      ...entry,
+      status: input.status,
+      revision: entry.revision + 1,
+      updatedAt: nowIso,
+      syncState: isGuestScope(input.scopeId) ? 'local' : 'pending',
+    };
+    await updateUserMedia(this.driver, updatedEntry);
+
+    const event = await recordTrackingEventAndOutbox(this.driver, {
+      actionId,
+      scopeId: input.scopeId,
+      mediaId: input.mediaId,
+      runId: entry.activeRunId,
+      eventType: 'status_change',
+      payload,
+      payloadHash,
+      expectedRevision: entry.revision,
+      createdAt: nowIso,
     });
+
+    return {
+      outcome: 'applied',
+      entry: updatedEntry,
+      event,
+      suggestCompletion: false,
+    };
   }
 
   async setScore(input: SetScoreInput): Promise<MutationResult> {
@@ -1097,6 +1757,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
             activeRunId: nextRunId,
             runCount: entry.runCount + 1,
             chapterProgress: nextChapterProgress,
+            episodeProgress: null,
           },
           eventRunId: nextRunId,
         };
@@ -1211,6 +1872,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
     entries: readonly UserMediaEntry[],
     unitProgress: readonly UnitProgressRecord[],
     manualMedia: readonly ManualMediaRecord[] = [],
+    options: ApplyRemoteSnapshotOptions = {},
   ): Promise<void> {
     return applyRemoteSnapshot(
       {
@@ -1221,6 +1883,24 @@ export class SqliteLibraryRepository implements LibraryRepository {
       entries,
       unitProgress,
       manualMedia,
+      options,
+    );
+  }
+
+  requeueMissingUnitCompletions(
+    scopeId: string,
+    mediaId: string,
+    units: readonly UnitProgressRecord[],
+  ): Promise<void> {
+    return requeueMissingUnitCompletions(
+      {
+        driver: this.driver,
+        now: this.now,
+        generateId: this.generateId,
+      },
+      scopeId,
+      mediaId,
+      units,
     );
   }
 

@@ -1,4 +1,4 @@
-appId: app.mangux.mobile
+appId: ${APP_ID}
 name: Search Rapid Query, Filter Switch, and Cancellation
 tags:
   - search

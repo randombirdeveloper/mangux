@@ -5,10 +5,13 @@ import { getSupabaseClient, type TypedSupabaseClient } from '@/lib/supabase';
 import {
   createAppError,
   mediaKindSchema,
+  mediaReleaseStatusSchema,
+  primaryMediaKindSchema,
   trackingStatusSchema,
   trackingUnitTypeSchema,
   type AppError,
   type ChapterProgressMode,
+  type EpisodeProgress,
   type UnitProgressRecord,
   type UserMediaEntry,
 } from '@/types';
@@ -67,6 +70,7 @@ const supabaseErrorShapeSchema = z.object({
 
 export type ClassifiedSyncError =
   | { readonly category: 'authError'; readonly appError: AppError }
+  | { readonly category: 'accountDeleted'; readonly appError: AppError }
   | { readonly category: 'payloadMismatch'; readonly appError: AppError }
   | { readonly category: 'aborted'; readonly appError: AppError }
   | { readonly category: 'retryableError'; readonly appError: AppError };
@@ -102,6 +106,17 @@ export function classifySupabaseSyncError(
       appError: createAppError({
         kind: 'aborted',
         messageKey: 'errors:aborted',
+        retryable: false,
+      }),
+    };
+  }
+
+  if (haystack.includes('account_deleted')) {
+    return {
+      category: 'accountDeleted',
+      appError: createAppError({
+        kind: 'reauthRequired',
+        messageKey: 'errors:reauthRequired',
         retryable: false,
       }),
     };
@@ -151,6 +166,19 @@ export function classifySupabaseSyncError(
   };
 }
 
+export const nullableNonNegativeNumericSchema = z
+  .union([
+    z.number().nonnegative(),
+    z
+      .string()
+      .trim()
+      .min(1)
+      .transform((val) => Number(val))
+      .pipe(z.number().nonnegative()),
+    z.null(),
+  ])
+  .optional();
+
 export const supabaseUserMediaRowSchema = z.object({
   id: z.string().min(1),
   user_id: z.string().min(1).optional(),
@@ -168,6 +196,8 @@ export const supabaseUserMediaRowSchema = z.object({
   chapter_counter: z.coerce.number().nonnegative(),
   chapter_last_label: z.string().nullable(),
   volume_count: z.number().int().nonnegative(),
+  episode_season_number: z.number().int().nonnegative().nullable().optional(),
+  episode_number: nullableNonNegativeNumericSchema,
   is_manual: z.boolean(),
   snapshot_title: z.string(),
   snapshot_poster_url: z.string().nullable(),
@@ -262,6 +292,14 @@ export function mapSupabaseUserMediaRow(
     completedUnitIds,
   );
 
+  const episodeProgress: EpisodeProgress | null =
+    row.episode_number !== null && row.episode_number !== undefined
+      ? {
+          seasonNumber: row.episode_season_number ?? null,
+          episodeNumber: row.episode_number,
+        }
+      : null;
+
   return {
     id: row.id,
     scopeId,
@@ -276,6 +314,7 @@ export function mapSupabaseUserMediaRow(
     activeRunId: row.active_run_id,
     runCount: row.run_count,
     chapterProgress,
+    episodeProgress,
     revision: row.revision,
     updatedAt: row.updated_at,
     syncState: 'synced',
@@ -288,6 +327,48 @@ export function mapSupabaseUserMediaRow(
   };
 }
 
+export const syncSnapshotMetaSchema = z.object({
+  isDeleted: z.boolean(),
+  serverEpoch: z.coerce.number().int().nonnegative(),
+  maxRevision: z.coerce.number().int().nonnegative(),
+  entryCount: z.coerce.number().int().nonnegative(),
+  unitProgressCount: z.coerce.number().int().nonnegative(),
+});
+export type SyncSnapshotMeta = z.infer<typeof syncSnapshotMetaSchema>;
+
+export const supabaseManualMediaRowSchema = z.object({
+  id: z.string().min(1),
+  kind: z.union([primaryMediaKindSchema, z.literal('manhua')]),
+  tracking_format: trackingUnitTypeSchema,
+  original_title: z.string(),
+  total_units: z.number().int().nullable(),
+  runtime_minutes: z.number().nullable(),
+  release_status: mediaReleaseStatusSchema,
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type SupabaseManualMediaRow = z.infer<typeof supabaseManualMediaRowSchema>;
+
+export function mapSupabaseManualMediaRow(
+  row: SupabaseManualMediaRow,
+  scopeId: string,
+): ManualMediaRecord {
+  return {
+    id: row.id,
+    scopeId,
+    kind: row.kind === 'manhua' ? 'manga' : row.kind,
+    trackingFormat: row.tracking_format,
+    title: row.original_title,
+    totalUnits: row.total_units !== null && row.total_units > 0 ? row.total_units : null,
+    runtimeMinutes:
+      row.runtime_minutes !== null && row.runtime_minutes > 0 ? row.runtime_minutes : null,
+    lastChapterLabel: null,
+    releaseStatus: row.release_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export type LibraryPullResult =
   | {
       readonly status: 'ok';
@@ -297,6 +378,10 @@ export type LibraryPullResult =
     }
   | {
       readonly status: 'aborted';
+    }
+  | {
+      readonly status: 'accountDeleted';
+      readonly kind: 'accountDeleted';
     }
   | {
       readonly status: 'error';
@@ -313,20 +398,38 @@ export interface SupabasePullQueryResponse {
 }
 
 export interface SupabasePullQuery extends PromiseLike<SupabasePullQueryResponse> {
+  eq?: (column: string, value: string | boolean) => SupabasePullQuery;
+  order?: (column: string, options?: { readonly ascending?: boolean }) => SupabasePullQuery;
+  range?: (from: number, to: number) => SupabasePullQuery;
   abortSignal?: (signal: AbortSignal) => PromiseLike<SupabasePullQueryResponse>;
 }
 
 export interface SupabaseLibraryPullClient {
-  from(relation: 'user_media' | 'user_unit_progress'): {
-    select(columns: '*'): SupabasePullQuery;
+  rpc?: (
+    fn: 'get_account_sync_snapshot_meta',
+  ) => SupabasePullQuery | PromiseLike<SupabasePullQueryResponse>;
+  from(relation: 'user_media' | 'user_unit_progress' | 'media'): {
+    select(columns: string): SupabasePullQuery;
   };
 }
 
+const USER_MEDIA_PULL_COLUMNS =
+  'id, user_id, media_id, media_kind, tracking_format, status, score, is_favorite, private_note, show_in_showcase, active_run_id, run_count, chapter_progress_mode, chapter_counter, chapter_last_label, volume_count, episode_season_number, episode_number, is_manual, snapshot_title, snapshot_poster_url, revision, updated_at';
+
+const USER_UNIT_PROGRESS_PULL_COLUMNS =
+  'id, user_id, media_id, unit_id, run_id, unit_type, runtime_minutes, runtime_is_estimate, completed_at, undone_at, last_action_id';
+
+const MANUAL_MEDIA_PULL_COLUMNS =
+  'id, kind, tracking_format, original_title, total_units, runtime_minutes, release_status, created_at, updated_at';
+
+const DEFAULT_PULL_PAGE_SIZE = 500;
+const DEFAULT_MAX_CONSISTENCY_ATTEMPTS = 3;
+
 function runQueryWithSignal(
-  query: SupabasePullQuery,
+  query: SupabasePullQuery | PromiseLike<SupabasePullQueryResponse>,
   signal: AbortSignal | undefined,
 ): PromiseLike<SupabasePullQueryResponse> {
-  if (signal !== undefined && typeof query.abortSignal === 'function') {
+  if (signal !== undefined && 'abortSignal' in query && typeof query.abortSignal === 'function') {
     return query.abortSignal(signal);
   }
   return query;
@@ -336,22 +439,146 @@ function isSignalAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-export class SupabaseLibraryPullAdapter implements LibraryPullAdapter {
-  constructor(private readonly client: SupabaseLibraryPullClient) {}
+function extractUserIdFromScope(scopeId: string): string {
+  return scopeId.startsWith('user:') ? scopeId.slice('user:'.length) : scopeId;
+}
 
-  async pullSnapshot(scopeId: string, signal?: AbortSignal): Promise<LibraryPullResult> {
+function adaptTypedPullClient(client: TypedSupabaseClient): SupabaseLibraryPullClient {
+  return {
+    rpc: (fn) => client.rpc(fn),
+    from: (relation) => ({
+      select: (columns) => {
+        if (relation === 'media') {
+          let isManualFilter: boolean | undefined;
+          let ownerUserIdFilter: string | undefined;
+          let orderAsc = true;
+          let rangeBounds: readonly [number, number] | undefined;
+
+          const buildMediaQuery = () => {
+            let query = client.from('media').select(columns);
+            if (isManualFilter !== undefined) {
+              query = query.eq('is_manual', isManualFilter);
+            }
+            if (ownerUserIdFilter !== undefined) {
+              query = query.eq('owner_user_id', ownerUserIdFilter);
+            }
+            query = query.order('id', { ascending: orderAsc });
+            if (rangeBounds !== undefined) {
+              query = query.range(rangeBounds[0], rangeBounds[1]);
+            }
+            return query;
+          };
+
+          const wrapper: SupabasePullQuery = {
+            eq: (col, val) => {
+              if (col === 'is_manual' && typeof val === 'boolean') {
+                isManualFilter = val;
+              } else if (col === 'owner_user_id' && typeof val === 'string') {
+                ownerUserIdFilter = val;
+              }
+              return wrapper;
+            },
+            order: (_col, opts) => {
+              orderAsc = opts?.ascending ?? true;
+              return wrapper;
+            },
+            range: (from, to) => {
+              rangeBounds = [from, to];
+              return wrapper;
+            },
+            abortSignal: (signal) => buildMediaQuery().abortSignal(signal),
+            then: (onfulfilled, onrejected) => buildMediaQuery().then(onfulfilled, onrejected),
+          };
+          return wrapper;
+        }
+
+        let orderAsc = true;
+        let rangeBounds: readonly [number, number] | undefined;
+
+        const buildUserScopedQuery = () => {
+          let query = client.from(relation).select(columns).order('id', { ascending: orderAsc });
+          if (rangeBounds !== undefined) {
+            query = query.range(rangeBounds[0], rangeBounds[1]);
+          }
+          return query;
+        };
+
+        const wrapper: SupabasePullQuery = {
+          order: (_col, opts) => {
+            orderAsc = opts?.ascending ?? true;
+            return wrapper;
+          },
+          range: (from, to) => {
+            rangeBounds = [from, to];
+            return wrapper;
+          },
+          abortSignal: (signal) => buildUserScopedQuery().abortSignal(signal),
+          then: (onfulfilled, onrejected) => buildUserScopedQuery().then(onfulfilled, onrejected),
+        };
+        return wrapper;
+      },
+    }),
+  };
+}
+
+export interface SupabaseLibraryPullAdapterOptions {
+  readonly pageSize?: number;
+  readonly maxConsistencyAttempts?: number;
+}
+
+type FetchMetaOutcome =
+  | { readonly status: 'ok'; readonly meta: SyncSnapshotMeta }
+  | { readonly status: 'aborted' }
+  | { readonly status: 'accountDeleted' }
+  | { readonly status: 'error'; readonly error: AppError };
+
+type FetchPagesOutcome =
+  | { readonly status: 'ok'; readonly rows: readonly unknown[] }
+  | { readonly status: 'aborted' }
+  | { readonly status: 'accountDeleted' }
+  | { readonly status: 'error'; readonly error: AppError };
+
+export class SupabaseLibraryPullAdapter implements LibraryPullAdapter {
+  private readonly client: SupabaseLibraryPullClient;
+  private readonly pageSize: number;
+  private readonly maxConsistencyAttempts: number;
+
+  constructor(
+    client: SupabaseLibraryPullClient | TypedSupabaseClient,
+    options: SupabaseLibraryPullAdapterOptions = {},
+  ) {
+    this.client = 'auth' in client ? adaptTypedPullClient(client) : client;
+    this.pageSize = Math.max(1, options.pageSize ?? DEFAULT_PULL_PAGE_SIZE);
+    this.maxConsistencyAttempts = Math.max(
+      1,
+      options.maxConsistencyAttempts ?? DEFAULT_MAX_CONSISTENCY_ATTEMPTS,
+    );
+  }
+
+  private async fetchSnapshotMeta(
+    scopeId: string,
+    signal: AbortSignal | undefined,
+  ): Promise<FetchMetaOutcome> {
     if (isSignalAborted(signal)) {
       return { status: 'aborted' };
     }
+    if (this.client.rpc === undefined) {
+      return {
+        status: 'error',
+        error: createAppError({
+          kind: 'network',
+          messageKey: 'errors:network',
+          retryable: true,
+        }),
+      };
+    }
 
-    let mediaResponse: { data: unknown; error: unknown };
-    let unitsResponse: { data: unknown; error: unknown };
-
+    let response: SupabasePullQueryResponse;
     try {
-      [mediaResponse, unitsResponse] = await Promise.all([
-        runQueryWithSignal(this.client.from('user_media').select('*'), signal),
-        runQueryWithSignal(this.client.from('user_unit_progress').select('*'), signal),
-      ]);
+      response = await runQueryWithSignal(
+        this.client.rpc('get_account_sync_snapshot_meta'),
+        signal,
+      );
     } catch (caught) {
       if (isSignalAborted(signal)) {
         return { status: 'aborted' };
@@ -363,8 +590,11 @@ export class SupabaseLibraryPullAdapter implements LibraryPullAdapter {
       if (classified.category === 'aborted') {
         return { status: 'aborted' };
       }
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
       if (classified.category === 'authError') {
-        reportError('supabase-library-pull.queryAuthError', caught, { scopeId });
+        reportError('supabase-library-pull.metaAuthError', caught, { scopeId });
       }
       return { status: 'error', error: classified.appError };
     }
@@ -373,26 +603,26 @@ export class SupabaseLibraryPullAdapter implements LibraryPullAdapter {
       return { status: 'aborted' };
     }
 
-    const queryError = mediaResponse.error ?? unitsResponse.error;
-    if (queryError !== null && queryError !== undefined) {
-      const classified = classifySupabaseSyncError(queryError, {
+    if (response.error !== null && response.error !== undefined) {
+      const classified = classifySupabaseSyncError(response.error, {
         field: 'pullSnapshot',
         serverRevision: 0,
       });
       if (classified.category === 'aborted') {
         return { status: 'aborted' };
       }
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
       if (classified.category === 'authError') {
-        reportError('supabase-library-pull.queryAuthError', queryError, { scopeId });
+        reportError('supabase-library-pull.metaAuthError', response.error, { scopeId });
       }
       return { status: 'error', error: classified.appError };
     }
 
-    const parsedUnits = z
-      .array(supabaseUnitProgressRowSchema)
-      .safeParse(unitsResponse.data ?? []);
-    if (!parsedUnits.success) {
-      reportError('supabase-library-pull.invalidUnitRows', parsedUnits.error, { scopeId });
+    const parsedMeta = syncSnapshotMetaSchema.safeParse(response.data);
+    if (!parsedMeta.success) {
+      reportError('supabase-library-pull.invalidSnapshotMeta', parsedMeta.error, { scopeId });
       return {
         status: 'error',
         error: createAppError({
@@ -403,30 +633,261 @@ export class SupabaseLibraryPullAdapter implements LibraryPullAdapter {
       };
     }
 
-    const parsedEntries = z
-      .array(supabaseUserMediaRowSchema)
-      .safeParse(mediaResponse.data ?? []);
-    if (!parsedEntries.success) {
-      reportError('supabase-library-pull.invalidMediaRows', parsedEntries.error, { scopeId });
-      return {
-        status: 'error',
-        error: createAppError({
-          kind: 'network',
-          messageKey: 'errors:network',
-          retryable: true,
-        }),
-      };
+    if (parsedMeta.data.isDeleted) {
+      return { status: 'accountDeleted' };
     }
 
-    const unitProgress = parsedUnits.data.map((row) => mapSupabaseUnitProgressRow(row, scopeId));
-    const entries = parsedEntries.data.map((row) =>
-      mapSupabaseUserMediaRow(row, scopeId, unitProgress),
-    );
+    return { status: 'ok', meta: parsedMeta.data };
+  }
+
+  private async fetchPaginatedRows(
+    scopeId: string,
+    buildQuery: () => SupabasePullQuery,
+    signal: AbortSignal | undefined,
+  ): Promise<FetchPagesOutcome> {
+    const collected: unknown[] = [];
+    let pageIndex = 0;
+
+    while (true) {
+      if (isSignalAborted(signal)) {
+        return { status: 'aborted' };
+      }
+
+      const from = pageIndex * this.pageSize;
+      const to = from + this.pageSize - 1;
+      let query = buildQuery();
+      if (typeof query.order === 'function') {
+        query = query.order('id', { ascending: true });
+      }
+      if (typeof query.range === 'function') {
+        query = query.range(from, to);
+      }
+
+      let response: SupabasePullQueryResponse;
+      try {
+        response = await runQueryWithSignal(query, signal);
+      } catch (caught) {
+        if (isSignalAborted(signal)) {
+          return { status: 'aborted' };
+        }
+        const classified = classifySupabaseSyncError(caught, {
+          field: 'pullSnapshot',
+          serverRevision: 0,
+        });
+        if (classified.category === 'aborted') {
+          return { status: 'aborted' };
+        }
+        if (classified.category === 'accountDeleted') {
+          return { status: 'accountDeleted' };
+        }
+        if (classified.category === 'authError') {
+          reportError('supabase-library-pull.queryAuthError', caught, { scopeId });
+        }
+        return { status: 'error', error: classified.appError };
+      }
+
+      if (isSignalAborted(signal)) {
+        return { status: 'aborted' };
+      }
+
+      if (response.error !== null && response.error !== undefined) {
+        const classified = classifySupabaseSyncError(response.error, {
+          field: 'pullSnapshot',
+          serverRevision: 0,
+        });
+        if (classified.category === 'aborted') {
+          return { status: 'aborted' };
+        }
+        if (classified.category === 'accountDeleted') {
+          return { status: 'accountDeleted' };
+        }
+        if (classified.category === 'authError') {
+          reportError('supabase-library-pull.queryAuthError', response.error, { scopeId });
+        }
+        return { status: 'error', error: classified.appError };
+      }
+
+      const pageRows = Array.isArray(response.data) ? response.data : [];
+      collected.push(...pageRows);
+
+      if (pageRows.length < this.pageSize) {
+        break;
+      }
+      pageIndex += 1;
+    }
+
+    return { status: 'ok', rows: collected };
+  }
+
+  async pullSnapshot(scopeId: string, signal?: AbortSignal): Promise<LibraryPullResult> {
+    if (isSignalAborted(signal)) {
+      return { status: 'aborted' };
+    }
+
+    const userId = extractUserIdFromScope(scopeId);
+
+    for (let attempt = 1; attempt <= this.maxConsistencyAttempts; attempt += 1) {
+      const metaBefore = await this.fetchSnapshotMeta(scopeId, signal);
+      if (metaBefore.status === 'aborted') {
+        return { status: 'aborted' };
+      }
+      if (metaBefore.status === 'accountDeleted') {
+        return { status: 'accountDeleted', kind: 'accountDeleted' };
+      }
+      if (metaBefore.status === 'error') {
+        return { status: 'error', error: metaBefore.error };
+      }
+
+      const [mediaOutcome, unitsOutcome, manualOutcome] = await Promise.all([
+        this.fetchPaginatedRows(
+          scopeId,
+          () => this.client.from('user_media').select(USER_MEDIA_PULL_COLUMNS),
+          signal,
+        ),
+        this.fetchPaginatedRows(
+          scopeId,
+          () => this.client.from('user_unit_progress').select(USER_UNIT_PROGRESS_PULL_COLUMNS),
+          signal,
+        ),
+        this.fetchPaginatedRows(
+          scopeId,
+          () => {
+            let query = this.client.from('media').select(MANUAL_MEDIA_PULL_COLUMNS);
+            if (typeof query.eq === 'function') {
+              query = query.eq('is_manual', true);
+            }
+            if (typeof query.eq === 'function') {
+              query = query.eq('owner_user_id', userId);
+            }
+            return query;
+          },
+          signal,
+        ),
+      ]);
+
+      for (const outcome of [mediaOutcome, unitsOutcome, manualOutcome]) {
+        if (outcome.status === 'aborted') {
+          return { status: 'aborted' };
+        }
+        if (outcome.status === 'accountDeleted') {
+          return { status: 'accountDeleted', kind: 'accountDeleted' };
+        }
+        if (outcome.status === 'error') {
+          return { status: 'error', error: outcome.error };
+        }
+      }
+
+      const metaAfter = await this.fetchSnapshotMeta(scopeId, signal);
+      if (metaAfter.status === 'aborted') {
+        return { status: 'aborted' };
+      }
+      if (metaAfter.status === 'accountDeleted') {
+        return { status: 'accountDeleted', kind: 'accountDeleted' };
+      }
+      if (metaAfter.status === 'error') {
+        return { status: 'error', error: metaAfter.error };
+      }
+
+      if (
+        metaAfter.meta.maxRevision !== metaBefore.meta.maxRevision ||
+        metaAfter.meta.serverEpoch !== metaBefore.meta.serverEpoch
+      ) {
+        if (attempt < this.maxConsistencyAttempts) {
+          continue;
+        }
+        return {
+          status: 'error',
+          error: createAppError({
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          }),
+        };
+      }
+
+      if (
+        mediaOutcome.status !== 'ok' ||
+        unitsOutcome.status !== 'ok' ||
+        manualOutcome.status !== 'ok'
+      ) {
+        return {
+          status: 'error',
+          error: createAppError({
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          }),
+        };
+      }
+
+      const parsedUnits = z
+        .array(supabaseUnitProgressRowSchema)
+        .safeParse(unitsOutcome.rows);
+      if (!parsedUnits.success) {
+        reportError('supabase-library-pull.invalidUnitRows', parsedUnits.error, { scopeId });
+        return {
+          status: 'error',
+          error: createAppError({
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          }),
+        };
+      }
+
+      const parsedEntries = z
+        .array(supabaseUserMediaRowSchema)
+        .safeParse(mediaOutcome.rows);
+      if (!parsedEntries.success) {
+        reportError('supabase-library-pull.invalidMediaRows', parsedEntries.error, { scopeId });
+        return {
+          status: 'error',
+          error: createAppError({
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          }),
+        };
+      }
+
+      const parsedManuals = z
+        .array(supabaseManualMediaRowSchema)
+        .safeParse(manualOutcome.rows);
+      if (!parsedManuals.success) {
+        reportError('supabase-library-pull.invalidManualRows', parsedManuals.error, { scopeId });
+        return {
+          status: 'error',
+          error: createAppError({
+            kind: 'network',
+            messageKey: 'errors:network',
+            retryable: true,
+          }),
+        };
+      }
+
+      const unitProgress = parsedUnits.data.map((row) => mapSupabaseUnitProgressRow(row, scopeId));
+      const entries = parsedEntries.data.map((row) =>
+        mapSupabaseUserMediaRow(row, scopeId, unitProgress),
+      );
+      const manualMedia = parsedManuals.data.map((row) =>
+        mapSupabaseManualMediaRow(row, scopeId),
+      );
+
+      return {
+        status: 'ok',
+        entries,
+        unitProgress,
+        manualMedia,
+      };
+    }
 
     return {
-      status: 'ok',
-      entries,
-      unitProgress,
+      status: 'error',
+      error: createAppError({
+        kind: 'network',
+        messageKey: 'errors:network',
+        retryable: true,
+      }),
     };
   }
 }
@@ -448,6 +909,7 @@ export type PullAccountSnapshotResult =
       readonly appliedEntryCount: number;
       readonly skippedPendingMediaCount: number;
       readonly appliedUnitCount: number;
+      readonly deletedEntryCount?: number;
     }
   | {
       readonly status: 'guestScope';
@@ -455,6 +917,11 @@ export type PullAccountSnapshotResult =
     }
   | {
       readonly status: 'aborted';
+      readonly scopeId: string;
+    }
+  | {
+      readonly status: 'accountDeleted';
+      readonly kind: 'accountDeleted';
       readonly scopeId: string;
     }
   | {
@@ -495,6 +962,9 @@ export async function pullAccountSnapshot(
     if (classified.category === 'aborted') {
       return { status: 'aborted', scopeId };
     }
+    if (classified.category === 'accountDeleted') {
+      return { status: 'accountDeleted', kind: 'accountDeleted', scopeId };
+    }
     if (classified.category === 'authError') {
       return { status: 'authError', scopeId, error: classified.appError };
     }
@@ -503,6 +973,10 @@ export async function pullAccountSnapshot(
 
   if (isSignalAborted(signal) || pullResult.status === 'aborted') {
     return { status: 'aborted', scopeId };
+  }
+
+  if (pullResult.status === 'accountDeleted') {
+    return { status: 'accountDeleted', kind: 'accountDeleted', scopeId };
   }
 
   if (pullResult.status === 'error') {
@@ -515,9 +989,10 @@ export async function pullAccountSnapshot(
     return { status: 'networkError', scopeId, error: pullResult.error };
   }
 
-  const [pendingItems, conflictItems] = await Promise.all([
+  const [pendingItems, conflictItems, beforeEntries] = await Promise.all([
     repo.listOutbox(scopeId, 'pending'),
     repo.listOutbox(scopeId, 'conflict'),
+    repo.listEntries(scopeId),
   ]);
 
   if (isSignalAborted(signal)) {
@@ -545,13 +1020,18 @@ export async function pullAccountSnapshot(
   );
   const skippedPendingMediaCount = pullResult.entries.length - filteredEntries.length;
 
-  if (
-    filteredEntries.length > 0 ||
-    filteredUnits.length > 0 ||
-    filteredManualMedia.length > 0
-  ) {
-    await repo.applyRemoteSnapshot(scopeId, filteredEntries, filteredUnits, filteredManualMedia);
-  }
+  await repo.applyRemoteSnapshot(scopeId, filteredEntries, filteredUnits, filteredManualMedia, {
+    reconcileDeletions: true,
+    protectedMediaIds,
+  });
+
+  const remoteMediaIds = new Set(filteredEntries.map((entry) => entry.mediaId));
+  const deletedEntryCount = beforeEntries.filter(
+    (entry) =>
+      entry.syncState === 'synced' &&
+      !protectedMediaIds.has(entry.mediaId) &&
+      !remoteMediaIds.has(entry.mediaId),
+  ).length;
 
   return {
     status: 'applied',
@@ -559,5 +1039,6 @@ export async function pullAccountSnapshot(
     appliedEntryCount: filteredEntries.length,
     skippedPendingMediaCount,
     appliedUnitCount: filteredUnits.length,
+    deletedEntryCount,
   };
 }

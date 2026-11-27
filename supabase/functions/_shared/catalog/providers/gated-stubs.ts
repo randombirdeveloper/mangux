@@ -3,12 +3,12 @@ import type {
   CanonicalMediaItem,
   CatalogProviderId,
   CatalogResult,
-} from '../types';
+} from '../types.ts';
 import {
   DEFAULT_PROVIDER_POLICIES,
   isProviderEnabled,
   type ProviderPolicy,
-} from '../policy';
+} from '../policy.ts';
 import type {
   ProviderChangeEntry,
   ProviderChangesParams,
@@ -18,7 +18,7 @@ import type {
   ProviderPort,
   ProviderSearchParams,
   ProviderUserListImportParams,
-} from './port';
+} from './port.ts';
 
 abstract class GatedStubProvider implements ProviderPort {
   public abstract readonly providerId: CatalogProviderId;

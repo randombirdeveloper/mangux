@@ -3,6 +3,7 @@ import {
   createAppError,
   type AppError,
   type ChapterProgressMode,
+  type EpisodeProgress,
   type TrackingEventRecord,
   type TrackingEventType,
   type TrackingStatus,
@@ -22,19 +23,26 @@ import {
   type LibraryListFilter,
   type ManualMediaRecord,
   type MutationResult,
+  type TrackingEventsPage,
+  type TrackingEventsPageOptions,
   type UndoActionInput,
   type UndoActionResult,
 } from '../types';
 import {
   chapterUndoPayloadSchema,
+  countRowSchema,
   favoriteUndoPayloadSchema,
+  localMetaRowSchema,
   movieUndoPayloadSchema,
   noteUndoPayloadSchema,
   parseManualMediaRow,
+  parseOfflineSearchCandidate,
   parseTrackingEventRow,
   parseUnitProgressRow,
   parseUserMediaRow,
   scoreUndoPayloadSchema,
+  setChapterUnitsUndoPayloadSchema,
+  setEpisodeProgressUndoPayloadSchema,
   showcaseUndoPayloadSchema,
   statusUndoPayloadSchema,
   toTrackingEventRecord,
@@ -127,6 +135,53 @@ export function buildChapterProgressPayload(
   };
 }
 
+export interface SetEpisodeProgressPayloadInput {
+  readonly runId: string;
+  readonly previousEpisodeProgress: EpisodeProgress | null;
+  readonly nextEpisodeProgress: EpisodeProgress | null;
+  readonly completedUnits: readonly string[];
+  readonly undoneUnitIds: readonly string[];
+  readonly completedUnitPayloads: ReadonlyArray<{
+    readonly unitId: string;
+    readonly unitType: 'movie' | 'episode' | 'chapter' | 'volume';
+    readonly runtimeMinutes: number | null;
+    readonly runtimeIsEstimate: boolean;
+  }>;
+}
+
+export function buildSetEpisodeProgressPayload(
+  input: SetEpisodeProgressPayloadInput,
+): Record<string, unknown> {
+  return {
+    runId: input.runId,
+    previousEpisodeProgress: input.previousEpisodeProgress,
+    nextEpisodeProgress: input.nextEpisodeProgress,
+    completedUnits: input.completedUnits,
+    undoneUnitIds: input.undoneUnitIds,
+    completedUnitPayloads: input.completedUnitPayloads,
+  };
+}
+
+export interface SetChapterUnitsPayloadInput {
+  readonly runId: string;
+  readonly previousChapterProgress: ChapterProgressMode;
+  readonly nextChapterProgress: ChapterProgressMode;
+  readonly completedUnits: readonly string[];
+  readonly undoneUnitIds: readonly string[];
+}
+
+export function buildSetChapterUnitsPayload(
+  input: SetChapterUnitsPayloadInput,
+): Record<string, unknown> {
+  return {
+    runId: input.runId,
+    previousChapterProgress: input.previousChapterProgress,
+    nextChapterProgress: input.nextChapterProgress,
+    completedUnits: input.completedUnits,
+    undoneUnitIds: input.undoneUnitIds,
+  };
+}
+
 export function buildStatusChangePayload(
   previousStatus: TrackingStatus,
   nextStatus: TrackingStatus,
@@ -198,8 +253,16 @@ export function buildResolveConflictPayload(
     status: resolvedEntry.status,
     score: resolvedEntry.score,
     privateNote: resolvedEntry.privateNote,
+    isFavorite: resolvedEntry.isFavorite,
+    showInShowcase: resolvedEntry.showInShowcase,
     chapterProgress: resolvedEntry.chapterProgress,
+    activeRunId: resolvedEntry.activeRunId,
+    runCount: resolvedEntry.runCount,
   };
+}
+
+function escapeLikePattern(query: string): string {
+  return query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 export async function listEntriesFromDriver(
@@ -218,12 +281,162 @@ export async function listEntriesFromDriver(
     clauses.push('media_kind = ?');
     params.push(filter.mediaKind);
   }
+  if (filter.searchQuery !== undefined && filter.searchQuery.trim().length > 0) {
+    clauses.push('LOWER(snapshot_title) LIKE ? ESCAPE ?');
+    params.push(`%${escapeLikePattern(filter.searchQuery.trim().toLowerCase())}%`, '\\');
+  }
 
+  let orderByClause = 'updated_at DESC, id ASC';
+  if (filter.sortBy === 'lastProgressAt') {
+    orderByClause = 'COALESCE(last_progress_at, updated_at) DESC, updated_at DESC, id ASC';
+  } else if (filter.sortBy === 'title') {
+    orderByClause = 'snapshot_title COLLATE NOCASE ASC, id ASC';
+  } else if (filter.sortBy === 'rating') {
+    orderByClause = 'score DESC, updated_at DESC, id ASC';
+  }
+
+  let sql = `SELECT * FROM user_media WHERE ${clauses.join(' AND ')} ORDER BY ${orderByClause}`;
+  if (filter.limit !== undefined) {
+    sql += ' LIMIT ?';
+    params.push(Math.max(0, Math.floor(filter.limit)));
+    if (filter.offset !== undefined) {
+      sql += ' OFFSET ?';
+      params.push(Math.max(0, Math.floor(filter.offset)));
+    }
+  } else if (filter.offset !== undefined) {
+    sql += ' LIMIT -1 OFFSET ?';
+    params.push(Math.max(0, Math.floor(filter.offset)));
+  }
+
+  const rows = await driver.getAll(sql, params);
+  return rows.map(parseUserMediaRow);
+}
+
+export async function listOfflineSearchCandidatesFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  mediaKind: UserMediaEntry['mediaKind'] | undefined,
+  limit: number,
+  offset: number,
+) {
+  const clauses = ['scope_id = ?'];
+  const params: Array<string | number | null> = [scopeId];
+  if (mediaKind !== undefined) {
+    clauses.push('media_kind = ?');
+    params.push(mediaKind);
+  }
+  params.push(Math.max(1, Math.floor(limit)), Math.max(0, Math.floor(offset)));
   const rows = await driver.getAll(
-    `SELECT * FROM user_media WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC, id ASC`,
+    `SELECT id, media_id, media_kind, snapshot_title, snapshot_poster_url, is_manual, status FROM user_media WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?`,
     params,
   );
+  return rows.map(parseOfflineSearchCandidate);
+}
+
+export async function listContinueEntriesFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  limit?: number,
+): Promise<UserMediaEntry[]> {
+  const params: Array<string | number | null> = [scopeId, 'inProgress'];
+  let sql =
+    'SELECT * FROM user_media WHERE scope_id = ? AND status = ? ORDER BY COALESCE(last_progress_at, updated_at) DESC, updated_at DESC, id ASC';
+  if (limit !== undefined) {
+    sql += ' LIMIT ?';
+    params.push(Math.max(0, Math.floor(limit)));
+  }
+  const rows = await driver.getAll(sql, params);
   return rows.map(parseUserMediaRow);
+}
+
+export async function listUnitProgressForMediaIdsFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  mediaIds: readonly string[],
+): Promise<UnitProgressRecord[]> {
+  const uniqueIds = Array.from(new Set(mediaIds));
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  const chunkSize = 200;
+  const collected: UnitProgressRecord[] = [];
+  for (let start = 0; start < uniqueIds.length; start += chunkSize) {
+    const chunk = uniqueIds.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await driver.getAll(
+      `SELECT * FROM user_unit_progress WHERE scope_id = ? AND media_id IN (${placeholders}) ORDER BY completed_at ASC, id ASC`,
+      [scopeId, ...chunk],
+    );
+    for (const row of rows) {
+      collected.push(parseUnitProgressRow(row));
+    }
+  }
+
+  if (uniqueIds.length > chunkSize) {
+    collected.sort((left, right) => {
+      const cmp = left.completedAt.localeCompare(right.completedAt);
+      return cmp !== 0 ? cmp : left.id.localeCompare(right.id);
+    });
+  }
+
+  return collected;
+}
+
+export async function listTrackingEventsPageFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  options: TrackingEventsPageOptions,
+): Promise<TrackingEventsPage> {
+  const safeLimit = Math.max(0, Math.floor(options.limit));
+  const safeOffset = Math.max(0, Math.floor(options.offset));
+
+  const whereClause =
+    options.mediaId !== undefined ? 'scope_id = ? AND media_id = ?' : 'scope_id = ?';
+  const whereParams: Array<string | number | null> =
+    options.mediaId !== undefined ? [scopeId, options.mediaId] : [scopeId];
+
+  const [countRaw, rows] = await Promise.all([
+    driver.getFirst(`SELECT COUNT(*) AS total FROM tracking_events WHERE ${whereClause}`, whereParams),
+    driver.getAll(
+      `SELECT * FROM tracking_events WHERE ${whereClause} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      [...whereParams, safeLimit, safeOffset],
+    ),
+  ]);
+
+  const totalCount = countRaw === null ? 0 : countRowSchema.parse(countRaw).total;
+  const items = rows.map((row) => toTrackingEventRecord(parseTrackingEventRow(row)));
+  const hasMore = safeOffset + items.length < totalCount;
+
+  return {
+    items,
+    hasMore,
+    totalCount,
+  };
+}
+
+export async function getLocalMetaFlagFromDriver(
+  driver: SqliteDriver,
+  key: string,
+): Promise<string | null> {
+  const row = await driver.getFirst('SELECT value FROM local_meta WHERE key = ?', [key]);
+  if (row === null) {
+    return null;
+  }
+  const parsed = localMetaRowSchema.safeParse(row);
+  return parsed.success ? parsed.data.value : null;
+}
+
+export async function setLocalMetaFlagInDriver(
+  driver: SqliteDriver,
+  now: () => string,
+  key: string,
+  value: string,
+): Promise<void> {
+  await driver.run(
+    'INSERT OR REPLACE INTO local_meta (key, value, updated_at) VALUES (?, ?, ?)',
+    [key, value, now()],
+  );
 }
 
 export async function getEntryFromDriver(
@@ -353,14 +566,18 @@ export async function findUnitProgress(
 }
 
 export async function insertUserMedia(driver: SqliteDriver, entry: UserMediaEntry): Promise<void> {
+  const episodeProgressJson =
+    entry.episodeProgress !== undefined && entry.episodeProgress !== null
+      ? JSON.stringify(entry.episodeProgress)
+      : null;
   await driver.run(
     `INSERT INTO user_media (
       id, scope_id, media_id, media_kind, tracking_format, status, score,
       is_favorite, private_note, show_in_showcase, active_run_id, run_count,
-      chapter_progress_json, revision, updated_at, sync_state, is_manual,
+      chapter_progress_json, episode_progress_json, revision, updated_at, last_progress_at, sync_state, is_manual,
       snapshot_title, snapshot_poster_url, snapshot_total_units,
       snapshot_release_status, snapshot_runtime_minutes, conflict_payload_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entry.id,
       entry.scopeId,
@@ -375,8 +592,10 @@ export async function insertUserMedia(driver: SqliteDriver, entry: UserMediaEntr
       entry.activeRunId,
       entry.runCount,
       JSON.stringify(entry.chapterProgress),
+      episodeProgressJson,
       entry.revision,
       entry.updatedAt,
+      entry.lastProgressAt ?? null,
       entry.syncState,
       entry.isManual ? 1 : 0,
       entry.snapshotTitle,
@@ -390,6 +609,10 @@ export async function insertUserMedia(driver: SqliteDriver, entry: UserMediaEntr
 }
 
 export async function updateUserMedia(driver: SqliteDriver, entry: UserMediaEntry): Promise<void> {
+  const episodeProgressJson =
+    entry.episodeProgress !== undefined && entry.episodeProgress !== null
+      ? JSON.stringify(entry.episodeProgress)
+      : null;
   await driver.run(
     `UPDATE user_media SET
       status = ?,
@@ -400,8 +623,10 @@ export async function updateUserMedia(driver: SqliteDriver, entry: UserMediaEntr
       active_run_id = ?,
       run_count = ?,
       chapter_progress_json = ?,
+      episode_progress_json = ?,
       revision = ?,
       updated_at = ?,
+      last_progress_at = ?,
       sync_state = ?,
       snapshot_title = ?,
       snapshot_poster_url = ?,
@@ -418,8 +643,10 @@ export async function updateUserMedia(driver: SqliteDriver, entry: UserMediaEntr
       entry.activeRunId,
       entry.runCount,
       JSON.stringify(entry.chapterProgress),
+      episodeProgressJson,
       entry.revision,
       entry.updatedAt,
+      entry.lastProgressAt ?? null,
       entry.syncState,
       entry.snapshotTitle,
       entry.snapshotPosterUrl,
@@ -802,6 +1029,54 @@ export async function executeUndoAction(
         undoneActionId: input.actionId,
         previousChapterProgress: entry.chapterProgress,
         nextChapterProgress: parsed.previousChapterProgress,
+      };
+    } else if (targetEvent.eventType === 'set_episode_progress') {
+      const parsed = setEpisodeProgressUndoPayloadSchema.parse(targetPayloadRaw);
+      for (const unitId of parsed.completedUnits) {
+        await deps.driver.run(
+          'UPDATE user_unit_progress SET undone_at = ? WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+          [nowIso, input.scopeId, entry.mediaId, parsed.runId, unitId],
+        );
+      }
+      for (const unitId of parsed.undoneUnitIds) {
+        await deps.driver.run(
+          'UPDATE user_unit_progress SET undone_at = NULL WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+          [input.scopeId, entry.mediaId, parsed.runId, unitId],
+        );
+      }
+      updatedEntry = { ...updatedEntry, episodeProgress: parsed.previousEpisodeProgress };
+      undoEventType = 'set_episode_progress';
+      undoPayload = {
+        undoneActionId: input.actionId,
+        runId: parsed.runId,
+        previousEpisodeProgress: entry.episodeProgress ?? null,
+        nextEpisodeProgress: parsed.previousEpisodeProgress,
+        completedUnits: parsed.undoneUnitIds,
+        undoneUnitIds: parsed.completedUnits,
+      };
+    } else if (targetEvent.eventType === 'set_chapter_units') {
+      const parsed = setChapterUnitsUndoPayloadSchema.parse(targetPayloadRaw);
+      for (const unitId of parsed.completedUnits) {
+        await deps.driver.run(
+          'UPDATE user_unit_progress SET undone_at = ? WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+          [nowIso, input.scopeId, entry.mediaId, parsed.runId, unitId],
+        );
+      }
+      for (const unitId of parsed.undoneUnitIds) {
+        await deps.driver.run(
+          'UPDATE user_unit_progress SET undone_at = NULL WHERE scope_id = ? AND media_id = ? AND run_id = ? AND unit_id = ?',
+          [input.scopeId, entry.mediaId, parsed.runId, unitId],
+        );
+      }
+      updatedEntry = { ...updatedEntry, chapterProgress: parsed.previousChapterProgress };
+      undoEventType = 'set_chapter_units';
+      undoPayload = {
+        undoneActionId: input.actionId,
+        runId: parsed.runId,
+        previousChapterProgress: entry.chapterProgress,
+        nextChapterProgress: parsed.previousChapterProgress,
+        completedUnits: parsed.undoneUnitIds,
+        undoneUnitIds: parsed.completedUnits,
       };
     } else {
       return {

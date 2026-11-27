@@ -14,5 +14,15 @@
   "storage": "Local storage operation failed. Your change was not saved.",
   "storageInitTitle": "Local database unavailable",
   "saveFailed": "Could not save your changes. Your input was preserved so you can try again.",
+  "catalogUnavailable": "Catalog service is currently unavailable. Your local list continues to work.",
+  "accountDeleted": "This account has been deleted. Local data was cleared from this device.",
+  "invalidEpisodeProgress": "Enter a valid season and episode number.",
+  "invalidVolumeCount": "Enter a valid volume count.",
+  "invalidChapterUnit": "The selected chapter is invalid or not released yet.",
+  "invalidChapterCount": "Enter a valid chapter count.",
+  "invalidChapterLabel": "Chapter label cannot be empty.",
+  "invalidScoreRange": "Score must be between 0 and 10.",
+  "invalidScoreStep": "Score must use 0.5 steps.",
+  "chapterConversionRequiresConfirmation": "Confirmation is required to switch to unit tracking.",
   "unknown": "An unexpected error occurred. Please try again."
 }

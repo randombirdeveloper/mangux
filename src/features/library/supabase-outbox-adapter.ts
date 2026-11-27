@@ -4,11 +4,13 @@ import { getSupabaseClient, type Json, type TypedSupabaseClient } from '@/lib/su
 import {
   chapterProgressModeSchema,
   createAppError,
+  episodeProgressSchema,
   mediaKindSchema,
   mediaReleaseStatusSchema,
   primaryMediaKindSchema,
   trackingStatusSchema,
   trackingUnitTypeSchema,
+  type EpisodeProgress,
   type UnitProgressRecord,
   type UserMediaEntry,
 } from '@/types';
@@ -18,6 +20,7 @@ import {
   buildChapterProgressFromColumns,
   classifySupabaseSyncError,
   mapSupabaseUnitProgressRow,
+  nullableNonNegativeNumericSchema,
   supabaseUnitProgressRowSchema,
   toSupabaseUuid,
 } from './supabase-library-pull';
@@ -43,6 +46,9 @@ const authoritativeStateSchema = z.object({
   chapterLastLabel: z.string().nullable().optional(),
   volumeCount: z.number().int().nonnegative().optional(),
   chapterProgress: chapterProgressModeSchema.optional(),
+  episodeSeasonNumber: z.number().int().nonnegative().nullable().optional(),
+  episodeNumber: nullableNonNegativeNumericSchema,
+  episodeProgress: episodeProgressSchema.nullable().optional(),
   revision: z.number().int().nonnegative(),
   updatedAt: z.string(),
   isManual: z.boolean().optional(),
@@ -182,6 +188,97 @@ function buildActionJsonPayload(
         actionObject.volumeCount = nextChapter.volumeCount;
       }
     }
+  } else if (item.eventType === 'set_episode_progress') {
+    const nextEpisode = payload.nextEpisodeProgress;
+    if (nextEpisode === null) {
+      if (actionObject.episodeSeasonNumber === undefined) {
+        actionObject.episodeSeasonNumber = null;
+      }
+      if (actionObject.episodeNumber === undefined) {
+        actionObject.episodeNumber = null;
+      }
+    } else if (isPlainRecord(nextEpisode)) {
+      if (actionObject.episodeSeasonNumber === undefined && 'seasonNumber' in nextEpisode) {
+        const seasonVal = toJsonValue(nextEpisode.seasonNumber);
+        if (seasonVal !== undefined) {
+          actionObject.episodeSeasonNumber = seasonVal;
+        }
+      }
+      if (actionObject.episodeNumber === undefined && typeof nextEpisode.episodeNumber === 'number') {
+        actionObject.episodeNumber = nextEpisode.episodeNumber;
+      }
+    }
+    if (
+      !Array.isArray(payload.completedUnitPayloads) &&
+      Array.isArray(payload.completedUnits)
+    ) {
+      const synthesized: Json[] = [];
+      for (const unitId of payload.completedUnits) {
+        if (typeof unitId === 'string' && unitId.length > 0) {
+          synthesized.push({
+            unitId,
+            unitType: 'episode',
+            runtimeMinutes: null,
+            runtimeIsEstimate: false,
+          });
+        }
+      }
+      actionObject.completedUnitPayloads = synthesized;
+    }
+  } else if (item.eventType === 'set_chapter_units') {
+    const nextChapter = payload.nextChapterProgress;
+    if (isPlainRecord(nextChapter)) {
+      if (actionObject.volumeCount === undefined && typeof nextChapter.volumeCount === 'number') {
+        actionObject.volumeCount = nextChapter.volumeCount;
+      }
+    }
+  } else if (item.eventType === 'resolve_conflict') {
+    if (typeof payload.activeRunId === 'string' && payload.activeRunId.length > 0) {
+      actionObject.activeRunId = toSupabaseUuid(payload.activeRunId);
+    }
+    const resolvedChapter = payload.chapterProgress;
+    if (isPlainRecord(resolvedChapter)) {
+      if (typeof resolvedChapter.mode === 'string') {
+        actionObject.chapterProgressMode = resolvedChapter.mode;
+      }
+      if (typeof resolvedChapter.chapterCount === 'number') {
+        actionObject.chapterCounter = resolvedChapter.chapterCount;
+      }
+      if (typeof resolvedChapter.lastLabel === 'string') {
+        actionObject.chapterLastLabel = resolvedChapter.lastLabel;
+      } else if (resolvedChapter.mode !== 'label') {
+        actionObject.chapterLastLabel = null;
+      }
+      if (typeof resolvedChapter.volumeCount === 'number') {
+        actionObject.volumeCount = resolvedChapter.volumeCount;
+      }
+    }
+    if ('episodeProgress' in payload) {
+      if (payload.episodeProgress === null) {
+        if (actionObject.episodeSeasonNumber === undefined) {
+          actionObject.episodeSeasonNumber = null;
+        }
+        if (actionObject.episodeNumber === undefined) {
+          actionObject.episodeNumber = null;
+        }
+      } else if (isPlainRecord(payload.episodeProgress)) {
+        if (
+          actionObject.episodeSeasonNumber === undefined &&
+          'seasonNumber' in payload.episodeProgress
+        ) {
+          const seasonVal = toJsonValue(payload.episodeProgress.seasonNumber);
+          if (seasonVal !== undefined) {
+            actionObject.episodeSeasonNumber = seasonVal;
+          }
+        }
+        if (
+          actionObject.episodeNumber === undefined &&
+          typeof payload.episodeProgress.episodeNumber === 'number'
+        ) {
+          actionObject.episodeNumber = payload.episodeProgress.episodeNumber;
+        }
+      }
+    }
   }
 
   return actionObject;
@@ -234,6 +331,16 @@ function buildServerEntryFromAuthoritativeState(
           ? payload.title
           : resolvedMediaId;
 
+  const episodeProgress: EpisodeProgress | null =
+    state.episodeProgress !== undefined
+      ? state.episodeProgress
+      : state.episodeNumber !== null && state.episodeNumber !== undefined
+        ? {
+            seasonNumber: state.episodeSeasonNumber ?? null,
+            episodeNumber: state.episodeNumber,
+          }
+        : null;
+
   return {
     id: state.id ?? resolvedMediaId,
     scopeId: state.scopeId ?? item.scopeId,
@@ -248,6 +355,7 @@ function buildServerEntryFromAuthoritativeState(
     activeRunId: state.activeRunId,
     runCount: state.runCount,
     chapterProgress,
+    episodeProgress,
     revision: state.revision,
     updatedAt: state.updatedAt,
     syncState: 'synced',
@@ -260,9 +368,16 @@ function buildServerEntryFromAuthoritativeState(
   };
 }
 
+const USER_UNIT_PROGRESS_CONFLICT_COLUMNS =
+  'id, user_id, media_id, unit_id, run_id, unit_type, runtime_minutes, runtime_is_estimate, completed_at, undone_at, last_action_id';
+
 export interface SupabaseOutboxQueryResponse {
   readonly data: unknown;
   readonly error: unknown;
+}
+
+export interface SupabaseOutboxQuery extends PromiseLike<SupabaseOutboxQueryResponse> {
+  abortSignal?: (signal: AbortSignal) => PromiseLike<SupabaseOutboxQueryResponse>;
 }
 
 export interface SupabaseOutboxRpcClient {
@@ -274,12 +389,29 @@ export interface SupabaseOutboxRpcClient {
       readonly p_expected_revision: number;
       readonly p_action: Json;
     },
-  ): PromiseLike<SupabaseOutboxQueryResponse>;
+  ): SupabaseOutboxQuery | PromiseLike<SupabaseOutboxQueryResponse>;
   from(relation: 'user_unit_progress'): {
-    select(columns: '*'): {
-      eq(column: 'media_id', value: string): PromiseLike<SupabaseOutboxQueryResponse>;
+    select(columns: string): {
+      eq(
+        column: 'media_id',
+        value: string,
+      ): SupabaseOutboxQuery | PromiseLike<SupabaseOutboxQueryResponse>;
     };
   };
+}
+
+function runOutboxQueryWithSignal(
+  query: SupabaseOutboxQuery | PromiseLike<SupabaseOutboxQueryResponse>,
+  signal: AbortSignal | undefined,
+): PromiseLike<SupabaseOutboxQueryResponse> {
+  if (signal !== undefined && 'abortSignal' in query && typeof query.abortSignal === 'function') {
+    return query.abortSignal(signal);
+  }
+  return query;
+}
+
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
@@ -289,7 +421,18 @@ export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
     this.client = 'auth' in client ? adaptTypedOutboxClient(client) : client;
   }
 
-  async pushAction(item: OutboxItem): Promise<OutboxPushResult> {
+  async pushAction(item: OutboxItem, signal?: AbortSignal): Promise<OutboxPushResult> {
+    if (isSignalAborted(signal)) {
+      return {
+        status: 'retryableError',
+        error: createAppError({
+          kind: 'aborted',
+          messageKey: 'errors:aborted',
+          retryable: false,
+        }),
+      };
+    }
+
     let rawPayload: unknown;
     try {
       rawPayload = JSON.parse(item.payloadJson);
@@ -332,17 +475,36 @@ export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
 
     let rpcResult: { data: unknown; error: unknown };
     try {
-      rpcResult = await this.client.rpc('apply_tracking_action', {
-        p_action_id: toSupabaseUuid(item.actionId),
-        p_payload_hash: item.payloadHash,
-        p_expected_revision: item.expectedRevision,
-        p_action: pAction,
-      });
+      rpcResult = await runOutboxQueryWithSignal(
+        this.client.rpc('apply_tracking_action', {
+          p_action_id: toSupabaseUuid(item.actionId),
+          p_payload_hash: item.payloadHash,
+          p_expected_revision: item.expectedRevision,
+          p_action: pAction,
+        }),
+        signal,
+      );
     } catch (caught) {
+      if (isSignalAborted(signal)) {
+        return {
+          status: 'retryableError',
+          error: createAppError({
+            kind: 'aborted',
+            messageKey: 'errors:aborted',
+            retryable: false,
+          }),
+        };
+      }
       const classified = classifySupabaseSyncError(caught, {
         field: 'actionId',
         serverRevision: item.expectedRevision,
       });
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
+      if (classified.category === 'aborted') {
+        return { status: 'retryableError', error: classified.appError };
+      }
       if (classified.category === 'authError') {
         reportError('supabase-outbox-adapter.rpcAuthThrow', caught, {
           actionId: item.actionId,
@@ -365,6 +527,12 @@ export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
         field: 'actionId',
         serverRevision: item.expectedRevision,
       });
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
+      if (classified.category === 'aborted') {
+        return { status: 'retryableError', error: classified.appError };
+      }
       if (classified.category === 'authError') {
         reportError('supabase-outbox-adapter.rpcAuthError', rpcResult.error, {
           actionId: item.actionId,
@@ -409,15 +577,34 @@ export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
     const supabaseMediaId = toSupabaseUuid(item.mediaId);
     let unitsResponse: { data: unknown; error: unknown };
     try {
-      unitsResponse = await this.client
-        .from('user_unit_progress')
-        .select('*')
-        .eq('media_id', supabaseMediaId);
+      unitsResponse = await runOutboxQueryWithSignal(
+        this.client
+          .from('user_unit_progress')
+          .select(USER_UNIT_PROGRESS_CONFLICT_COLUMNS)
+          .eq('media_id', supabaseMediaId),
+        signal,
+      );
     } catch (caught) {
+      if (isSignalAborted(signal)) {
+        return {
+          status: 'retryableError',
+          error: createAppError({
+            kind: 'aborted',
+            messageKey: 'errors:aborted',
+            retryable: false,
+          }),
+        };
+      }
       const classified = classifySupabaseSyncError(caught, {
         field: 'unitProgress',
         serverRevision: parsedResponse.data.serverRevision,
       });
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
+      if (classified.category === 'aborted') {
+        return { status: 'retryableError', error: classified.appError };
+      }
       if (classified.category === 'authError') {
         reportError('supabase-outbox-adapter.conflictUnitsAuthThrow', caught, {
           actionId: item.actionId,
@@ -439,6 +626,12 @@ export class SupabaseOutboxSyncAdapter implements OutboxSyncAdapter {
         field: 'unitProgress',
         serverRevision: parsedResponse.data.serverRevision,
       });
+      if (classified.category === 'accountDeleted') {
+        return { status: 'accountDeleted' };
+      }
+      if (classified.category === 'aborted') {
+        return { status: 'retryableError', error: classified.appError };
+      }
       if (classified.category === 'authError') {
         reportError('supabase-outbox-adapter.conflictUnitsAuthError', unitsResponse.error, {
           actionId: item.actionId,

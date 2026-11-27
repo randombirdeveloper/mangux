@@ -38,10 +38,15 @@ export interface UseTabIndicatorParams {
   readonly reduceMotion: boolean;
 }
 
+export interface TabIndicatorAnimatedStyle {
+  transform: { translateX: number }[];
+  width: number;
+}
+
 export interface UseTabIndicatorResult {
   readonly isMeasured: boolean;
   readonly handleTabLayout: (tab: BottomTabRouteName, event: LayoutChangeEvent) => void;
-  readonly indicatorAnimatedStyle: ReturnType<typeof useAnimatedStyle>;
+  readonly indicatorAnimatedStyle: TabIndicatorAnimatedStyle;
 }
 
 const SNAKE_EASING = Easing.bezier(0.22, 1, 0.36, 1);

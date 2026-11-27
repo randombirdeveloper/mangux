@@ -2,6 +2,8 @@ export {
   appConfig,
   appEnvSchema,
   buildPublicProfileUrl,
+  buildPublicTierListUrl,
+  buildPublicTierTemplateUrl,
   catalogModeSchema,
   getAppConfig,
   isRemoteCatalogConfigured,
@@ -9,4 +11,4 @@ export {
   parseAppConfig,
   rawEnvSchema,
 } from './env';
-export type { AppConfig, AppEnv, CatalogMode, RawEnvInput } from './env';
+export type { AppConfig, AppEnv, CatalogMode, ParsedAppConfig, RawEnvInput } from './env';

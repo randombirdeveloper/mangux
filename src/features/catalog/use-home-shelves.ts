@@ -1,4 +1,4 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { AppError, CatalogMediaItem } from '@/types';
 import type { ContentLanguage } from './normalizer';
 import type { CatalogMode } from './provider-registry';
@@ -11,6 +11,7 @@ import {
 } from './repository';
 
 const DEFAULT_HOME_STALE_TIME_MS = 5 * 60 * 1000;
+const DEFAULT_HOME_GC_TIME_MS = 5 * 60 * 1000;
 
 export type HomeShelvesQueryKey = readonly [
   'catalog',
@@ -57,17 +58,21 @@ export interface UseHomeShelvesResult {
 
 export function useHomeShelves(options: UseHomeShelvesOptions): UseHomeShelvesResult {
   const { repository, contentLanguage, region, enabled = true } = options;
+  const queryClient = useQueryClient();
   const queryKey = createHomeShelvesQueryKey({
     catalogMode: repository.mode,
     contentLanguage,
     region,
   });
+  const cachedData = queryClient.getQueryData<HomeShelvesResponse>(queryKey);
+  const isKnownNoStore = cachedData?.freshness.noStore === true;
 
   const query = useQuery<HomeShelvesResponse, Error, HomeShelvesResponse, HomeShelvesQueryKey>({
     queryKey,
     enabled,
     staleTime: (currentQuery) =>
       currentQuery.state.data?.freshness.noStore === true ? 0 : DEFAULT_HOME_STALE_TIME_MS,
+    gcTime: isKnownNoStore ? 0 : DEFAULT_HOME_GC_TIME_MS,
     queryFn: ({ signal }) =>
       repository.getHomeShelves({
         contentLanguage,

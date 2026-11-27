@@ -1,12 +1,41 @@
 {
   "title": "Listeler",
+  "summaryLine": "{{total}} eser · {{inProgress}} devam eden",
+  "tierListsCardTitle": "Tier listeler",
+  "tierListsCardSubtitle": "Eserlerini kendi sıralamana göre grupla.",
+  "myListHeading": "Takip listem",
   "guestBanner": "Kayıtların bu cihazda saklanıyor. Hesapla giriş yaparak cihazlar arasında senkronize edebilirsin.",
+  "searchPlaceholder": "Listemde ara...",
+  "sortLabel": "Sırala",
+  "filterLabel": "Filtreler",
+  "filterCount": "Filtreler ({{count}})",
+  "smartFilters": {
+    "title": "Akıllı filtreler",
+    "unfinished": "Yarım kalanlar",
+    "stale": "Uzun süredir güncellenmeyenler"
+  },
+  "sort": {
+    "updatedAt": "Son güncelleme",
+    "title": "Ad (A–Z)",
+    "rating": "Puan"
+  },
+  "firstRecordNoticeTitle": "İlk kaydınız bu cihazda saklandı",
+  "firstRecordNoticeBody": "İlerlemeniz çevrimdışı olarak cihazınızda güvende tutulur. İstediğiniz zaman hesap açarak cihazlar arasında taşıyabilirsiniz.",
+  "firstRecordNoticeDismiss": "Anladım",
   "statuses": {
     "all": "Tümü",
     "planned": "Planlanan",
     "inProgress": "Devam eden",
     "completed": "Tamamlandı",
     "paused": "Duraklatıldı",
+    "dropped": "Bırakıldı"
+  },
+  "statusesShort": {
+    "all": "Tümü",
+    "inProgress": "Devam",
+    "planned": "Planlı",
+    "completed": "Tamamlandı",
+    "paused": "Beklemede",
     "dropped": "Bırakıldı"
   },
   "actions": {
@@ -20,7 +49,13 @@
     "resumeTracking": "Devam etmeye geçir",
     "keepCurrentStatus": "Mevcut durumu koru",
     "markCompleted": "Tamamlandı yap",
-    "resolveConflict": "Çakışmayı çöz"
+    "resolveConflict": "Çakışmayı çöz",
+    "findMedia": "Eser bul",
+    "undo": "Geri al",
+    "viewHistory": "Geçmiş",
+    "loadMoreHistory": "Daha fazla geçmiş yükle",
+    "retrySync": "Senkronu tekrar dene",
+    "signInAgain": "Tekrar giriş yap"
   },
   "progress": {
     "movieUnwatched": "Henüz izlenmedi",
@@ -31,6 +66,8 @@
     "chapterLabel": "Son konum: {{label}}",
     "volumeCount_one": "{{count}} cilt",
     "volumeCount_other": "{{count}} cilt",
+    "seasonEpisode": "S{{season}} B{{episode}}",
+    "episodeShort": "B{{episode}}",
     "runLabel": "Tur {{run}}"
   },
   "editor": {
@@ -46,6 +83,19 @@
     "chapterCounterLabel": "Okunan chapter sayısı",
     "chapterLabelInput": "Son chapter etiketi (ör. 14.5 veya Ek Bölüm)",
     "volumeCounterLabel": "Okunan cilt sayısı",
+    "episodeProgressTitle": "Bölüm ilerlemesi",
+    "seasonNumberLabel": "Sezon",
+    "seasonNumberPlaceholder": "Sezon (isteğe bağlı)",
+    "episodeNumberLabel": "Bölüm",
+    "episodeNumberPlaceholder": "Örn. 5",
+    "episodeUnitSelectLabel": "Son izlenen bölüm",
+    "chapterUnitSelectLabel": "Son okunan chapter",
+    "convertToUnitsAction": "Bölüm listesi kipine geç",
+    "movieWatchStatusLabel": "Bu turda izlendi",
+    "movieMarkWatched": "Bu turda izlendi olarak işaretle",
+    "movieMarkUnwatched": "Bu turdaki izlemeyi geri al",
+    "stepperDecrementA11y": "{{label}} değerini azalt",
+    "stepperIncrementA11y": "{{label}} değerini artır",
     "resumePromptTitle": "Takibe devam edilsin mi?",
     "resumePromptBody": "Bu eser şu anda \"{{status}}\" durumunda. İlerleme eklemeden önce durumu \"Devam eden\" yapalım mı?",
     "completionSuggestionTitle": "Son bilinen birim tamamlandı",
@@ -56,13 +106,24 @@
   "manual": {
     "title": "Elle eser ekle",
     "subtitle": "Katalogda olmayan veya özel takip etmek istediğin eserler yalnızca sana görünür.",
+    "description": "Katalogda olmayan bir eseri takip listene ekle.",
     "kindLabel": "Kategori",
     "titleLabel": "Başlık",
     "titlePlaceholder": "Eser adını gir",
+    "yearLabel": "Yayın yılı",
+    "yearPlaceholder": "2025",
     "totalUnitsLabel": "Toplam bölüm / chapter (isteğe bağlı)",
     "totalUnitsPlaceholder": "Bilinmiyorsa boş bırak",
     "runtimeLabel": "Süre (dakika, isteğe bağlı)",
     "runtimePlaceholder": "Örn. 120 veya 24",
+    "statusLabel": "Durum",
+    "initialProgressTitle": "Başlangıç ilerlemesi (isteğe bağlı)",
+    "initialMovieWatchedLabel": "İzlendi olarak başlat",
+    "initialSeasonLabel": "Başlangıç sezonu",
+    "initialEpisodeLabel": "Başlangıç bölümü",
+    "initialChapterLabel": "Okunan chapter sayısı",
+    "initialVolumeLabel": "Okunan cilt sayısı",
+    "addAction": "Listeye ekle",
     "saveButton": "Özel kayıt ekle"
   },
   "conflict": {
@@ -73,6 +134,9 @@
     "keepLocal": "Yerel değeri koru",
     "useServer": "Sunucu değerini al"
   },
+  "emptyTitle": "Listen henüz boş",
+  "emptyDescription": "Keşfet’ten bir eser bulup ilk takibini başlatabilirsin.",
+  "findWorkCta": "Bir eser bul",
   "empty": {
     "title": "Listen henüz boş",
     "description": "Keşfet veya Ara üzerinden bir eser ekle ya da kendi kaydını elle oluştur.",
@@ -80,5 +144,19 @@
     "filteredDescription": "Farklı bir durum veya kategori seçebilirsin."
   },
   "pendingOutbox_one": "{{count}} değişiklik senkronizasyon bekliyor",
-  "pendingOutbox_other": "{{count}} değişiklik senkronizasyon bekliyor"
+  "pendingOutbox_other": "{{count}} değişiklik senkronizasyon bekliyor",
+  "history": {
+    "title": "İlerleme geçmişi",
+    "empty": "Henüz kaydedilmiş ilerleme olayı yok.",
+    "runBadge": "Tur {{run}}",
+    "undoEvent": "Bu olayı geri al"
+  },
+  "sync": {
+    "syncing": "Senkronize ediliyor...",
+    "retryableError": "Senkron geçici olarak başarısız oldu. Tekrar deneyebilirsiniz.",
+    "reauthRequired": "Oturum süresi doldu. Senkronizasyona devam etmek için tekrar giriş yapın.",
+    "conflictBanner_one": "{{count}} kayıtta karar gerektiren senkron çakışması var.",
+    "conflictBanner_other": "{{count}} kayıtta karar gerektiren senkron çakışması var.",
+    "offlinePending": "Çevrimdışısınız. Değişiklikler cihazda güvenle bekliyor."
+  }
 }

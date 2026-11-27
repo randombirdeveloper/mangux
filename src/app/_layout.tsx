@@ -13,6 +13,7 @@ import {
   getDefaultAuthRepository,
   useAuth,
   useAuthLifecycle,
+  useAuthRepository,
   useAuthStore,
 } from '@/features/auth';
 import {
@@ -20,8 +21,10 @@ import {
   getDefaultCatalogRepository,
 } from '@/features/catalog';
 import {
+  GUEST_SCOPE_ID,
   LibraryRepositoryProvider,
   SqliteLibraryRepository,
+  notifyLibraryScopeChanged,
   setDefaultLibraryRepository,
   useLibrarySync,
   type LibraryRepository,
@@ -30,6 +33,14 @@ import {
   ProfileRepositoryProvider,
   getDefaultProfileRepository,
 } from '@/features/profile';
+import { cleanupStaleExportTempFiles } from '@/features/settings/export-delivery';
+import {
+  SqliteTierListRepository,
+  TierListsRepositoryProvider,
+  setDefaultTierListsRepository,
+  useTierSync,
+  type TierListsRepository,
+} from '@/features/tier-lists/core';
 import { ensureI18nInitialized, initI18n } from '@/i18n';
 import { startNetworkMonitoring, stopNetworkMonitoring } from '@/lib/network';
 import { appQueryClient } from '@/lib/query';
@@ -46,28 +57,44 @@ import { resolveSafeReturnHref } from './route-params';
 
 ensureI18nInitialized();
 
+let platformSqliteDriver: SqliteDriver | null = null;
 let platformLibraryRepository: LibraryRepository | null = null;
+let platformTierListsRepository: TierListsRepository | null = null;
 let platformNativeDriver: DeferredNativeSqliteDriver | null = null;
+
+function getPlatformSqliteDriver(): SqliteDriver {
+  if (platformSqliteDriver === null) {
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      platformNativeDriver = new DeferredNativeSqliteDriver('mangux.db');
+      platformSqliteDriver = platformNativeDriver;
+    } else {
+      platformSqliteDriver = new MemorySqliteDriver();
+    }
+  }
+  return platformSqliteDriver;
+}
 
 function getPlatformLibraryRepository(): LibraryRepository {
   if (platformLibraryRepository === null) {
-    let driver: SqliteDriver;
-    if (Platform.OS === 'ios' || Platform.OS === 'android') {
-      platformNativeDriver = new DeferredNativeSqliteDriver('mangux.db');
-      driver = platformNativeDriver;
-    } else {
-      driver = new MemorySqliteDriver();
-    }
-    platformLibraryRepository = new SqliteLibraryRepository(driver);
+    platformLibraryRepository = new SqliteLibraryRepository(getPlatformSqliteDriver());
     setDefaultLibraryRepository(platformLibraryRepository);
   }
   return platformLibraryRepository;
+}
+
+function getPlatformTierListsRepository(): TierListsRepository {
+  if (platformTierListsRepository === null) {
+    platformTierListsRepository = new SqliteTierListRepository(getPlatformSqliteDriver());
+    setDefaultTierListsRepository(platformTierListsRepository);
+  }
+  return platformTierListsRepository;
 }
 
 function RootNavigatorShell(): ReactElement {
   const { colors, resolvedMode } = useTheme();
   const router = useRouter();
   const pathname = usePathname();
+  const authRepository = useAuthRepository();
   const {
     isAuthenticated,
     email,
@@ -104,12 +131,31 @@ function RootNavigatorShell(): ReactElement {
     useAuthStore.getState().setReauthRequired(error);
   }, []);
 
+  const handleAccountDeleted = useCallback(async () => {
+    await authRepository.signOut().catch(() => undefined);
+    await authRepository.clearAuthStorage().catch(() => undefined);
+    useAuthStore.getState().setGuest({ rememberMe: false });
+    notifyLibraryScopeChanged(GUEST_SCOPE_ID);
+  }, [authRepository]);
+
+  useEffect(() => {
+    void cleanupStaleExportTempFiles();
+  }, []);
+
   useAuthLifecycle();
 
   useLibrarySync({
     activeScopeId,
     isAuthenticated,
     onAuthError: handleSyncAuthError,
+    onAccountDeleted: handleAccountDeleted,
+  });
+
+  useTierSync({
+    activeScopeId,
+    isAuthenticated,
+    onAuthError: handleSyncAuthError,
+    onAccountDeleted: handleAccountDeleted,
   });
 
   useEffect(() => {
@@ -156,6 +202,13 @@ function RootNavigatorShell(): ReactElement {
         <Stack.Screen name="profile/settings" />
         <Stack.Screen name="profile/statistics" />
         <Stack.Screen name="u/[handle]" />
+        <Stack.Screen name="tier-lists/index" />
+        <Stack.Screen name="tier-lists/new" />
+        <Stack.Screen name="tier-lists/[id]/index" />
+        <Stack.Screen name="tier-lists/[id]/edit" />
+        <Stack.Screen name="tier-templates/[id]/edit" />
+        <Stack.Screen name="t/[shareId]" />
+        <Stack.Screen name="templates/[shareId]" />
       </Stack>
       <StorageErrorBanner
         visible={storageHealth.status === 'error'}
@@ -181,6 +234,7 @@ export default function RootLayout(): ReactElement {
   const libraryRepository = getPlatformLibraryRepository();
   const authRepository = getDefaultAuthRepository();
   const profileRepository = getDefaultProfileRepository();
+  const tierListsRepository = getPlatformTierListsRepository();
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -191,7 +245,9 @@ export default function RootLayout(): ReactElement {
               <LibraryRepositoryProvider repository={libraryRepository}>
                 <AuthRepositoryProvider repository={authRepository}>
                   <ProfileRepositoryProvider repository={profileRepository}>
-                    <RootNavigatorShell />
+                    <TierListsRepositoryProvider repository={tierListsRepository}>
+                      <RootNavigatorShell />
+                    </TierListsRepositoryProvider>
                   </ProfileRepositoryProvider>
                 </AuthRepositoryProvider>
               </LibraryRepositoryProvider>

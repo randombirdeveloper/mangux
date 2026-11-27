@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createUuid } from '@/lib/storage';
 import { createAppError, type AppError } from '@/types';
 import {
   executeGuestMerge,
@@ -6,6 +7,7 @@ import {
   type ExecuteGuestMergeResult,
   type GuestMergeRemoteAdapter,
 } from './guest-merge';
+import { canonicalizeJson } from './rules';
 import {
   GUEST_SCOPE_ID,
   isGuestScope,
@@ -28,6 +30,45 @@ export interface UseGuestMergeState {
   readonly skipMerge: () => ExecuteGuestMergeResult;
 }
 
+export interface GuestMergeAttemptRecord {
+  readonly batchId: string;
+  readonly signature: string;
+  readonly failed: boolean;
+}
+
+export function computeGuestMergeResolutionSignature(resolutions: GuestMergeResolutions): string {
+  return canonicalizeJson({
+    conflictChoices: resolutions.conflictChoices,
+    includeManualMediaIds: [...resolutions.includeManualMediaIds].sort(),
+  });
+}
+
+export function resolveEffectiveMergeBatchId(
+  previousAttempt: GuestMergeAttemptRecord | null,
+  requestedBatchId: string,
+  resolutions: GuestMergeResolutions,
+  nextUuid: () => string = createUuid,
+): { readonly batchId: string; readonly signature: string; readonly rotated: boolean } {
+  const signature = computeGuestMergeResolutionSignature(resolutions);
+  if (
+    previousAttempt !== null &&
+    previousAttempt.batchId === requestedBatchId &&
+    previousAttempt.failed &&
+    previousAttempt.signature !== signature
+  ) {
+    return {
+      batchId: nextUuid(),
+      signature,
+      rotated: true,
+    };
+  }
+  return {
+    batchId: requestedBatchId,
+    signature,
+    rotated: false,
+  };
+}
+
 export function useGuestMerge(
   accountScopeId: string | null,
   remoteAdapter: GuestMergeRemoteAdapter,
@@ -37,6 +78,7 @@ export function useGuestMerge(
   const [isLoading, setIsLoading] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  const lastAttemptRef = useRef<GuestMergeAttemptRecord | null>(null);
 
   const refreshPreview = useCallback(async () => {
     if (accountScopeId === null || isGuestScope(accountScopeId)) {
@@ -79,14 +121,21 @@ export function useGuestMerge(
       }
       setIsCommitting(true);
       setError(null);
+      const { batchId: effectiveBatchId, signature: resolutionSignature } =
+        resolveEffectiveMergeBatchId(lastAttemptRef.current, batchId, resolutions);
       try {
         const result = await executeGuestMerge(
           repository,
           accountScopeId,
-          batchId,
+          effectiveBatchId,
           resolutions,
           remoteAdapter,
         );
+        lastAttemptRef.current = {
+          batchId: effectiveBatchId,
+          signature: resolutionSignature,
+          failed: result.status === 'failed',
+        };
         if (result.status === 'failed') {
           setError(result.error);
         } else if (result.status === 'committed') {

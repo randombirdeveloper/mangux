@@ -1,15 +1,16 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import type { ReactElement, ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandWordmark, IconButton, useResponsiveLayout } from '@/components/ui';
 import { useTheme } from '@/theme';
 
 export interface HeadBarProps {
   readonly title: string;
   readonly subtitle?: string;
+  readonly showWordmark?: boolean;
   readonly showBack?: boolean;
   readonly onBack?: () => void;
   readonly showSearchAction?: boolean;
@@ -18,11 +19,10 @@ export interface HeadBarProps {
   readonly testID?: string;
 }
 
-const MIN_TOUCH_TARGET = 44;
-
 export function HeadBar({
   title,
   subtitle,
+  showWordmark = false,
   showBack = false,
   onBack,
   showSearchAction = false,
@@ -32,8 +32,9 @@ export function HeadBar({
 }: HeadBarProps): ReactElement {
   const router = useRouter();
   const { t } = useTranslation('common');
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, textScaleMultiplier } = useTheme();
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
 
   const handleBack = () => {
     if (onBack !== undefined) {
@@ -53,6 +54,8 @@ export function HeadBar({
     router.navigate('/(tabs)/search');
   };
 
+  const stackTitleFontSize = Math.round(15 * Math.min(textScaleMultiplier, 1.25));
+
   return (
     <View
       testID={testID}
@@ -60,79 +63,66 @@ export function HeadBar({
         styles.container,
         {
           backgroundColor: colors.surface,
-          borderBottomColor: colors.border,
-          borderBottomWidth: highContrast ? 2 : 1,
           paddingTop: Math.max(insets.top, spacing.xs),
-          paddingHorizontal: spacing.md,
-          paddingBottom: spacing.sm,
+          paddingHorizontal: layout.horizontalInset,
+          paddingBottom: spacing.xs,
         },
       ]}
     >
-      <View style={[styles.row, { gap: spacing.xs }]}>
+      <View style={[styles.row, { maxWidth: layout.maxContentWidth }]}>
         {showBack ? (
-          <Pressable
+          <IconButton
+            iconName="arrow-back"
+            variant="flat"
+            size="sm"
             onPress={handleBack}
-            accessibilityRole="button"
             accessibilityLabel={t('a11y.backButton')}
-            style={[
-              styles.iconButton,
-              {
-                borderRadius: radii.pill,
-                backgroundColor: colors.surfaceRaised,
-                borderColor: colors.border,
-                borderWidth: highContrast ? 1.5 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="chevron-back" size={22} color={colors.text} />
-          </Pressable>
+          />
         ) : null}
 
-        <View style={styles.titleBlock}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.title.fontSize,
-              lineHeight: typography.title.lineHeight,
-              fontWeight: typography.title.fontWeight,
-            }}
-            numberOfLines={1}
-          >
-            {title}
-          </Text>
-          {subtitle !== undefined ? (
+        {showWordmark ? (
+          <View style={styles.titleBlock}>
+            <BrandWordmark />
+          </View>
+        ) : (
+          <View style={styles.titleBlock}>
             <Text
+              accessibilityRole="header"
               style={{
-                color: colors.muted,
-                fontSize: typography.caption.fontSize,
-                lineHeight: typography.caption.lineHeight,
+                color: colors.text,
+                fontSize: stackTitleFontSize,
+                lineHeight: Math.round(stackTitleFontSize * 1.25),
+                fontWeight: '700',
+                letterSpacing: -0.3,
               }}
               numberOfLines={1}
             >
-              {subtitle}
+              {title}
             </Text>
-          ) : null}
-        </View>
+            {subtitle !== undefined ? (
+              <Text
+                style={{
+                  color: colors.muted,
+                  fontSize: typography.micro.fontSize,
+                  lineHeight: typography.micro.lineHeight,
+                }}
+                numberOfLines={1}
+              >
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+        )}
 
         <View style={[styles.rightActions, { gap: spacing.xs }]}>
           {showSearchAction ? (
-            <Pressable
+            <IconButton
+              iconName="search"
+              variant="default"
+              size="md"
               onPress={handleSearch}
-              accessibilityRole="button"
               accessibilityLabel={t('a11y.openSearch')}
-              style={[
-                styles.iconButton,
-                {
-                  borderRadius: radii.pill,
-                  backgroundColor: colors.surfaceRaised,
-                  borderColor: colors.border,
-                  borderWidth: highContrast ? 1.5 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="search" size={20} color={colors.text} />
-            </Pressable>
+            />
           ) : null}
           {rightSlot !== undefined ? <View>{rightSlot}</View> : null}
         </View>
@@ -149,20 +139,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: MIN_TOUCH_TARGET,
+    minHeight: 54,
+    gap: 9,
+    width: '100%',
+    alignSelf: 'center',
   },
   titleBlock: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  iconButton: {
-    minWidth: MIN_TOUCH_TARGET,
-    minHeight: MIN_TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexShrink: 0,
   },
 });

@@ -5,7 +5,7 @@ import {
   type CatalogProviderId,
   type FieldCapabilityMode,
   type FieldGroup,
-} from './types';
+} from './types.ts';
 
 export interface CatalogTtlTargets {
   readonly trending: number;
@@ -46,6 +46,11 @@ export interface ProviderPolicy {
   readonly noStore: boolean;
   readonly maxTtlSeconds: number;
   readonly attributionText: string | null;
+  readonly allowTierLocalRef?: boolean | undefined;
+  readonly allowTierRemoteRef?: boolean | undefined;
+  readonly allowTierPublicText?: boolean | undefined;
+  readonly allowTierPublicPoster?: boolean | undefined;
+  readonly allowTierTemplateClone?: boolean | undefined;
 }
 
 export const TMDB_ATTRIBUTION_TEXT =
@@ -79,6 +84,11 @@ export function createDefaultDisabledPolicy(
     noStore: true,
     maxTtlSeconds: 0,
     attributionText,
+    allowTierLocalRef: false,
+    allowTierRemoteRef: false,
+    allowTierPublicText: false,
+    allowTierPublicPoster: false,
+    allowTierTemplateClone: false,
   };
 }
 
@@ -104,6 +114,11 @@ export const DEFAULT_PROVIDER_POLICIES: Readonly<Record<CatalogProviderId, Provi
     noStore: false,
     maxTtlSeconds: DEFAULT_TTL_SECONDS.detail,
     attributionText: null,
+    allowTierLocalRef: true,
+    allowTierRemoteRef: true,
+    allowTierPublicText: true,
+    allowTierPublicPoster: true,
+    allowTierTemplateClone: true,
   },
   tmdb: createDefaultDisabledPolicy('tmdb', ['movie', 'series'], TMDB_ATTRIBUTION_TEXT),
   anilist: createDefaultDisabledPolicy('anilist', ['anime', 'manga']),
@@ -214,4 +229,32 @@ export function filterMediaDetailByPolicy(
     seasons: unitsAllowed ? detail.seasons : [],
     units: unitsAllowed ? detail.units : [],
   };
+}
+
+export function applyTombstoneToDetail(detail: CanonicalMediaDetail): CanonicalMediaDetail {
+  return {
+    ...detail,
+    aliases: [],
+    overview: {},
+    posterUrl: null,
+    backdropUrl: null,
+    genres: [],
+    sourceRating: null,
+    externalIds: [],
+    isTombstoned: true,
+    expiresAt: null,
+    attribution: null,
+    seasons: [],
+    units: [],
+  };
+}
+
+export function resolveProviderPolicy(
+  provider: CatalogProviderId,
+  policies?: Readonly<Partial<Record<CatalogProviderId, ProviderPolicy>>>,
+): ProviderPolicy | undefined {
+  if (policies === undefined) {
+    return undefined;
+  }
+  return policies[provider] ?? DEFAULT_PROVIDER_POLICIES[provider];
 }

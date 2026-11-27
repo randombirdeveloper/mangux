@@ -428,6 +428,8 @@ export type Database = {
           chapter_counter: number;
           chapter_last_label: string | null;
           volume_count: number;
+          episode_season_number: number | null;
+          episode_number: number | null;
           is_manual: boolean;
           snapshot_title: string;
           snapshot_poster_url: string | null;
@@ -452,6 +454,8 @@ export type Database = {
           chapter_counter?: number;
           chapter_last_label?: string | null;
           volume_count?: number;
+          episode_season_number?: number | null;
+          episode_number?: number | null;
           is_manual?: boolean;
           snapshot_title: string;
           snapshot_poster_url?: string | null;
@@ -476,6 +480,8 @@ export type Database = {
           chapter_counter?: number;
           chapter_last_label?: string | null;
           volume_count?: number;
+          episode_season_number?: number | null;
+          episode_number?: number | null;
           is_manual?: boolean;
           snapshot_title?: string;
           snapshot_poster_url?: string | null;
@@ -650,17 +656,17 @@ export type Database = {
       retired_handles: {
         Row: {
           normalized_handle: string;
-          previous_user_id: string;
+          previous_user_id: string | null;
           retired_at: string;
         };
         Insert: {
           normalized_handle: string;
-          previous_user_id: string;
+          previous_user_id?: string | null;
           retired_at?: string;
         };
         Update: {
           normalized_handle?: string;
-          previous_user_id?: string;
+          previous_user_id?: string | null;
           retired_at?: string;
         };
         Relationships: TableRelationship[];
@@ -895,6 +901,11 @@ export type Database = {
           allow_public_profile: boolean;
           allow_client_storage: boolean;
           allow_image_cache: boolean;
+          allow_tier_local_ref: boolean;
+          allow_tier_remote_ref: boolean;
+          allow_tier_public_text: boolean;
+          allow_tier_public_poster: boolean;
+          allow_tier_template_clone: boolean;
           no_store: boolean;
           max_ttl_seconds: number;
           attribution_text: string | null;
@@ -913,6 +924,11 @@ export type Database = {
           allow_public_profile?: boolean;
           allow_client_storage?: boolean;
           allow_image_cache?: boolean;
+          allow_tier_local_ref?: boolean;
+          allow_tier_remote_ref?: boolean;
+          allow_tier_public_text?: boolean;
+          allow_tier_public_poster?: boolean;
+          allow_tier_template_clone?: boolean;
           no_store?: boolean;
           max_ttl_seconds?: number;
           attribution_text?: string | null;
@@ -931,6 +947,11 @@ export type Database = {
           allow_public_profile?: boolean;
           allow_client_storage?: boolean;
           allow_image_cache?: boolean;
+          allow_tier_local_ref?: boolean;
+          allow_tier_remote_ref?: boolean;
+          allow_tier_public_text?: boolean;
+          allow_tier_public_poster?: boolean;
+          allow_tier_template_clone?: boolean;
           no_store?: boolean;
           max_ttl_seconds?: number;
           attribution_text?: string | null;
@@ -1109,6 +1130,13 @@ export type Database = {
           requested_at: string;
           completed_at: string | null;
           expires_at: string | null;
+          claimed_at: string | null;
+          claimed_by: string | null;
+          attempt_count: number;
+          max_attempts: number;
+          next_retry_at: string | null;
+          schema_version: number;
+          snapshot_revision: number;
         };
         Insert: {
           id?: string;
@@ -1118,6 +1146,13 @@ export type Database = {
           requested_at?: string;
           completed_at?: string | null;
           expires_at?: string | null;
+          claimed_at?: string | null;
+          claimed_by?: string | null;
+          attempt_count?: number;
+          max_attempts?: number;
+          next_retry_at?: string | null;
+          schema_version?: number;
+          snapshot_revision?: number;
         };
         Update: {
           id?: string;
@@ -1127,6 +1162,13 @@ export type Database = {
           requested_at?: string;
           completed_at?: string | null;
           expires_at?: string | null;
+          claimed_at?: string | null;
+          claimed_by?: string | null;
+          attempt_count?: number;
+          max_attempts?: number;
+          next_retry_at?: string | null;
+          schema_version?: number;
+          snapshot_revision?: number;
         };
         Relationships: TableRelationship[];
       };
@@ -1138,6 +1180,13 @@ export type Database = {
           confirmation_token_hash: string;
           requested_at: string;
           completed_at: string | null;
+          claimed_at: string | null;
+          claimed_by: string | null;
+          attempt_count: number;
+          max_attempts: number;
+          next_retry_at: string | null;
+          last_error: string | null;
+          status_token_hash: string | null;
         };
         Insert: {
           id?: string;
@@ -1146,6 +1195,13 @@ export type Database = {
           confirmation_token_hash: string;
           requested_at?: string;
           completed_at?: string | null;
+          claimed_at?: string | null;
+          claimed_by?: string | null;
+          attempt_count?: number;
+          max_attempts?: number;
+          next_retry_at?: string | null;
+          last_error?: string | null;
+          status_token_hash?: string | null;
         };
         Update: {
           id?: string;
@@ -1154,15 +1210,359 @@ export type Database = {
           confirmation_token_hash?: string;
           requested_at?: string;
           completed_at?: string | null;
+          claimed_at?: string | null;
+          claimed_by?: string | null;
+          attempt_count?: number;
+          max_attempts?: number;
+          next_retry_at?: string | null;
+          last_error?: string | null;
+          status_token_hash?: string | null;
+        };
+        Relationships: TableRelationship[];
+      };
+      deletion_status_records: {
+        Row: {
+          id: string;
+          status_token_hash: string;
+          user_id_hash: string;
+          status: string;
+          requested_at: string;
+          completed_at: string | null;
+          expires_at: string;
+          attempt_count: number;
+          last_error_code: string | null;
+        };
+        Insert: {
+          id?: string;
+          status_token_hash: string;
+          user_id_hash: string;
+          status: string;
+          requested_at?: string;
+          completed_at?: string | null;
+          expires_at: string;
+          attempt_count?: number;
+          last_error_code?: string | null;
+        };
+        Update: {
+          id?: string;
+          status_token_hash?: string;
+          user_id_hash?: string;
+          status?: string;
+          requested_at?: string;
+          completed_at?: string | null;
+          expires_at?: string;
+          attempt_count?: number;
+          last_error_code?: string | null;
+        };
+        Relationships: TableRelationship[];
+      };
+      account_deletion_ledger: {
+        Row: {
+          deleted_user_id: string;
+          completed_at: string;
+          reapplied_after_restore_at: string | null;
+        };
+        Insert: {
+          deleted_user_id: string;
+          completed_at?: string;
+          reapplied_after_restore_at?: string | null;
+        };
+        Update: {
+          deleted_user_id?: string;
+          completed_at?: string;
+          reapplied_after_restore_at?: string | null;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_boards: {
+        Row: {
+          id: string;
+          owner_id: string;
+          kind: string;
+          title: string;
+          description: string;
+          revision: number;
+          draft_revision: number;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: {
+          id: string;
+          owner_id: string;
+          kind: string;
+          title: string;
+          description?: string;
+          revision?: number;
+          draft_revision?: number;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          owner_id?: string;
+          kind?: string;
+          title?: string;
+          description?: string;
+          revision?: number;
+          draft_revision?: number;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_rows: {
+        Row: {
+          board_id: string;
+          id: string;
+          label: string;
+          color_key: string;
+          position: number;
+        };
+        Insert: {
+          board_id: string;
+          id: string;
+          label: string;
+          color_key: string;
+          position: number;
+        };
+        Update: {
+          board_id?: string;
+          id?: string;
+          label?: string;
+          color_key?: string;
+          position?: number;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_items: {
+        Row: {
+          board_id: string;
+          id: string;
+          tier_id: string | null;
+          position: number;
+          media_id: string | null;
+        };
+        Insert: {
+          board_id: string;
+          id: string;
+          tier_id?: string | null;
+          position: number;
+          media_id?: string | null;
+        };
+        Update: {
+          board_id?: string;
+          id?: string;
+          tier_id?: string | null;
+          position?: number;
+          media_id?: string | null;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_publications: {
+        Row: {
+          board_id: string;
+          share_id: string;
+          version: number;
+          draft_revision: number;
+          published_at: string;
+          snapshot: Json;
+          media_ids: string[];
+        };
+        Insert: {
+          board_id: string;
+          share_id?: string;
+          version?: number;
+          draft_revision: number;
+          published_at?: string;
+          snapshot: Json;
+          media_ids?: string[];
+        };
+        Update: {
+          board_id?: string;
+          share_id?: string;
+          version?: number;
+          draft_revision?: number;
+          published_at?: string;
+          snapshot?: Json;
+          media_ids?: string[];
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_mutation_receipts: {
+        Row: {
+          owner_id: string;
+          operation_id: string;
+          board_id: string;
+          request_hash: string;
+          operation_type: string;
+          applied_revision: number;
+          created_at: string;
+        };
+        Insert: {
+          owner_id: string;
+          operation_id: string;
+          board_id: string;
+          request_hash: string;
+          operation_type: string;
+          applied_revision: number;
+          created_at?: string;
+        };
+        Update: {
+          owner_id?: string;
+          operation_id?: string;
+          board_id?: string;
+          request_hash?: string;
+          operation_type?: string;
+          applied_revision?: number;
+          created_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_profile_pins: {
+        Row: {
+          owner_id: string;
+          board_id: string;
+          position: number;
+        };
+        Insert: {
+          owner_id: string;
+          board_id: string;
+          position: number;
+        };
+        Update: {
+          owner_id?: string;
+          board_id?: string;
+          position?: number;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_reports: {
+        Row: {
+          id: string;
+          reporter_key: string;
+          board_id: string;
+          publication_version: number;
+          reason_code: string;
+          status: string;
+          operation_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          reporter_key: string;
+          board_id: string;
+          publication_version: number;
+          reason_code: string;
+          status?: string;
+          operation_id: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          reporter_key?: string;
+          board_id?: string;
+          publication_version?: number;
+          reason_code?: string;
+          status?: string;
+          operation_id?: string;
+          created_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_author_blocks: {
+        Row: {
+          blocker_id: string;
+          blocked_id: string;
+          created_at: string;
+        };
+        Insert: {
+          blocker_id: string;
+          blocked_id: string;
+          created_at?: string;
+        };
+        Update: {
+          blocker_id?: string;
+          blocked_id?: string;
+          created_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_moderation: {
+        Row: {
+          board_id: string;
+          status: string;
+          reason_code: string | null;
+          decided_at: string;
+          decided_by: string;
+          updated_at: string;
+        };
+        Insert: {
+          board_id: string;
+          status?: string;
+          reason_code?: string | null;
+          decided_at?: string;
+          decided_by: string;
+          updated_at?: string;
+        };
+        Update: {
+          board_id?: string;
+          status?: string;
+          reason_code?: string | null;
+          decided_at?: string;
+          decided_by?: string;
+          updated_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      tier_moderation_audit: {
+        Row: {
+          id: string;
+          board_id: string;
+          status: string;
+          reason_code: string | null;
+          decided_by: string;
+          decided_at: string;
+        };
+        Insert: {
+          id?: string;
+          board_id: string;
+          status: string;
+          reason_code?: string | null;
+          decided_by: string;
+          decided_at?: string;
+        };
+        Update: {
+          id?: string;
+          board_id?: string;
+          status?: string;
+          reason_code?: string | null;
+          decided_by?: string;
+          decided_at?: string;
         };
         Relationships: TableRelationship[];
       };
     };
     Views: Record<string, never>;
     Functions: {
+      is_active_account: {
+        Args: {
+          p_user_id: string;
+        };
+        Returns: boolean;
+      };
+      recompute_user_stats: {
+        Args: {
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
       get_public_profile_by_handle: {
         Args: {
           p_handle: string;
+          p_locale?: string | undefined;
         };
         Returns: Json | null;
       };
@@ -1204,10 +1604,196 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_account_deletion_status: {
+        Args: {
+          p_status_token: string;
+        };
+        Returns: Json;
+      };
+      get_account_sync_snapshot_meta: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_user_export_snapshot: {
+        Args: {
+          p_user_id: string;
+        };
+        Returns: Json;
+      };
+      claim_next_account_export_job: {
+        Args: {
+          p_worker_id: string;
+        };
+        Returns: Json | null;
+      };
+      claim_next_account_deletion_job: {
+        Args: {
+          p_worker_id: string;
+        };
+        Returns: Json | null;
+      };
+      reapply_post_backup_deletions: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
       purge_provider_content: {
         Args: {
           p_provider: string;
           p_min_policy_version: number;
+        };
+        Returns: Json;
+      };
+      search_catalog_index: {
+        Args: {
+          p_query: string;
+          p_kind?: string | null | undefined;
+          p_locale?: string | undefined;
+          p_region?: string | undefined;
+          p_safe_mode?: boolean | undefined;
+          p_offset?: number | undefined;
+          p_limit?: number | undefined;
+        };
+        Returns: Json;
+      };
+      get_discovery_shelf_page: {
+        Args: {
+          p_kind?: string | null | undefined;
+          p_genre?: string | null | undefined;
+          p_year?: number | null | undefined;
+          p_sort?: string | undefined;
+          p_locale?: string | undefined;
+          p_region?: string | undefined;
+          p_safe_mode?: boolean | undefined;
+          p_offset?: number | undefined;
+          p_limit?: number | undefined;
+          p_shelf_key?: string | null | undefined;
+        };
+        Returns: Json;
+      };
+      get_catalog_media_detail: {
+        Args: {
+          p_media_id: string;
+          p_locale?: string | undefined;
+          p_region?: string | undefined;
+          p_safe_mode?: boolean | undefined;
+        };
+        Returns: Json | null;
+      };
+      claim_catalog_worker_job: {
+        Args: {
+          p_worker_id?: string | undefined;
+          p_provider?: string | null | undefined;
+        };
+        Returns: Json | null;
+      };
+      commit_catalog_discover_batch: {
+        Args: {
+          p_items: Json;
+          p_shelf_key: string;
+          p_sort: string;
+          p_checkpoint: Json;
+        };
+        Returns: Json;
+      };
+      commit_catalog_detail_batch: {
+        Args: {
+          p_details: Json;
+          p_checkpoint: Json;
+        };
+        Returns: Json;
+      };
+      get_tier_board_manifest: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_tier_board: {
+        Args: {
+          p_board_id: string;
+        };
+        Returns: Json;
+      };
+      save_tier_board: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      preview_tier_publication: {
+        Args: {
+          p_board_id: string;
+          p_locale?: string | undefined;
+        };
+        Returns: Json;
+      };
+      publish_tier_board: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      unpublish_tier_board: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      delete_tier_board: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      clone_public_tier_template: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      import_guest_tier_boards: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      set_profile_tier_pins: {
+        Args: {
+          p_board_ids: string[];
+        };
+        Returns: Json;
+      };
+      get_public_tier_board: {
+        Args: {
+          p_share_id: string;
+          p_expected_kind: string;
+          p_locale?: string | undefined;
+          p_viewer_id?: string | null | undefined;
+        };
+        Returns: Json | null;
+      };
+      report_public_tier_board: {
+        Args: {
+          p_payload: Json;
+        };
+        Returns: Json;
+      };
+      block_tier_author_by_share: {
+        Args: {
+          p_share_id: string;
+        };
+        Returns: Json;
+      };
+      unblock_tier_author: {
+        Args: {
+          p_blocked_id: string;
+        };
+        Returns: Json;
+      };
+      moderate_tier_board: {
+        Args: {
+          p_board_id: string;
+          p_status: string;
+          p_reason_code: string | null;
+          p_actor: string;
         };
         Returns: Json;
       };

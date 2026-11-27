@@ -14,5 +14,12 @@
   "errorTitle": "Arama tamamlanamadı",
   "manualAddCta": "Eseri elle ekle",
   "recentSearches": "Son aramalar",
-  "clearRecent": "Geçmişi temizle"
+  "clearRecent": "Geçmişi temizle",
+  "loadMoreError": "Sonraki sayfa yüklenemedi. Tekrar deneyin.",
+  "resultsHeading": "Arama sonuçları",
+  "outsideCatalogTitle": "Katalog dışında mı?",
+  "manualAddTitle": "Elle eser ekle",
+  "manualAddSubtitle": "Kendi film, dizi veya kitaplık kaydını oluştur.",
+  "placeholderShort": "Film, dizi, anime, manga ara",
+  "itemCount": "{{count}} eser"
 }

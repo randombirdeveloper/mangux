@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   useInfiniteQuery,
+  useQueryClient,
   type InfiniteData,
   type UseInfiniteQueryResult,
 } from '@tanstack/react-query';
@@ -32,6 +33,7 @@ import {
 } from './types';
 
 const DEFAULT_DISCOVER_STALE_TIME_MS = 5 * 60 * 1000;
+const DEFAULT_DISCOVER_GC_TIME_MS = 5 * 60 * 1000;
 const INITIAL_DISCOVER_CURSOR: string | null = null;
 
 export interface UseDiscoverCatalogOptions {
@@ -99,12 +101,17 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
   const isSelectedCategoryAvailable = availableSorts.length > 0;
   const activeFilters = getActiveDiscoverFilters(filters);
 
+  const queryClient = useQueryClient();
   const queryKey = createDiscoverQueryKey({
     catalogMode: repository.mode,
     filters,
     contentLanguage,
     region,
   });
+  const cachedData =
+    queryClient.getQueryData<InfiniteData<CatalogPageResponse, string | null>>(queryKey);
+  const isKnownNoStore =
+    cachedData?.pages.some((page) => page.freshness.noStore) ?? false;
 
   const query = useInfiniteQuery<
     CatalogPageResponse,
@@ -121,6 +128,7 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
       const hasNoStore = pages?.some((page) => page.freshness.noStore) ?? false;
       return hasNoStore ? 0 : DEFAULT_DISCOVER_STALE_TIME_MS;
     },
+    gcTime: isKnownNoStore ? 0 : DEFAULT_DISCOVER_GC_TIME_MS,
     queryFn: ({ pageParam, signal }) =>
       repository.getDiscoverPage({
         category: filters.category,

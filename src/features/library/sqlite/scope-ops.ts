@@ -2,6 +2,7 @@ import type { SqliteDriver } from '@/lib/storage';
 import type { UnitProgressRecord, UserMediaEntry } from '@/types';
 import {
   isGuestScope,
+  type ApplyRemoteSnapshotOptions,
   type ManualMediaRecord,
   type ScopeExportData,
   type ScopeSnapshot,
@@ -29,6 +30,7 @@ export async function applyRemoteSnapshot(
   entries: readonly UserMediaEntry[],
   unitProgress: readonly UnitProgressRecord[],
   manualMedia: readonly ManualMediaRecord[] = [],
+  options: ApplyRemoteSnapshotOptions = {},
 ): Promise<void> {
   await deps.driver.withTransaction(async () => {
     for (const manual of manualMedia) {
@@ -41,6 +43,18 @@ export async function applyRemoteSnapshot(
         ...entry,
         id: existing !== null ? existing.id : deps.generateId('um'),
         scopeId,
+        episodeProgress:
+          entry.episodeProgress !== undefined
+            ? entry.episodeProgress
+            : existing !== null
+              ? (existing.episodeProgress ?? null)
+              : null,
+        lastProgressAt:
+          entry.lastProgressAt !== undefined
+            ? entry.lastProgressAt
+            : existing !== null
+              ? (existing.lastProgressAt ?? null)
+              : null,
         syncState: isGuestScope(scopeId) ? 'local' : 'synced',
       };
       if (existing === null) {
@@ -63,6 +77,89 @@ export async function applyRemoteSnapshot(
         id: existingUnit !== null ? existingUnit.id : deps.generateId('up'),
         scopeId,
       });
+    }
+
+    if (options.reconcileDeletions === true && !isGuestScope(scopeId)) {
+      const protectedIds = new Set<string>(options.protectedMediaIds ?? []);
+      const outboxItems = await listOutbox(deps.driver, scopeId);
+      for (const item of outboxItems) {
+        if (item.status === 'pending' || item.status === 'conflict') {
+          protectedIds.add(item.mediaId);
+        }
+      }
+
+      const remoteMediaIds = new Set(entries.map((entry) => entry.mediaId));
+      const remoteUnitKeys = new Set(
+        unitProgress.map((unit) => `${unit.mediaId}::${unit.runId}::${unit.unitId}`),
+      );
+      const remoteManualIds = new Set(manualMedia.map((manual) => manual.id));
+
+      const localEntries = await listEntriesFromDriver(deps.driver, scopeId);
+      const nonSyncedLocalMediaIds = new Set<string>();
+      for (const localEntry of localEntries) {
+        if (localEntry.syncState !== 'synced') {
+          nonSyncedLocalMediaIds.add(localEntry.mediaId);
+        }
+      }
+
+      for (const localEntry of localEntries) {
+        if (
+          localEntry.syncState === 'synced' &&
+          !protectedIds.has(localEntry.mediaId) &&
+          !remoteMediaIds.has(localEntry.mediaId)
+        ) {
+          await deps.driver.run(
+            'DELETE FROM user_unit_progress WHERE scope_id = ? AND media_id = ?',
+            [scopeId, localEntry.mediaId],
+          );
+          await deps.driver.run('DELETE FROM user_media WHERE scope_id = ? AND media_id = ?', [
+            scopeId,
+            localEntry.mediaId,
+          ]);
+          if (localEntry.isManual && !remoteManualIds.has(localEntry.mediaId)) {
+            await deps.driver.run(
+              'DELETE FROM local_manual_media WHERE scope_id = ? AND id = ?',
+              [scopeId, localEntry.mediaId],
+            );
+          }
+        }
+      }
+
+      const localUnits = await listUnitProgressFromDriver(deps.driver, scopeId);
+      for (const localUnit of localUnits) {
+        if (
+          protectedIds.has(localUnit.mediaId) ||
+          nonSyncedLocalMediaIds.has(localUnit.mediaId)
+        ) {
+          continue;
+        }
+        const unitKey = `${localUnit.mediaId}::${localUnit.runId}::${localUnit.unitId}`;
+        if (!remoteUnitKeys.has(unitKey)) {
+          await deps.driver.run('DELETE FROM user_unit_progress WHERE scope_id = ? AND id = ?', [
+            scopeId,
+            localUnit.id,
+          ]);
+        }
+      }
+
+      const localManuals = await listManualMediaFromDriver(deps.driver, scopeId);
+      for (const manual of localManuals) {
+        if (
+          protectedIds.has(manual.id) ||
+          nonSyncedLocalMediaIds.has(manual.id) ||
+          remoteManualIds.has(manual.id) ||
+          remoteMediaIds.has(manual.id)
+        ) {
+          continue;
+        }
+        const remainingEntry = await getEntryFromDriver(deps.driver, scopeId, manual.id);
+        if (remainingEntry === null) {
+          await deps.driver.run(
+            'DELETE FROM local_manual_media WHERE scope_id = ? AND id = ?',
+            [scopeId, manual.id],
+          );
+        }
+      }
     }
   });
 }
@@ -114,6 +211,7 @@ export async function exportScopeData(
       showInShowcase: entry.showInShowcase,
       runCount: entry.runCount,
       chapterProgress: entry.chapterProgress,
+      episodeProgress: entry.episodeProgress ?? null,
       isManual: entry.isManual,
       updatedAt: entry.updatedAt,
     })),

@@ -1,4 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { getIsOnline } from '@/lib/network';
+import { appQueryClient, clearScopedQueryCache } from '@/lib/query';
 import { createAppError, type AppError } from '@/types';
 import { flushOutbox, type FlushOutboxResult, type OutboxSyncAdapter } from './outbox';
 import type { LibraryRepository } from './repository';
@@ -54,6 +56,11 @@ export type SyncCycleResult =
       readonly error: AppError;
     }
   | {
+      readonly status: 'accountDeleted';
+      readonly kind: 'accountDeleted';
+      readonly scopeId: string;
+    }
+  | {
       readonly status: 'networkError';
       readonly scopeId: string;
       readonly error: AppError;
@@ -64,8 +71,12 @@ export interface LibrarySyncOrchestratorOptions {
   readonly repository: LibraryRepository;
   readonly outboxAdapter: OutboxSyncAdapter | null;
   readonly pullAdapter: LibraryPullAdapter | null;
+  readonly queryClient?: QueryClient | undefined;
   readonly onAuthError?: ((error: AppError) => void) | undefined;
+  readonly onAccountDeleted?: ((scopeId: string) => void | Promise<void>) | undefined;
   readonly onSyncCompleted?: ((scopeId: string) => void) | undefined;
+  readonly onSyncStarted?: ((scopeId: string) => void) | undefined;
+  readonly onSyncCycleFinished?: ((result: SyncCycleResult) => void) | undefined;
   readonly isOnline?: (() => boolean) | undefined;
   readonly baseBackoffMs?: number | undefined;
   readonly maxBackoffMs?: number | undefined;
@@ -79,8 +90,12 @@ export class LibrarySyncOrchestrator {
   private readonly repository: LibraryRepository;
   private readonly outboxAdapter: OutboxSyncAdapter | null;
   private readonly pullAdapter: LibraryPullAdapter | null;
+  private readonly queryClient: QueryClient;
   private readonly onAuthError: ((error: AppError) => void) | undefined;
+  private readonly onAccountDeleted: ((scopeId: string) => void | Promise<void>) | undefined;
   private readonly onSyncCompleted: ((scopeId: string) => void) | undefined;
+  private readonly onSyncStarted: ((scopeId: string) => void) | undefined;
+  private readonly onSyncCycleFinished: ((result: SyncCycleResult) => void) | undefined;
   private readonly isOnline: () => boolean;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
@@ -106,8 +121,12 @@ export class LibrarySyncOrchestrator {
     this.repository = options.repository;
     this.outboxAdapter = options.outboxAdapter;
     this.pullAdapter = options.pullAdapter;
+    this.queryClient = options.queryClient ?? appQueryClient;
     this.onAuthError = options.onAuthError;
+    this.onAccountDeleted = options.onAccountDeleted;
     this.onSyncCompleted = options.onSyncCompleted;
+    this.onSyncStarted = options.onSyncStarted;
+    this.onSyncCycleFinished = options.onSyncCycleFinished;
     this.isOnline = options.isOnline ?? getIsOnline;
     this.baseBackoffMs = options.baseBackoffMs ?? 1000;
     this.maxBackoffMs = options.maxBackoffMs ?? 60_000;
@@ -214,11 +233,15 @@ export class LibrarySyncOrchestrator {
     const wantFlush = options.flush ?? true;
 
     if (this.stopped || !this.isAuthenticated || isGuestScope(targetScopeId) || this.authHalted) {
-      return Promise.resolve({ status: 'skipped', scopeId: targetScopeId });
+      const skippedResult: SyncCycleResult = { status: 'skipped', scopeId: targetScopeId };
+      this.onSyncCycleFinished?.(skippedResult);
+      return Promise.resolve(skippedResult);
     }
 
     if (!this.isOnline()) {
-      return Promise.resolve({ status: 'offline', scopeId: targetScopeId });
+      const offlineResult: SyncCycleResult = { status: 'offline', scopeId: targetScopeId };
+      this.onSyncCycleFinished?.(offlineResult);
+      return Promise.resolve(offlineResult);
     }
 
     if (this.inFlightPromise !== null && this.inFlightScopeId === targetScopeId) {
@@ -284,8 +307,12 @@ export class LibrarySyncOrchestrator {
       scopeId !== this.activeScopeId;
 
     if (isStale()) {
-      return { status: 'aborted', scopeId };
+      const abortedResult: SyncCycleResult = { status: 'aborted', scopeId };
+      this.onSyncCycleFinished?.(abortedResult);
+      return abortedResult;
     }
+
+    this.onSyncStarted?.(scopeId);
 
     let flushResult: FlushOutboxResult | null = null;
     let pullResult: PullAccountSnapshotResult | null = null;
@@ -297,7 +324,9 @@ export class LibrarySyncOrchestrator {
       });
 
       if (isStale() || flushResult.stoppedReason === 'aborted') {
-        return { status: 'aborted', scopeId };
+        const abortedResult: SyncCycleResult = { status: 'aborted', scopeId };
+        this.onSyncCycleFinished?.(abortedResult);
+        return abortedResult;
       }
 
       if (
@@ -306,6 +335,12 @@ export class LibrarySyncOrchestrator {
         flushResult.failedCount > 0
       ) {
         changedLocalData = true;
+      }
+
+      if (flushResult.stoppedReason === 'accountDeleted') {
+        const deletedResult = await this.handleAccountDeletion(scopeId);
+        this.onSyncCycleFinished?.(deletedResult);
+        return deletedResult;
       }
 
       if (flushResult.stoppedReason === 'authError') {
@@ -318,7 +353,9 @@ export class LibrarySyncOrchestrator {
           retryable: false,
         });
         this.handleAuthFailure(authError);
-        return { status: 'authError', scopeId, error: authError };
+        const authResult: SyncCycleResult = { status: 'authError', scopeId, error: authError };
+        this.onSyncCycleFinished?.(authResult);
+        return authResult;
       }
 
       if (flushResult.stoppedReason === 'networkError') {
@@ -334,7 +371,14 @@ export class LibrarySyncOrchestrator {
           pull: options.pull,
           flush: true,
         });
-        return { status: 'networkError', scopeId, error: networkError, nextRetryMs };
+        const networkResult: SyncCycleResult = {
+          status: 'networkError',
+          scopeId,
+          error: networkError,
+          nextRetryMs,
+        };
+        this.onSyncCycleFinished?.(networkResult);
+        return networkResult;
       }
     }
 
@@ -347,7 +391,15 @@ export class LibrarySyncOrchestrator {
       );
 
       if (isStale() || pullResult.status === 'aborted') {
-        return { status: 'aborted', scopeId };
+        const abortedResult: SyncCycleResult = { status: 'aborted', scopeId };
+        this.onSyncCycleFinished?.(abortedResult);
+        return abortedResult;
+      }
+
+      if (pullResult.status === 'accountDeleted') {
+        const deletedResult = await this.handleAccountDeletion(scopeId);
+        this.onSyncCycleFinished?.(deletedResult);
+        return deletedResult;
       }
 
       if (pullResult.status === 'authError') {
@@ -355,7 +407,9 @@ export class LibrarySyncOrchestrator {
           this.onSyncCompleted?.(scopeId);
         }
         this.handleAuthFailure(pullResult.error);
-        return { status: 'authError', scopeId, error: pullResult.error };
+        const authResult: SyncCycleResult = { status: 'authError', scopeId, error: pullResult.error };
+        this.onSyncCycleFinished?.(authResult);
+        return authResult;
       }
 
       if (pullResult.status === 'networkError') {
@@ -366,12 +420,21 @@ export class LibrarySyncOrchestrator {
           pull: true,
           flush: options.flush,
         });
-        return { status: 'networkError', scopeId, error: pullResult.error, nextRetryMs };
+        const networkResult: SyncCycleResult = {
+          status: 'networkError',
+          scopeId,
+          error: pullResult.error,
+          nextRetryMs,
+        };
+        this.onSyncCycleFinished?.(networkResult);
+        return networkResult;
       }
 
       if (
         pullResult.status === 'applied' &&
-        (pullResult.appliedEntryCount > 0 || pullResult.appliedUnitCount > 0)
+        (pullResult.appliedEntryCount > 0 ||
+          pullResult.appliedUnitCount > 0 ||
+          (pullResult.deletedEntryCount ?? 0) > 0)
       ) {
         changedLocalData = true;
       }
@@ -382,11 +445,29 @@ export class LibrarySyncOrchestrator {
       this.onSyncCompleted?.(scopeId);
     }
 
-    return {
+    const completedResult: SyncCycleResult = {
       status: 'completed',
       scopeId,
       flushResult,
       pullResult,
+    };
+    this.onSyncCycleFinished?.(completedResult);
+    return completedResult;
+  }
+
+  private async handleAccountDeletion(scopeId: string): Promise<SyncCycleResult> {
+    this.authHalted = true;
+    this.failureCount = 0;
+    this.pendingFlush = false;
+    this.pendingPull = false;
+    this.clearBackoffTimer();
+    await this.repository.purgeScopeData(scopeId);
+    await clearScopedQueryCache(this.queryClient);
+    await this.onAccountDeleted?.(scopeId);
+    return {
+      status: 'accountDeleted',
+      kind: 'accountDeleted',
+      scopeId,
     };
   }
 

@@ -19,8 +19,8 @@ describe('i18n resources, language fallback, and formatters', () => {
     ensureI18nInitialized('en');
   });
 
-  test('loads all 12 namespaces for both tr and en including TMDB attribution notice', async () => {
-    expect(I18N_NAMESPACES).toHaveLength(12);
+  test('loads all 13 namespaces for both tr and en including TMDB attribution notice', async () => {
+    expect(I18N_NAMESPACES).toHaveLength(13);
     for (const ns of I18N_NAMESPACES) {
       expect(i18nResources.tr[ns]).toBeDefined();
       expect(i18nResources.en[ns]).toBeDefined();
@@ -30,20 +30,26 @@ describe('i18n resources, language fallback, and formatters', () => {
     expect(i18n.t('credits:tmdb.notice')).toBe(
       'This product uses the TMDB API but is not endorsed or certified by TMDB.',
     );
+    expect(i18n.t('tierLists:title')).toBe('Tier Lists');
 
     await changeUiLanguage('tr');
     expect(i18n.t('credits:tmdb.notice')).toContain('TMDB');
     expect(i18n.t('navigation:tabs.home')).toBe('Ana Sayfa');
+    expect(i18n.t('tierLists:title')).toBe('Tier Listeler');
   });
 
   test('supports pluralization in both tr and en', async () => {
     await changeUiLanguage('en');
     expect(i18n.t('common:units.episode', { count: 1 })).toBe('1 episode');
     expect(i18n.t('common:units.episode', { count: 4 })).toBe('4 episodes');
+    expect(i18n.t('tierLists:picker.addSelected', { count: 1 })).toBe('Add 1 selected');
+    expect(i18n.t('tierLists:picker.addSelected', { count: 3 })).toBe('Add 3 selected');
 
     await changeUiLanguage('tr');
     expect(i18n.t('common:units.episode', { count: 1 })).toBe('1 bölüm');
     expect(i18n.t('common:units.episode', { count: 4 })).toBe('4 bölüm');
+    expect(i18n.t('tierLists:picker.addSelected', { count: 1 })).toBe('1 eseri ekle');
+    expect(i18n.t('tierLists:picker.addSelected', { count: 3 })).toBe('3 eseri ekle');
   });
 
   test('resolves UI language fallback saved -> device -> en', () => {

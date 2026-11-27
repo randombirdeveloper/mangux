@@ -1,4 +1,4 @@
-appId: app.mangux.mobile
+appId: ${APP_ID}
 name: Theme, Language TR/EN Switch, and Accessibility Controls
 tags:
   - theme

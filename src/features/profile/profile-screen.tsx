@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Image } from 'expo-image';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
@@ -8,20 +9,31 @@ import { MediaCard } from '@/components/media-card';
 import {
   Badge,
   Button,
-  EmptyState,
   ErrorBanner,
+  IconButton,
+  ScrimGradient,
+  SectionHeader,
+  SegmentedControl,
   Sheet,
   Skeleton,
   Switch,
+  SymbolBlock,
   TextInput,
 } from '@/components/ui';
 import { formatDurationMinutes, formatLocalizedNumber } from '@/i18n';
-import { useTheme } from '@/theme';
+import { useTierLists, type TierBoardKind } from '@/features/tier-lists/core';
+import { resolveCatalogImageSource } from '@/lib/media/catalog-image-source';
+import { isPressableHovered, useTheme } from '@/theme';
 import type { PublicProfileSummary, UiLanguage } from '@/types';
 
 import { normalizeHandle, validateHandle } from './handle-validation';
+import { PublicProfileView } from './public-profile-view';
 import { ShowcaseEditorModal } from './showcase-editor-modal';
-import type { ProfileUpdateInput, ProfileVisibility } from './types';
+import {
+  MAX_PINNED_TIER_BOARDS,
+  type ProfileUpdateInput,
+  type ProfileVisibility,
+} from './types';
 import { buildCanonicalProfileUrl, useProfile } from './use-profile';
 
 function resolveUiLocale(language: string): UiLanguage {
@@ -29,7 +41,10 @@ function resolveUiLocale(language: string): UiLanguage {
 }
 
 function getInitials(displayName: string): string {
-  const parts = displayName.trim().split(/\s+/).filter((part) => part.length > 0);
+  const parts = displayName
+    .trim()
+    .split(/\s+/)
+    .filter((part) => part.length > 0);
   if (parts.length === 0) {
     return 'M';
   }
@@ -44,6 +59,7 @@ export interface ProfileScreenProps {
   readonly onNavigateStatistics?: () => void;
   readonly onNavigateSettings?: () => void;
   readonly onOpenMedia?: (mediaId: string) => void;
+  readonly onOpenPublicTierBoard?: (kind: TierBoardKind, shareId: string) => void;
 }
 
 export function ProfileScreen({
@@ -52,26 +68,40 @@ export function ProfileScreen({
   onNavigateStatistics,
   onNavigateSettings,
   onOpenMedia,
+  onOpenPublicTierBoard,
 }: ProfileScreenProps): ReactElement {
-  const { t, i18n } = useTranslation(['profile', 'stats', 'common', 'errors', 'legal']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { t, i18n } = useTranslation([
+    'profile',
+    'stats',
+    'common',
+    'errors',
+    'legal',
+    'tierLists',
+  ]);
+  const { colors, spacing, typography, highContrast, reduceMotion } = useTheme();
   const locale = resolveUiLocale(i18n.language);
 
   const {
     isAuthenticated,
+    activeScopeId,
     profile,
     stats,
     eligibleShowcaseCandidates,
+    synchronizedShowcaseMediaIds,
+    pinnedTierBoardIds,
     canonicalUrl,
     isLoading,
     isSaving,
     error,
     saveProfile,
+    setProfileTierPins,
     buildPreview,
     copyUrl,
     shareUrl,
     clearError,
   } = useProfile({ isOnline });
+
+  const { boards: tierBoards } = useTierLists(activeScopeId, { enabled: isAuthenticated });
 
   const [displayNameDraft, setDisplayNameDraft] = useState('');
   const [handleDraft, setHandleDraft] = useState('');
@@ -83,6 +113,8 @@ export function ProfileScreen({
 
   const [editSheetOpen, setEditSheetOpen] = useState(false);
   const [showcaseModalOpen, setShowcaseModalOpen] = useState(false);
+  const [pinsSheetOpen, setPinsSheetOpen] = useState(false);
+  const [pinsDraft, setPinsDraft] = useState<readonly string[]>([]);
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false);
   const [previewModel, setPreviewModel] = useState<PublicProfileSummary | null>(null);
 
@@ -90,6 +122,22 @@ export function ProfileScreen({
   const [handleError, setHandleError] = useState<string | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [copiedFeedback, setCopiedFeedback] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
+  const [heroArtError, setHeroArtError] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [profile?.publicAvatarUrl]);
 
   useEffect(() => {
     if (profile !== null) {
@@ -99,9 +147,9 @@ export function ProfileScreen({
       setVisibilityDraft(profile.visibility);
       setShowStatsDraft(profile.showStats);
       setShowShowcaseDraft(profile.showShowcase);
-      setShowcaseIdsDraft(profile.showcaseMediaIds);
+      setShowcaseIdsDraft(synchronizedShowcaseMediaIds);
     }
-  }, [profile]);
+  }, [profile, synchronizedShowcaseMediaIds]);
 
   const currentDraftInput = useMemo<ProfileUpdateInput>(
     () => ({
@@ -128,11 +176,55 @@ export function ProfileScreen({
     const candidateMap = new Map(
       eligibleShowcaseCandidates.map((item) => [item.mediaId, item]),
     );
-    const activeIds = profile?.showcaseMediaIds ?? [];
-    return activeIds
+    return synchronizedShowcaseMediaIds
       .map((id) => candidateMap.get(id))
       .filter((item): item is (typeof eligibleShowcaseCandidates)[number] => item !== undefined);
-  }, [eligibleShowcaseCandidates, profile?.showcaseMediaIds]);
+  }, [eligibleShowcaseCandidates, synchronizedShowcaseMediaIds]);
+
+  const heroPosterUrl = showcaseItems[0]?.posterUrl ?? null;
+
+  useEffect(() => {
+    setHeroArtError(false);
+  }, [heroPosterUrl]);
+
+  const publishedTierBoards = useMemo(
+    () => tierBoards.filter((board) => !board.isDeleted && board.publication !== null),
+    [tierBoards],
+  );
+
+  const pinnedTierBoards = useMemo(() => {
+    const byId = new Map(publishedTierBoards.map((board) => [board.boardId, board]));
+    return pinnedTierBoardIds
+      .slice(0, MAX_PINNED_TIER_BOARDS)
+      .map((id) => byId.get(id))
+      .filter((board): board is (typeof publishedTierBoards)[number] => board !== undefined);
+  }, [pinnedTierBoardIds, publishedTierBoards]);
+
+  const handleOpenPinsSheet = (): void => {
+    setPinsDraft(pinnedTierBoardIds.slice(0, MAX_PINNED_TIER_BOARDS));
+    setPinsSheetOpen(true);
+  };
+
+  const handleTogglePinDraft = (boardId: string): void => {
+    setPinsDraft((prev) => {
+      if (prev.includes(boardId)) {
+        return prev.filter((id) => id !== boardId);
+      }
+      if (prev.length >= MAX_PINNED_TIER_BOARDS) {
+        return prev;
+      }
+      return [...prev, boardId];
+    });
+  };
+
+  const handleSaveTierPins = async (): Promise<void> => {
+    clearError();
+    const res = await setProfileTierPins(pinsDraft);
+    if (res.ok) {
+      setPinsSheetOpen(false);
+      setSaveFeedback(t('tierLists:integration.pinnedToProfile'));
+    }
+  };
 
   const handleOpenPreview = (): void => {
     const built = buildPreview(currentDraftInput);
@@ -194,8 +286,12 @@ export function ProfileScreen({
     const url = await copyUrl();
     if (url !== null) {
       setCopiedFeedback(true);
-      setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
         setCopiedFeedback(false);
+        copyTimerRef.current = null;
       }, 2000);
     }
   };
@@ -216,23 +312,12 @@ export function ProfileScreen({
 
   const settingsButton =
     onNavigateSettings !== undefined ? (
-      <Pressable
+      <IconButton
+        iconName="settings-outline"
         onPress={onNavigateSettings}
-        accessibilityRole="button"
         accessibilityLabel={t('common:a11y.openSettings')}
         testID="profile-open-settings"
-        style={[
-          styles.iconButton,
-          {
-            borderRadius: radii.pill,
-            backgroundColor: colors.surfaceRaised,
-            borderColor: colors.border,
-            borderWidth: highContrast ? 1.5 : 1,
-          },
-        ]}
-      >
-        <Ionicons name="settings-outline" size={20} color={colors.text} />
-      </Pressable>
+      />
     ) : undefined;
 
   const resolvedErrorBanner =
@@ -254,17 +339,87 @@ export function ProfileScreen({
     normalizeHandle(handleDraft).length >= 3 ? handleDraft : (profile?.handle ?? 'handle'),
   );
 
+  const metricCardStyle = {
+    backgroundColor: colors.surfaceRaised,
+    borderColor: highContrast ? colors.border : colors.borderSubtle,
+    borderWidth: highContrast ? 2 : 1,
+    borderRadius: 15,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    minHeight: 75,
+  };
+
+  const visibilityOptions: readonly { readonly value: ProfileVisibility; readonly label: string }[] =
+    [
+      { value: 'private', label: t('common:badges.private') },
+      { value: 'public', label: t('common:badges.public') },
+    ];
+
+  const renderAvatar = (
+    displayName: string,
+    avatarUrl: string | null,
+  ): ReactElement => {
+    if (avatarUrl !== null && avatarUrl.length > 0 && !avatarError) {
+      return (
+        <View
+          style={[
+            styles.avatarBox,
+            {
+              backgroundColor: colors.surfaceOverlay,
+              borderColor: colors.accentSoftBorder,
+              borderWidth: 2,
+            },
+          ]}
+        >
+          <Image
+            source={{ uri: avatarUrl }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            onError={() => setAvatarError(true)}
+            accessibilityLabel={displayName}
+          />
+        </View>
+      );
+    }
+
+    return (
+      <View
+        style={[
+          styles.avatarBox,
+          {
+            backgroundColor: colors.accentSoft,
+            borderColor: colors.accentSoftBorder,
+            borderWidth: 2,
+          },
+        ]}
+      >
+        <Text
+          style={{
+            color: colors.accentText,
+            fontSize: 20,
+            fontWeight: '800',
+            letterSpacing: -0.6,
+          }}
+        >
+          {getInitials(displayName)}
+        </Text>
+      </View>
+    );
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
       <HeadBar
         title={t('profile:title')}
+        showWordmark
         {...(settingsButton !== undefined ? { rightSlot: settingsButton } : {})}
       />
 
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { padding: spacing.md, gap: spacing.md },
+          { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 20 },
         ]}
       >
         {!isOnline ? (
@@ -291,373 +446,329 @@ export function ProfileScreen({
 
         {isLoading ? (
           <View style={{ gap: spacing.sm }}>
-            <Skeleton width="100%" height={112} radius={radii.lg} />
-            <Skeleton width="100%" height={88} radius={radii.lg} />
+            <Skeleton width="100%" height={140} radius={17} />
+            <Skeleton width="100%" height={88} radius={15} />
           </View>
         ) : !isAuthenticated || profile === null ? (
-          <View style={{ gap: spacing.md }} testID="profile-guest-view">
-            <EmptyState
-              title={t('profile:guest.heading')}
-              description={t('profile:guest.description')}
-              {...(onNavigateSignIn !== undefined
-                ? {
-                    primaryAction: {
-                      label: t('profile:guest.signInCta'),
-                      onPress: onNavigateSignIn,
-                    },
-                  }
-                : {})}
-            />
-
+          <View style={{ gap: 20 }} testID="profile-guest-view">
             <View
               style={[
-                styles.card,
+                styles.guestCard,
                 {
-                  backgroundColor: colors.surfaceRaised,
-                  borderColor: colors.border,
+                  backgroundColor: colors.metricPanelBg,
+                  borderColor: highContrast ? colors.border : colors.metricPanelBorder,
                   borderWidth: highContrast ? 2 : 1,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
                 },
               ]}
             >
-              <View style={styles.sectionHeader}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.subtitle.fontSize,
-                    lineHeight: typography.subtitle.lineHeight,
-                    fontWeight: typography.subtitle.fontWeight,
-                  }}
-                >
-                  {t('stats:overviewHeading')}
-                </Text>
-                <Badge label={t('common:badges.guest')} tone="neutral" />
-              </View>
+              <SymbolBlock iconName="person-outline" />
+              <Text
+                accessibilityRole="header"
+                style={{
+                  color: colors.text,
+                  fontSize: typography.headlineMedium.fontSize,
+                  lineHeight: typography.headlineMedium.lineHeight,
+                  fontWeight: '700',
+                  letterSpacing: -1.1,
+                  marginTop: 13,
+                }}
+              >
+                {t('profile:guest.title')}
+              </Text>
+              <Text
+                style={{
+                  color: colors.muted,
+                  fontSize: 14,
+                  lineHeight: 21,
+                  marginTop: 8,
+                  marginBottom: 14,
+                }}
+              >
+                {t('profile:guest.description')}
+              </Text>
+              {onNavigateSignIn !== undefined ? (
+                <Button
+                  label={t('profile:guest.cta')}
+                  onPress={onNavigateSignIn}
+                  variant="primary"
+                  fullWidth
+                  leftSlot={<Ionicons name="log-in-outline" size={19} color={colors.onAccent} />}
+                />
+              ) : null}
+            </View>
 
-              <View style={[styles.statGrid, { gap: spacing.sm }]}>
-                <View style={styles.statCell}>
+            <View style={{ gap: 11 }}>
+              <SectionHeader
+                title={t('profile:guest.localSummary')}
+                actionLabel={t('stats:title')}
+                {...(onNavigateStatistics !== undefined
+                  ? { onAction: onNavigateStatistics }
+                  : {})}
+                testID="profile-open-stats"
+              />
+              <View style={styles.splitRow}>
+                <View style={[styles.metricCard, metricCardStyle]}>
+                  <Ionicons name="time-outline" size={19} color={colors.accentText} />
                   <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
-                    }}
+                    style={[
+                      styles.metricValue,
+                      { color: colors.text },
+                    ]}
+                    numberOfLines={1}
                   >
                     {formatDurationMinutes(stats.totalWatchMinutes, locale)}
                   </Text>
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                    numberOfLines={1}
+                  >
                     {t('stats:watchTime')}
                   </Text>
                 </View>
 
-                <View style={styles.statCell}>
+                <View style={[styles.metricCard, metricCardStyle]}>
+                  <Ionicons name="book-outline" size={19} color={colors.accentText} />
                   <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
-                    }}
+                    style={[
+                      styles.metricValue,
+                      { color: colors.text },
+                    ]}
+                    numberOfLines={1}
                   >
                     {formatLocalizedNumber(stats.chaptersRead, locale)}
                   </Text>
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                    numberOfLines={1}
+                  >
                     {t('stats:chaptersRead')}
                   </Text>
                 </View>
               </View>
+            </View>
 
-              {onNavigateStatistics !== undefined ? (
-                <Button
-                  label={t('stats:viewFullStats')}
-                  onPress={onNavigateStatistics}
-                  variant="outline"
-                  fullWidth
-                  testID="profile-open-stats"
-                />
-              ) : null}
+            <View style={{ gap: 11 }}>
+              <SectionHeader title={t('profile:showcase.title')} />
+              <View
+                style={[
+                  styles.lockedShowcaseCard,
+                  {
+                    backgroundColor: colors.surfaceRaised,
+                    borderColor: highContrast ? colors.border : colors.borderSubtle,
+                    borderWidth: highContrast ? 2 : 1,
+                  },
+                ]}
+              >
+                <SymbolBlock iconName="eye-outline" tone="neutral" />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: colors.muted,
+                    fontSize: typography.micro.fontSize,
+                    lineHeight: typography.micro.lineHeight,
+                  }}
+                >
+                  {t('profile:guest.showcaseLocked')}
+                </Text>
+              </View>
             </View>
           </View>
         ) : (
-          <View style={{ gap: spacing.md }} testID="profile-authenticated-view">
+          <View style={{ gap: 20 }} testID="profile-authenticated-view">
             <View
               style={[
-                styles.card,
+                styles.profileHero,
                 {
-                  backgroundColor: colors.surfaceRaised,
-                  borderColor: colors.border,
+                  backgroundColor: colors.metricPanelBg,
+                  borderColor: highContrast ? colors.border : colors.metricPanelBorder,
                   borderWidth: highContrast ? 2 : 1,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
                 },
               ]}
             >
-              <View style={[styles.identityRow, { gap: spacing.md }]}>
-                <View
-                  style={[
-                    styles.avatarFallback,
-                    {
-                      backgroundColor: colors.accent,
-                      borderRadius: radii.pill,
-                    },
-                  ]}
-                >
+              {heroPosterUrl !== null && heroPosterUrl.length > 0 && !heroArtError ? (
+                <>
+                  <Image
+                    source={resolveCatalogImageSource(heroPosterUrl)}
+                    style={[StyleSheet.absoluteFill, { opacity: 0.42 }]}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    onError={() => setHeroArtError(true)}
+                    accessibilityElementsHidden
+                  />
+                  <ScrimGradient variant="card" surfaceColor={colors.metricPanelBg} />
+                </>
+              ) : null}
+
+              <View style={styles.heroTopRow}>
+                {stats.pendingSyncCount > 0 ? (
+                  <Badge label={t('common:states.pendingSync')} tone="warning" />
+                ) : (
+                  <View />
+                )}
+                <Badge
+                  label={
+                    profile.visibility === 'public'
+                      ? t('common:badges.public')
+                      : t('common:badges.private')
+                  }
+                  iconName={
+                    profile.visibility === 'public' ? 'eye-outline' : 'lock-closed-outline'
+                  }
+                  tone={profile.visibility === 'public' ? 'overlay' : 'neutral'}
+                />
+              </View>
+
+              <View style={styles.heroIdentityRow}>
+                {renderAvatar(profile.displayName, profile.publicAvatarUrl)}
+                <View style={styles.heroIdentityMeta}>
                   <Text
                     style={{
-                      color: colors.onAccent,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
+                      color: colors.text,
+                      fontSize: 30,
+                      lineHeight: 34,
+                      fontWeight: '700',
+                      letterSpacing: -1.1,
                     }}
+                    numberOfLines={1}
                   >
-                    {getInitials(profile.displayName)}
+                    {profile.displayName}
                   </Text>
-                </View>
-
-                <View style={styles.identityMeta}>
-                  <View style={[styles.identityHeader, { gap: spacing.xs }]}>
-                    <Text
-                      style={{
-                        color: colors.text,
-                        fontSize: typography.subtitle.fontSize,
-                        lineHeight: typography.subtitle.lineHeight,
-                        fontWeight: typography.subtitle.fontWeight,
-                        flex: 1,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {profile.displayName}
-                    </Text>
-                    <Badge
-                      label={
-                        profile.visibility === 'public'
-                          ? t('common:badges.public')
-                          : t('common:badges.private')
-                      }
-                      tone={profile.visibility === 'public' ? 'success' : 'neutral'}
-                    />
-                  </View>
                   <Text
                     style={{
                       color: colors.muted,
-                      fontSize: typography.body.fontSize,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
                     }}
+                    numberOfLines={1}
                   >
                     {`@${profile.handle}`}
                   </Text>
                 </View>
               </View>
 
-              {profile.bio !== null ? (
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.body.fontSize,
-                    lineHeight: typography.body.lineHeight,
-                  }}
-                >
-                  {profile.bio}
-                </Text>
-              ) : null}
-
-              <View style={[styles.actionRow, { gap: spacing.xs }]}>
-                <Button
-                  label={t('profile:edit.title')}
-                  onPress={() => setEditSheetOpen(true)}
-                  variant="secondary"
-                  size="sm"
-                  style={styles.flexButton}
-                  testID="profile-edit-button"
-                />
-                <Button
-                  label={t('profile:visibility.previewPublic')}
-                  onPress={handleOpenPreview}
-                  variant="outline"
-                  size="sm"
-                  style={styles.flexButton}
-                  testID="profile-preview-button"
-                />
-              </View>
-
-              {profile.visibility === 'public' && canonicalUrl !== null ? (
-                <View style={{ gap: spacing.xs }}>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: typography.caption.fontSize,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {canonicalUrl}
-                  </Text>
-                  <View style={[styles.actionRow, { gap: spacing.xs }]}>
-                    <Button
-                      label={
-                        copiedFeedback
-                          ? t('common:actions.copied')
-                          : t('common:actions.copyLink')
-                      }
-                      onPress={() => {
-                        void handleCopyUrl();
-                      }}
-                      variant="outline"
-                      size="sm"
-                      style={styles.flexButton}
-                      testID="profile-copy-link"
-                    />
-                    <Button
-                      label={t('common:actions.share')}
-                      onPress={() => {
-                        void handleShareUrl();
-                      }}
-                      size="sm"
-                      style={styles.flexButton}
-                      testID="profile-share-link"
-                    />
-                  </View>
-                </View>
-              ) : (
+              {profile.bio !== null && profile.bio.trim().length > 0 ? (
                 <Text
                   style={{
                     color: colors.muted,
                     fontSize: typography.caption.fontSize,
                     lineHeight: typography.caption.lineHeight,
+                    marginTop: 10,
                   }}
                 >
-                  {t('profile:share.notPublicHint')}
+                  {profile.bio}
                 </Text>
-              )}
+              ) : null}
             </View>
 
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: colors.surfaceRaised,
-                  borderColor: colors.border,
-                  borderWidth: highContrast ? 2 : 1,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
-                },
-              ]}
-            >
-              <View style={styles.sectionHeader}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.subtitle.fontSize,
-                    fontWeight: typography.subtitle.fontWeight,
-                  }}
-                >
-                  {t('stats:overviewHeading')}
-                </Text>
-                {stats.pendingSyncCount > 0 ? (
-                  <Badge label={t('common:states.pendingSync')} tone="warning" />
-                ) : null}
-              </View>
+            <View style={styles.splitRow}>
+              <Button
+                label={t('profile:edit.title')}
+                onPress={() => setEditSheetOpen(true)}
+                variant="primary"
+                leftSlot={<Ionicons name="create-outline" size={18} color={colors.onAccent} />}
+                style={styles.flexButton}
+                testID="profile-edit-button"
+              />
+              <Button
+                label={t('profile:publicViewButton')}
+                onPress={handleOpenPreview}
+                variant="secondary"
+                leftSlot={<Ionicons name="eye-outline" size={18} color={colors.text} />}
+                style={styles.flexButton}
+                testID="profile-preview-button"
+              />
+            </View>
 
-              <View style={[styles.statGrid, { gap: spacing.sm }]}>
-                <View style={styles.statCell}>
-                  <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
-                    }}
-                  >
+            <View style={{ gap: 11 }}>
+              <SectionHeader
+                title={t('profile:summarySection')}
+                actionLabel={t('stats:title')}
+                actionIconName="chevron-forward"
+                {...(onNavigateStatistics !== undefined
+                  ? { onAction: onNavigateStatistics }
+                  : {})}
+                testID="profile-open-stats"
+              />
+              <View style={styles.splitRow}>
+                <View style={[styles.metricCard, metricCardStyle]}>
+                  <Ionicons name="time-outline" size={19} color={colors.accentText} />
+                  <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1}>
                     {formatDurationMinutes(stats.totalWatchMinutes, locale)}
                   </Text>
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                    numberOfLines={1}
+                  >
                     {t('stats:watchTime')}
                   </Text>
                 </View>
-                <View style={styles.statCell}>
-                  <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
-                    }}
-                  >
-                    {formatLocalizedNumber(stats.completedMovies + stats.completedEpisodes, locale)}
-                  </Text>
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
-                    {t('stats:completedEpisodes')}
-                  </Text>
-                </View>
-                <View style={styles.statCell}>
-                  <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.title.fontSize,
-                      fontWeight: typography.title.fontWeight,
-                    }}
-                  >
+
+                <View style={[styles.metricCard, metricCardStyle]}>
+                  <Ionicons name="book-outline" size={19} color={colors.accentText} />
+                  <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1}>
                     {formatLocalizedNumber(stats.chaptersRead, locale)}
                   </Text>
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                    numberOfLines={1}
+                  >
                     {t('stats:chaptersRead')}
                   </Text>
                 </View>
               </View>
-
-              {onNavigateStatistics !== undefined ? (
-                <Button
-                  label={t('stats:viewFullStats')}
-                  onPress={onNavigateStatistics}
-                  variant="outline"
-                  fullWidth
-                  testID="profile-open-stats"
-                />
-              ) : null}
             </View>
 
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: colors.surfaceRaised,
-                  borderColor: colors.border,
-                  borderWidth: highContrast ? 2 : 1,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
-                },
-              ]}
-            >
-              <View style={styles.sectionHeader}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.subtitle.fontSize,
-                    fontWeight: typography.subtitle.fontWeight,
-                  }}
-                >
-                  {t('profile:showcase.title')}
-                </Text>
-                <Button
-                  label={t('common:actions.edit')}
-                  onPress={() => setShowcaseModalOpen(true)}
-                  variant="ghost"
-                  size="sm"
-                  testID="profile-edit-showcase"
-                />
-              </View>
-
+            <View style={{ gap: 11 }}>
+              <SectionHeader
+                title={t('profile:showcase.title')}
+                actionLabel={t('profile:editLink')}
+                actionIconName="create-outline"
+                onAction={() => setShowcaseModalOpen(true)}
+                testID="profile-edit-showcase"
+              />
               {showcaseItems.length === 0 ? (
-                <Text
-                  style={{
-                    color: colors.muted,
-                    fontSize: typography.body.fontSize,
-                    lineHeight: typography.body.lineHeight,
-                  }}
+                <View
+                  style={[
+                    styles.emptyCard,
+                    {
+                      backgroundColor: colors.surfaceRaised,
+                      borderColor: highContrast ? colors.border : colors.borderSubtle,
+                      borderWidth: highContrast ? 2 : 1,
+                    },
+                  ]}
                 >
-                  {t('profile:showcase.empty')}
-                </Text>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                    }}
+                  >
+                    {t('profile:showcase.empty')}
+                  </Text>
+                </View>
               ) : (
-                <View style={{ gap: spacing.xs }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.showcaseShelf}
+                >
                   {showcaseItems.map((item) => (
                     <MediaCard
                       key={item.mediaId}
@@ -665,12 +776,136 @@ export function ProfileScreen({
                       title={item.title}
                       kind={item.kind}
                       posterUrl={item.posterUrl}
-                      layout="horizontal"
+                      layout="vertical"
+                      width={104}
+                      showRatingBadge={false}
                       {...(onOpenMedia !== undefined
                         ? { onPress: () => onOpenMedia(item.mediaId) }
                         : {})}
                     />
                   ))}
+                </ScrollView>
+              )}
+            </View>
+
+            <View style={{ gap: 11 }} testID="profile-pinned-tier-lists-card">
+              <SectionHeader
+                title={t('profile:tierListsSection')}
+                actionLabel={t('profile:editLink')}
+                actionIconName="create-outline"
+                onAction={handleOpenPinsSheet}
+                testID="profile-edit-tier-pins"
+              />
+
+              {pinnedTierBoards.length === 0 ? (
+                <View
+                  style={[
+                    styles.emptyCard,
+                    {
+                      backgroundColor: colors.surfaceRaised,
+                      borderColor: highContrast ? colors.border : colors.borderSubtle,
+                      borderWidth: highContrast ? 2 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                    }}
+                  >
+                    {t('tierLists:integration.pinLimitNotice')}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {pinnedTierBoards.map((board) => {
+                    const doc = board.document ?? board.serverSnapshot?.document ?? null;
+                    const kind = doc?.kind ?? 'list';
+                    const title = doc?.title ?? board.boardId;
+                    const tierCount = doc?.tiers.length ?? 0;
+                    const itemCount = doc?.items.length ?? 0;
+                    const shareId = board.publication?.shareId;
+                    const isPrivateBoard = board.visibility === 'private';
+
+                    return (
+                      <Pressable
+                        key={board.boardId}
+                        disabled={shareId === undefined || onOpenPublicTierBoard === undefined}
+                        onPress={() => {
+                          if (shareId !== undefined && onOpenPublicTierBoard !== undefined) {
+                            onOpenPublicTierBoard(kind, shareId);
+                          }
+                        }}
+                        accessibilityRole="button"
+                        testID={`profile-pinned-tier-${board.boardId}`}
+                        style={(state) => {
+                          const hovered = isPressableHovered(state);
+                          return [
+                            styles.boardCard,
+                            {
+                              backgroundColor: hovered ? colors.surfaceOverlay : colors.surfaceRaised,
+                              borderColor: hovered
+                                ? colors.borderHover
+                                : highContrast
+                                  ? colors.border
+                                  : colors.borderSubtle,
+                              borderWidth: highContrast ? 2 : 1,
+                              opacity: state.pressed ? 0.88 : 1,
+                              transform: reduceMotion
+                                ? undefined
+                                : [{ scale: hovered ? 1.005 : 1 }],
+                            },
+                          ];
+                        }}
+                      >
+                        <View style={styles.boardTitleRow}>
+                          <Text
+                            style={{
+                              color: colors.text,
+                              fontSize: 19,
+                              lineHeight: 24,
+                              fontWeight: '700',
+                              letterSpacing: -0.5,
+                              flex: 1,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {title}
+                          </Text>
+                          <Ionicons name="open-outline" size={18} color={colors.muted} />
+                        </View>
+                        <View style={styles.boardMetaRow}>
+                          <Text
+                            style={{
+                              color: colors.muted,
+                              fontSize: typography.micro.fontSize,
+                              lineHeight: typography.micro.lineHeight,
+                            }}
+                          >
+                            {doc !== null
+                              ? t('tierLists:hub.tiersAndItems', {
+                                  tiers: tierCount,
+                                  items: itemCount,
+                                })
+                              : t('tierLists:hub.status.public')}
+                          </Text>
+                          <Badge
+                            label={
+                              isPrivateBoard
+                                ? t('tierLists:hub.status.private')
+                                : kind === 'template'
+                                  ? t('tierLists:hub.status.template')
+                                  : t('tierLists:hub.status.public')
+                            }
+                            iconName={isPrivateBoard ? 'lock-closed-outline' : 'globe-outline'}
+                            tone="neutral"
+                          />
+                        </View>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               )}
             </View>
@@ -684,25 +919,47 @@ export function ProfileScreen({
         onClose={() => setEditSheetOpen(false)}
         testID="profile-edit-sheet"
         footer={
-          <View style={[styles.actionRow, { gap: spacing.sm }]}>
-            <Button
-              label={t('profile:visibility.previewPublic')}
-              onPress={handleOpenPreview}
-              variant="outline"
-              style={styles.flexButton}
-            />
-            <Button
-              label={t('common:actions.save')}
-              onPress={() => {
-                void handleSaveProfile();
-              }}
-              loading={isSaving}
-              style={styles.flexButton}
-              testID="profile-edit-save"
-            />
-          </View>
+          <Button
+            label={t('profile:editor.saveChanges')}
+            onPress={() => {
+              void handleSaveProfile();
+            }}
+            variant="primary"
+            leftSlot={<Ionicons name="checkmark" size={19} color={colors.onAccent} />}
+            loading={isSaving}
+            fullWidth
+            testID="profile-save-button"
+          />
         }
       >
+        {profile !== null ? (
+          <View style={styles.editorPhotoRow}>
+            {renderAvatar(profile.displayName, profile.publicAvatarUrl)}
+            <View style={styles.editorPhotoMeta}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: typography.bodyStrong.fontSize,
+                  lineHeight: typography.bodyStrong.lineHeight,
+                  fontWeight: '700',
+                }}
+              >
+                {t('profile:editor.photoTitle')}
+              </Text>
+              <Text
+                style={{
+                  color: colors.muted,
+                  fontSize: typography.micro.fontSize,
+                  lineHeight: typography.micro.lineHeight,
+                }}
+                numberOfLines={1}
+              >
+                {profile.displayName}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
         <TextInput
           label={t('profile:edit.displayNameLabel')}
           value={displayNameDraft}
@@ -729,6 +986,7 @@ export function ProfileScreen({
           placeholder={t('profile:edit.handlePlaceholder')}
           hint={t('profile:edit.handleHint', { url: draftPreviewUrl })}
           error={handleError}
+          rightSlot={<Ionicons name="at-outline" size={20} color={colors.muted} />}
           autoCapitalize="none"
           autoCorrect={false}
           testID="profile-handle-input"
@@ -744,21 +1002,25 @@ export function ProfileScreen({
           testID="profile-bio-input"
         />
 
-        <Switch
-          label={
-            visibilityDraft === 'public'
-              ? t('profile:visibility.publicLabel')
-              : t('profile:visibility.privateLabel')
-          }
-          description={
-            visibilityDraft === 'public'
-              ? t('profile:visibility.publicDescription')
-              : t('profile:visibility.privateDescription')
-          }
-          value={visibilityDraft === 'public'}
-          onValueChange={(nextPublic) => setVisibilityDraft(nextPublic ? 'public' : 'private')}
-          testID="profile-visibility-switch"
-        />
+        <View style={{ gap: 6 }}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('profile:editor.visibilityLabel')}
+          </Text>
+          <SegmentedControl
+            options={visibilityOptions}
+            value={visibilityDraft}
+            onChange={setVisibilityDraft}
+            accessibilityLabel={t('profile:editor.visibilityLabel')}
+            testID="profile-visibility-switch"
+          />
+        </View>
 
         {!isOnline && visibilityDraft !== profile?.visibility ? (
           <ErrorBanner message={t('profile:visibility.offlineNotice')} tone="warning" />
@@ -775,6 +1037,85 @@ export function ProfileScreen({
           value={showShowcaseDraft}
           onValueChange={setShowShowcaseDraft}
         />
+
+        <View style={{ gap: 10 }}>
+          <SectionHeader
+            title={t('profile:editor.showcaseHeading')}
+            actionLabel={t('profile:editLink')}
+            actionIconName="create-outline"
+            onAction={() => {
+              setEditSheetOpen(false);
+              setShowcaseModalOpen(true);
+            }}
+          />
+          {showcaseItems.length === 0 ? (
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+            >
+              {t('profile:showcase.empty')}
+            </Text>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.showcaseShelf}
+            >
+              {showcaseItems.map((item) => (
+                <MediaCard
+                  key={item.mediaId}
+                  id={item.mediaId}
+                  title={item.title}
+                  kind={item.kind}
+                  posterUrl={item.posterUrl}
+                  layout="vertical"
+                  width={104}
+                  showRatingBadge={false}
+                />
+              ))}
+            </ScrollView>
+          )}
+        </View>
+
+        {profile !== null && profile.visibility === 'public' && canonicalUrl !== null ? (
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+              numberOfLines={1}
+            >
+              {canonicalUrl}
+            </Text>
+            <View style={styles.splitRow}>
+              <Button
+                label={copiedFeedback ? t('common:actions.copied') : t('common:actions.copyLink')}
+                onPress={() => {
+                  void handleCopyUrl();
+                }}
+                variant="secondary"
+                size="sm"
+                style={styles.flexButton}
+                testID="profile-copy-link"
+              />
+              <Button
+                label={t('common:actions.share')}
+                onPress={() => {
+                  void handleShareUrl();
+                }}
+                variant="outline"
+                size="sm"
+                style={styles.flexButton}
+                testID="profile-share-link"
+              />
+            </View>
+          </View>
+        ) : null}
       </Sheet>
 
       <Sheet
@@ -784,85 +1125,93 @@ export function ProfileScreen({
         testID="profile-public-preview-sheet"
       >
         {previewModel !== null ? (
-          <View style={{ gap: spacing.md }}>
-            <View style={{ gap: spacing.xxs }}>
-              <Text
-                style={{
-                  color: colors.text,
-                  fontSize: typography.title.fontSize,
-                  fontWeight: typography.title.fontWeight,
-                }}
-              >
-                {previewModel.displayName}
-              </Text>
-              <Text style={{ color: colors.muted, fontSize: typography.body.fontSize }}>
-                {`@${previewModel.handle}`}
-              </Text>
-              {previewModel.bio !== null ? (
-                <Text style={{ color: colors.text, fontSize: typography.body.fontSize }}>
-                  {previewModel.bio}
-                </Text>
-              ) : null}
-            </View>
-
-            {previewModel.showStats && previewModel.stats !== null ? (
-              <View style={{ gap: spacing.xs }}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.bodyStrong.fontSize,
-                    fontWeight: typography.bodyStrong.fontWeight,
-                  }}
-                >
-                  {`${t('stats:watchTime')}: ${formatDurationMinutes(previewModel.stats.totalWatchMinutes, locale)}`}
-                </Text>
-                <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
-                  {`${t('stats:chaptersRead')}: ${formatLocalizedNumber(previewModel.stats.chaptersRead, locale)}`}
-                </Text>
-              </View>
-            ) : null}
-
-            {previewModel.showShowcase ? (
-              <View style={{ gap: spacing.xs }}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.bodyStrong.fontSize,
-                    fontWeight: typography.bodyStrong.fontWeight,
-                  }}
-                >
-                  {t('profile:showcase.title')}
-                </Text>
-                {previewModel.showcaseItems.length === 0 ? (
-                  <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
-                    {t('profile:showcase.empty')}
-                  </Text>
-                ) : (
-                  previewModel.showcaseItems.map((item) => (
-                    <MediaCard
-                      key={item.mediaId}
-                      id={item.mediaId}
-                      title={item.title}
-                      kind={item.kind}
-                      posterUrl={item.posterUrl}
-                      layout="horizontal"
-                    />
-                  ))
-                )}
-              </View>
-            ) : null}
-
-            <Text style={{ color: colors.muted, fontSize: typography.caption.fontSize }}>
-              {t('legal:privacyBody')}
-            </Text>
-          </View>
+          <PublicProfileView
+            profile={previewModel}
+            showPreviewNotice
+            onOpenPublicTierBoard={onOpenPublicTierBoard}
+            testID="profile-public-preview-view"
+          />
         ) : null}
+      </Sheet>
+
+      <Sheet
+        visible={pinsSheetOpen}
+        title={t('tierLists:integration.profilePinsTitle')}
+        onClose={() => setPinsSheetOpen(false)}
+        testID="profile-tier-pins-sheet"
+        footer={
+          <View style={styles.splitRow}>
+            <Button
+              label={t('common:actions.cancel')}
+              onPress={() => setPinsSheetOpen(false)}
+              variant="secondary"
+              style={styles.flexButton}
+            />
+            <Button
+              label={t('common:actions.save')}
+              onPress={() => {
+                void handleSaveTierPins();
+              }}
+              loading={isSaving}
+              style={styles.flexButton}
+              testID="profile-tier-pins-save"
+            />
+          </View>
+        }
+      >
+        <Text
+          style={{
+            color: colors.muted,
+            fontSize: typography.caption.fontSize,
+            lineHeight: typography.caption.lineHeight,
+          }}
+        >
+          {`${t('tierLists:integration.pinLimitNotice')} (${pinsDraft.length}/${MAX_PINNED_TIER_BOARDS})`}
+        </Text>
+
+        {publishedTierBoards.length === 0 ? (
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: typography.body.fontSize,
+              lineHeight: typography.body.lineHeight,
+            }}
+          >
+            {t('tierLists:hub.empty.listsDescription')}
+          </Text>
+        ) : (
+          <View style={{ gap: spacing.xs }}>
+            {publishedTierBoards.map((board) => {
+              const title =
+                board.document?.title ?? board.serverSnapshot?.document.title ?? board.boardId;
+              const kind =
+                board.document?.kind ?? board.serverSnapshot?.document.kind ?? 'list';
+              const isSelected = pinsDraft.includes(board.boardId);
+              const limitDisabled = !isSelected && pinsDraft.length >= MAX_PINNED_TIER_BOARDS;
+              return (
+                <Switch
+                  key={board.boardId}
+                  label={title}
+                  description={
+                    kind === 'template'
+                      ? t('tierLists:hub.status.template')
+                      : t('tierLists:hub.status.public')
+                  }
+                  value={isSelected}
+                  disabled={limitDisabled}
+                  onValueChange={() => handleTogglePinDraft(board.boardId)}
+                  testID={`profile-pin-toggle-${board.boardId}`}
+                />
+              );
+            })}
+          </View>
+        )}
       </Sheet>
 
       <ShowcaseEditorModal
         visible={showcaseModalOpen}
         candidates={eligibleShowcaseCandidates}
-        selectedMediaIds={profile?.showcaseMediaIds ?? []}
+        selectedMediaIds={synchronizedShowcaseMediaIds}
         onSave={(nextIds) => {
           void handleSaveShowcase(nextIds);
         }}
@@ -879,52 +1228,102 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
   },
-  iconButton: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
+  guestCard: {
+    borderRadius: 15,
+    padding: 17,
   },
-  card: {
-    width: '100%',
+  profileHero: {
+    borderRadius: 17,
+    padding: 13,
+    overflow: 'hidden',
+    position: 'relative',
   },
-  identityRow: {
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  avatarFallback: {
-    width: 56,
-    height: 56,
+  heroIdentityRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 10,
+    marginTop: 42,
   },
-  identityMeta: {
+  heroIdentityMeta: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
-  identityHeader: {
-    flexDirection: 'row',
+  avatarBox: {
+    width: 53,
+    height: 53,
+    borderRadius: 15,
     alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    flexShrink: 0,
   },
-  actionRow: {
+  splitRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 10,
   },
   flexButton: {
     flex: 1,
   },
-  sectionHeader: {
+  metricCard: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  metricValue: {
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '700',
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
+  },
+  lockedShowcaseCard: {
+    borderRadius: 15,
+    padding: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyCard: {
+    borderRadius: 15,
+    padding: 13,
+  },
+  showcaseShelf: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingVertical: 2,
+  },
+  boardCard: {
+    borderRadius: 15,
+    padding: 12,
+    gap: 7,
+  },
+  boardTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  boardMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
-  statGrid: {
+  editorPhotoRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
   },
-  statCell: {
-    minWidth: 100,
+  editorPhotoMeta: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
 });

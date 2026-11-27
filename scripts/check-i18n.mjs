@@ -16,6 +16,7 @@ const requiredNamespaces = [
   'errors',
   'credits',
   'legal',
+  'tierLists',
 ];
 
 function flatten(obj, prefix = '') {

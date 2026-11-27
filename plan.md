@@ -14,6 +14,7 @@ Mangux, film, dizi, anime, manga ve manhwa keşfini kişisel ilerleme takibiyle 
 | Temel ürün | Profil düzenleme, gizli ve herkese açık profil, benzersiz URL, vitrin, paylaşım ayarları ve süre özeti | Kullanıcı seçtiği veriyi paylaşır ve görünürlüğü kontrol eder. |
 | Temel ürün | TR/EN, varsayılan siyah-kırmızı, açık/koyu/sistem, zemin ve vurgu seçimi, büyük metin ve azaltılmış hareket | Aynı işlev tutarlı biçimde farklı dil, görünüm ve erişilebilirlik ayarlarında çalışır. |
 | Kaynağa bağlı | Canlı katalog, gerçek kapaklar, popülerlik, tür ve ayrıntılı filtreler, izinli dış kimlikler, yerel katalog indeksi | Her kategori ve alan kendi kullanım izni ve veri yeterliliğiyle açılır. |
+| Planlanan özellik | Kişisel tier listeleri, özelleştirilebilir katmanlar, sürükle-bırak, gizlilik ve yeniden kullanılabilir şablonlar | Kullanıcı eserleri kendi ölçütleriyle sıralar, isterse sonucunu veya başkalarının kullanabileceği başlangıç şablonunu paylaşır. [Tier liste kapsamı](#tier-listeleri-ve-şablonlar) |
 | Sonraki değerlendirme | Yalnızca bağlantıya sahip kişilerle paylaşım, dış hesapla senkron, sosyal işlevler, öneriler, bildirimler ve gelişmiş raporlar | Temel bul–takip et–senkronla–paylaş akışının tamamlanma şartı değildir. |
 
 İlk sürüme yeni bir kalem eklemek için mevcut akışta çözdüğü problemi, etkilenirse veri kaybı veya gizlilik riskini, daha küçük çözümü ve doğrulanabilir kabul ölçütünü yaz. Bir ihtiyacı mevcut ekran, bileşen veya veri modeli karşılıyorsa orada çöz. Geleceğe dönük altyapı yatırımlarını doğrulanmış kaynak, ölçülmüş darboğaz veya gerçek kullanım ihtiyacına bağla. `useMemo` gibi render iyileştirmelerini aynı cihaz ve derlemedeki profille gerekçelendir.
@@ -114,6 +115,23 @@ Oturum reddi ve bağlantı hatası farklı ele alınır. Açıkça reddedilen ot
 - Özel not, e-posta, iç kullanıcı kimliği, ham etkinlik, bekleyen işlemler ve elle eklenmiş özel eser public yanıta girmez. Herkese açık olmayan avatar veya görsel için paylaşılabilir URL de oluşmaz. Sunucu açık profilden seçilecek alanları yeniden filtreler.
 - Adres `https://<domain>/u/<handle>`. Hesap sahibi gizliye alırsa veya kullanıcı adını değiştirirse önceki adres anonim ziyaretçide erişilemez olur. Yeniden adlandırmayla boşalan eski adrese yönlendirme veya başka hesap ataması yapılmaz. İlk sürümde web profilleri arama motoru indekslemesine kapalıdır. Yeni bağlantı uygulama ve web’de aynı görünürlüğü izler.
 - Profil paylaşma işlemi çevrimdışıysa mevcut paylaşım durumu korunur. Gizlilik değişikliği sunucu doğrulayana kadar beklemede veya başarısız gösterilir. Yönetici tarafından kapatılmış bir içerik, açık profil seçkisinden otomatik çıkarılır.
+
+## Tier listeleri ve şablonlar
+
+Tier listeleri film, dizi, anime, manga ve manhwa eserlerini aynı panoda sıralamayı sağlar. Kullanıcı liste adını, açıklamasını ve katmanların adını, rengini ve sırasını değiştirebilir. İlk boş liste `S`, `A`, `B`, `C`, `D` katmanlarıyla açılır. Kullanıcı boş listeyle başlayabilir, kendi listesini çoğaltabilir veya paylaşılan bir şablonu kullanabilir.
+
+| Akış | Davranış |
+| --- | --- |
+| Oluştur ve düzenle | **Listeler → Tier listelerim** ekranı listeleri ve şablonları gösterir. Yeni kayıt gizli başlar. Pano, sıralanmış katmanlarla **Sıralanmayanlar** havuzunu gösterir. Kaydetme her tamamlanmış işlemden sonra cihazda yapılır. |
+| Eser seç | Katalog araması ve takip kitaplığı çoklu seçim sunar. Eser ayrıntısından da mevcut listeye eser eklenebilir. Yeni öğeler havuza gelir. Bir eser aynı listede bir kez bulunur. Ekleme, takip durumunu ve puanı etkilemez. Elle eklenen kitaplık eserleri sahibinin gizli düzenleme görünümünde kullanılabilir. |
+| Taşı ve geri al | Öğe katman içinde, katmanlar arasında veya havuza taşınabilir. Katmanlar ayrı tutamaçla sıralanır. Bir katman silinirse içindeki eserler mevcut sıralarıyla havuzun sonuna gider. Kart menüsü aynı taşıma işlemlerini dokunma, klavye ve ekran okuyucu üzerinden sunar. Son yerel düzenleme geri alınabilir. |
+| Listeyi paylaş | Sahip liste taslağından ziyaretçi görünümünü önizler ve yayımlar. Açık bağlantıda yalnız yayımlanan katmanlar ve izinli sıralanmış eserler görülür. Havuza alınmış veya paylaşım izni olmayan eserler önizlemede sahibine belirtilir. Sonraki değişiklikler **Değişiklikleri yayımla** ile mevcut bağlantıya yansır. |
+| Şablon oluştur ve paylaş | Sahip sıfırdan veya listesinden yeni bir şablon oluşturur. Şablon katman adlarını, renklerini ve sırasını taşır. Sahip isterse izinli katalog eserlerinden başlangıç havuzu seçer. **Şablonu paylaş** ayrı, salt okunur bir bağlantı yayımlar. |
+| Şablonu kullan | Ziyaretçi şablonu uygulamada veya tarayıcıda inceleyebilir. Uygulamada **Şablonu kullan** ile oturum açıp kendi gizli listesini oluşturur. Kopyadaki eserler havuzdan başlar. Kopya üzerinde yapılan düzenlemeler kaynak şablonu değiştirmez. Kaynak şablon gizliye alınsa veya silinse de kişisel kopya kalır. |
+| Gizliliği yönet | Her liste ve şablon `private` veya `public` olur. `private` yalnız sahibine, `public` bağlantıyı açan herkese görünür. Liste, şablon ve profil görünürlüğü ayrı tercihlerdir. Açık profilde gösterim için ayrıca seçim gerekir. Gizliye alma sunucuda onaylanınca eski bağlantı kapanır. Yeniden açma yeni bağlantı oluşturur. |
+| Misafir ve çevrimdışı kullanım | Misafir yerel liste ve şablon taslağı düzenleyebilir. Hesaplı kullanıcı çevrimdışı düzenleyebilir, kuyruğun durumunu görür. Yayımlama, gizliye alma ve başkasının şablonunu kopyalama güncel sunucu onayı ister. Hesaba girişte misafir kayıtları ancak önizlenip onaylandığında gizli kopyalar olarak aktarılır. |
+
+İlk teslimde public keşif akışı, ortak düzenleme, kullanıcı görseli yükleme, görsel dosyası olarak dışa aktarma, yorumlar ve bağlantıya sahip kişilerle sınırlı üçüncü bir görünürlük seçeneği sonraki değerlendirmeye bırakılır. Düzenleyici, erişim kuralları, API, senkron ve kabul senaryoları [tier liste teknik tasarımında](architecture.md#tier-listesi-mimarisi) tanımlanır. Uygulama sırası [yol haritasında](road.md#planlanan-teslim--tier-listeleri) izlenir.
 
 ## Katalog ve arama kararları
 

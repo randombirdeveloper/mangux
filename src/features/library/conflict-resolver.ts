@@ -189,6 +189,22 @@ export function detectEntryConflicts(
     });
   }
 
+  const localEp = localEntry.episodeProgress ?? null;
+  const serverEp = serverEntry.episodeProgress ?? null;
+  if (canonicalizeJson(localEp) !== canonicalizeJson(serverEp)) {
+    if (allowFillEmpty && serverEp === null && localEp !== null) {
+      filledFields.push('episodeProgress');
+    } else if (allowFillEmpty && localEp === null && serverEp !== null) {
+    } else {
+      conflicts.push({
+        field: 'episodeProgress',
+        localValue: localEp,
+        serverValue: serverEp,
+        serverRevision: serverEntry.revision,
+      });
+    }
+  }
+
   return {
     mergedUnits,
     conflicts,
@@ -260,7 +276,10 @@ export function applyConflictResolution(
         ...conflictRecord.serverEntry,
         scopeId: localEntry.scopeId,
         chapterProgress,
+        episodeProgress: conflictRecord.serverEntry.episodeProgress ?? null,
         revision: conflictRecord.serverRevision,
+        lastProgressAt:
+          conflictRecord.serverEntry.lastProgressAt ?? localEntry.lastProgressAt ?? null,
         syncState: 'synced',
         updatedAt: nowIso,
       },
@@ -278,7 +297,9 @@ export function applyConflictResolution(
     resolvedEntry: {
       ...localEntry,
       chapterProgress: chapterMerged.compatible ? chapterMerged.merged : localEntry.chapterProgress,
+      episodeProgress: localEntry.episodeProgress ?? null,
       revision: conflictRecord.serverRevision + 1,
+      lastProgressAt: localEntry.lastProgressAt ?? null,
       syncState: 'pending',
       updatedAt: nowIso,
     },

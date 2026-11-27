@@ -175,6 +175,46 @@ describe('RememberMeStorageAdapter', () => {
     expect(mock.store.has('sb-session__c3')).toBe(false);
     expect(await adapter.getItem('sb-session')).toBe('small');
   });
+
+  it('restores rememberMe state on cold restart via bootstrapFromDriver without initialRememberMe', async () => {
+    const mock = createMemorySecureStoreDriver();
+    const initialAdapter = new RememberMeStorageAdapter({ driver: mock.driver });
+
+    await initialAdapter.setRememberMe(true);
+    await initialAdapter.setItem('sb-mangux-auth-token', 'persisted-cold-session');
+    expect(mock.store.get('mangux_auth_remember_me_flag_v1')).toBe('1');
+
+    const coldRestartedOn = new RememberMeStorageAdapter({ driver: mock.driver });
+    expect(coldRestartedOn.isRememberMeEnabled()).toBe(false);
+    expect(await coldRestartedOn.bootstrapFromDriver()).toBe(true);
+    expect(coldRestartedOn.isRememberMeEnabled()).toBe(true);
+    expect(await coldRestartedOn.getItem('sb-mangux-auth-token')).toBe('persisted-cold-session');
+
+    await coldRestartedOn.setRememberMe(false);
+    expect(mock.store.has('mangux_auth_remember_me_flag_v1')).toBe(false);
+    expect(mock.store.size).toBe(0);
+
+    const coldRestartedOff = new RememberMeStorageAdapter({ driver: mock.driver });
+    expect(await coldRestartedOff.bootstrapFromDriver()).toBe(false);
+    expect(coldRestartedOff.isRememberMeEnabled()).toBe(false);
+    expect(await coldRestartedOff.getItem('sb-mangux-auth-token')).toBeNull();
+  });
+
+  it('clears orphaned persisted keys during bootstrapFromDriver when rememberMe flag is missing', async () => {
+    const mock = createMemorySecureStoreDriver();
+    const writer = new RememberMeStorageAdapter({
+      driver: mock.driver,
+      initialRememberMe: true,
+    });
+    await writer.setItem('sb-orphaned-key', 'stale-token');
+    expect(mock.store.has('sb-orphaned-key')).toBe(true);
+    expect(mock.store.has('mangux_auth_remember_me_flag_v1')).toBe(false);
+
+    const restarted = new RememberMeStorageAdapter({ driver: mock.driver });
+    expect(await restarted.bootstrapFromDriver()).toBe(false);
+    expect(mock.store.size).toBe(0);
+    expect(await restarted.getItem('sb-orphaned-key')).toBeNull();
+  });
 });
 
 describe('createManguxSupabaseClient', () => {

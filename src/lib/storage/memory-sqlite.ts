@@ -214,6 +214,73 @@ function unwrapOuterParens(expr: string): string {
 
 type WherePredicate = (row: MemoryRow) => boolean;
 
+function resolveWhereLhs(rawLhs: string): ((row: MemoryRow) => SqlValue) | null {
+  const trimmed = rawLhs.trim();
+  const lowerMatch = /^LOWER\s*\(\s*([a-zA-Z_][a-zA-Z0-9_"]*)\s*\)$/i.exec(trimmed);
+  if (lowerMatch !== null && lowerMatch[1] !== undefined) {
+    const col = stripIdentifierQuotes(lowerMatch[1]);
+    return (row: MemoryRow): SqlValue => {
+      const value = row[col] ?? null;
+      return typeof value === 'string' ? value.toLowerCase() : value;
+    };
+  }
+  const colMatch = /^([a-zA-Z_][a-zA-Z0-9_"]*)$/.exec(trimmed);
+  if (colMatch !== null && colMatch[1] !== undefined) {
+    const col = stripIdentifierQuotes(colMatch[1]);
+    return (row: MemoryRow): SqlValue => row[col] ?? null;
+  }
+  return null;
+}
+
+function resolveWhereOperand(rawRhs: string, cursor: ParamCursor): SqlValue {
+  const trimmed = rawRhs.trim();
+  if (trimmed === '?') {
+    return nextParam(cursor);
+  }
+  const lowerMatch = /^LOWER\s*\(\s*(\?|'(?:''|[^'])*')\s*\)$/i.exec(trimmed);
+  if (lowerMatch !== null && lowerMatch[1] !== undefined) {
+    const inner = lowerMatch[1].trim();
+    const resolved = inner === '?' ? nextParam(cursor) : parseLiteralOrThrow(inner);
+    return typeof resolved === 'string' ? resolved.toLowerCase() : resolved;
+  }
+  return parseLiteralOrThrow(trimmed);
+}
+
+function parseLiteralOrThrow(token: string): SqlValue {
+  const literal = parseLiteral(token);
+  if (!literal.ok) {
+    throw new Error(`Unsupported WHERE operand: ${token}`);
+  }
+  return literal.value;
+}
+
+function likePatternToRegExp(pattern: string, escapeChar?: string): RegExp {
+  let regexStr = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === undefined) {
+      continue;
+    }
+    if (escapeChar !== undefined && ch === escapeChar && i + 1 < pattern.length) {
+      const nextCh = pattern[i + 1];
+      if (nextCh !== undefined) {
+        regexStr += nextCh.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        i += 1;
+        continue;
+      }
+    }
+    if (ch === '%') {
+      regexStr += '.*';
+    } else if (ch === '_') {
+      regexStr += '.';
+    } else {
+      regexStr += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  regexStr += '$';
+  return new RegExp(regexStr, 'is');
+}
+
 function compileWhereClause(whereClause: string | undefined, cursor: ParamCursor): WherePredicate {
   if (whereClause === undefined || whereClause.trim().length === 0) {
     return () => true;
@@ -236,89 +303,204 @@ function compileWhereExpr(rawExpr: string, cursor: ParamCursor): WherePredicate 
     return (row) => compiled.every((fn) => fn(row));
   }
 
-  const isNullMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s+IS\s+NULL$/i.exec(expr);
+  const isNullMatch = /^([a-zA-Z_][a-zA-Z0-9_"]*)\s+IS\s+NULL$/i.exec(expr);
   if (isNullMatch !== null) {
-    const col = isNullMatch[1];
-    if (col !== undefined) {
+    const rawCol = isNullMatch[1];
+    if (rawCol !== undefined) {
+      const col = stripIdentifierQuotes(rawCol);
       return (row) => (row[col] ?? null) === null;
     }
   }
 
-  const isNotNullMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s+IS\s+NOT\s+NULL$/i.exec(expr);
+  const isNotNullMatch = /^([a-zA-Z_][a-zA-Z0-9_"]*)\s+IS\s+NOT\s+NULL$/i.exec(expr);
   if (isNotNullMatch !== null) {
-    const col = isNotNullMatch[1];
-    if (col !== undefined) {
+    const rawCol = isNotNullMatch[1];
+    if (rawCol !== undefined) {
+      const col = stripIdentifierQuotes(rawCol);
       return (row) => (row[col] ?? null) !== null;
     }
   }
 
-  const inMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s+IN\s*\((.+)\)$/i.exec(expr);
+  const inMatch = /^([a-zA-Z_][a-zA-Z0-9_"]*)\s+(NOT\s+)?IN\s*\(([\s\S]*)\)$/i.exec(expr);
   if (inMatch !== null) {
-    const col = inMatch[1];
-    const listStr = inMatch[2];
-    if (col !== undefined && listStr !== undefined) {
-      const items = splitTopLevelCommas(listStr).map((item) => {
-        if (item === '?') {
-          return nextParam(cursor);
-        }
-        const literal = parseLiteral(item);
-        if (!literal.ok) {
-          throw new Error(`Unsupported IN value: ${item}`);
-        }
-        return literal.value;
-      });
+    const rawCol = inMatch[1];
+    const isNegated = inMatch[2] !== undefined;
+    const listStr = inMatch[3];
+    if (rawCol !== undefined && listStr !== undefined) {
+      const col = stripIdentifierQuotes(rawCol);
+      const trimmedList = listStr.trim();
+      const items =
+        trimmedList.length === 0
+          ? []
+          : splitTopLevelCommas(trimmedList).map((item) => {
+              if (item === '?') {
+                return nextParam(cursor);
+              }
+              const literal = parseLiteral(item);
+              if (!literal.ok) {
+                throw new Error(`Unsupported IN value: ${item}`);
+              }
+              return literal.value;
+            });
       return (row) => {
         const value = row[col] ?? null;
+        if (value === null) {
+          return false;
+        }
+        if (isNegated) {
+          if (items.some((candidate) => candidate === null)) {
+            return false;
+          }
+          return !items.some((candidate) => candidate === value);
+        }
         return items.some((candidate) => candidate === value);
       };
     }
   }
 
-  const compMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*(=|!=|<>|<=|>=|<|>)\s*(.+)$/i.exec(expr);
+  const likeMatch =
+    /^([a-zA-Z_][a-zA-Z0-9_"]*|LOWER\s*\(\s*[a-zA-Z_][a-zA-Z0-9_"]*\s*\))\s+(NOT\s+)?LIKE\s+(\?|'(?:''|[^'])*'|LOWER\s*\(\s*(?:\?|'(?:''|[^'])*')\s*\))(?:\s+ESCAPE\s+(\?|'(?:''|[^'])*'))?$/i.exec(
+      expr,
+    );
+  if (likeMatch !== null) {
+    const lhsRaw = likeMatch[1];
+    const isNegated = likeMatch[2] !== undefined;
+    const rhsRaw = likeMatch[3];
+    const escapeRaw = likeMatch[4];
+    if (lhsRaw !== undefined && rhsRaw !== undefined) {
+      const lhsEval = resolveWhereLhs(lhsRaw);
+      if (lhsEval !== null) {
+        const target = resolveWhereOperand(rhsRaw, cursor);
+        const escapeValue =
+          escapeRaw !== undefined ? resolveWhereOperand(escapeRaw, cursor) : null;
+        const escapeChar =
+          typeof escapeValue === 'string' && escapeValue.length > 0
+            ? escapeValue[0]
+            : undefined;
+        const regex =
+          typeof target === 'string' ? likePatternToRegExp(target, escapeChar) : null;
+        return (row) => {
+          const lhs = lhsEval(row);
+          if (lhs === null || regex === null) {
+            return false;
+          }
+          const matched = regex.test(String(lhs));
+          return isNegated ? !matched : matched;
+        };
+      }
+    }
+  }
+
+  const compMatch =
+    /^([a-zA-Z_][a-zA-Z0-9_"]*|LOWER\s*\(\s*[a-zA-Z_][a-zA-Z0-9_"]*\s*\))\s*(=|!=|<>|<=|>=|<|>)\s*(.+)$/i.exec(
+      expr,
+    );
   if (compMatch !== null) {
-    const col = compMatch[1];
+    const lhsRaw = compMatch[1];
     const op = compMatch[2];
     const rhsRaw = compMatch[3];
-    if (col !== undefined && op !== undefined && rhsRaw !== undefined) {
-      const rhsTrimmed = rhsRaw.trim();
-      let target: SqlValue;
-      if (rhsTrimmed === '?') {
-        target = nextParam(cursor);
-      } else {
-        const literal = parseLiteral(rhsTrimmed);
-        if (!literal.ok) {
-          throw new Error(`Unsupported WHERE operand: ${rhsTrimmed}`);
-        }
-        target = literal.value;
-      }
+    if (lhsRaw !== undefined && op !== undefined && rhsRaw !== undefined) {
+      const lhsEval = resolveWhereLhs(lhsRaw);
+      if (lhsEval !== null) {
+        const target = resolveWhereOperand(rhsRaw, cursor);
 
-      return (row) => {
-        const lhs = row[col] ?? null;
-        if (lhs === null || target === null) {
-          return false;
-        }
-        switch (op) {
-          case '=':
-            return lhs === target;
-          case '!=':
-          case '<>':
-            return lhs !== target;
-          case '<':
-            return lhs < target;
-          case '<=':
-            return lhs <= target;
-          case '>':
-            return lhs > target;
-          case '>=':
-            return lhs >= target;
-          default:
+        return (row) => {
+          const lhs = lhsEval(row);
+          if (lhs === null || target === null) {
             return false;
-        }
-      };
+          }
+          switch (op) {
+            case '=':
+              return lhs === target;
+            case '!=':
+            case '<>':
+              return lhs !== target;
+            case '<':
+              return lhs < target;
+            case '<=':
+              return lhs <= target;
+            case '>':
+              return lhs > target;
+            case '>=':
+              return lhs >= target;
+            default:
+              return false;
+          }
+        };
+      }
     }
   }
 
   throw new Error(`Unsupported WHERE expression: ${expr}`);
+}
+
+interface OrderSpec {
+  readonly evaluate: (row: MemoryRow) => SqlValue;
+  readonly collateNocase: boolean;
+  readonly dir: 1 | -1;
+}
+
+function parseOrderSpec(spec: string): OrderSpec {
+  let rest = spec.trim();
+  let dir: 1 | -1 = 1;
+  const dirMatch = /\s+(ASC|DESC)$/i.exec(rest);
+  if (dirMatch !== null && dirMatch[1] !== undefined) {
+    dir = dirMatch[1].toUpperCase() === 'DESC' ? -1 : 1;
+    rest = rest.slice(0, dirMatch.index).trim();
+  }
+
+  let collateNocase = false;
+  const collateMatch = /\s+COLLATE\s+(NOCASE|BINARY)$/i.exec(rest);
+  if (collateMatch !== null && collateMatch[1] !== undefined) {
+    collateNocase = collateMatch[1].toUpperCase() === 'NOCASE';
+    rest = rest.slice(0, collateMatch.index).trim();
+  }
+
+  const coalesceMatch = /^COALESCE\s*\(([\s\S]+)\)$/i.exec(rest);
+  if (coalesceMatch !== null && coalesceMatch[1] !== undefined) {
+    const argTokens = splitTopLevelCommas(coalesceMatch[1]);
+    const argEvaluators = argTokens.map((token) => {
+      const literal = parseLiteral(token);
+      if (literal.ok) {
+        return (): SqlValue => literal.value;
+      }
+      const colName = stripIdentifierQuotes(token);
+      return (row: MemoryRow): SqlValue => row[colName] ?? null;
+    });
+    return {
+      collateNocase,
+      dir,
+      evaluate: (row: MemoryRow): SqlValue => {
+        for (const evalArg of argEvaluators) {
+          const val = evalArg(row);
+          if (val !== null) {
+            return val;
+          }
+        }
+        return null;
+      },
+    };
+  }
+
+  const lowerMatch = /^LOWER\s*\(\s*([a-zA-Z_][a-zA-Z0-9_"]*)\s*\)$/i.exec(rest);
+  if (lowerMatch !== null && lowerMatch[1] !== undefined) {
+    const colName = stripIdentifierQuotes(lowerMatch[1]);
+    return {
+      collateNocase,
+      dir,
+      evaluate: (row: MemoryRow): SqlValue => {
+        const value = row[colName] ?? null;
+        return typeof value === 'string' ? value.toLowerCase() : value;
+      },
+    };
+  }
+
+  const colName = stripIdentifierQuotes(rest);
+  return {
+    collateNocase,
+    dir,
+    evaluate: (row: MemoryRow): SqlValue => row[colName] ?? null,
+  };
 }
 
 function compareSqlValues(left: SqlValue, right: SqlValue): number {
@@ -358,6 +540,9 @@ function cloneTablesMap(tables: Map<string, MemoryTable>): Map<string, MemoryTab
 export class MemorySqliteDriver implements SqliteDriver {
   private tables: Map<string, MemoryTable>;
   private closed = false;
+  private locked = false;
+  private readonly pendingQueue: Array<() => void> = [];
+  private legacyReentrantDepth = 0;
 
   constructor(initialTables?: Map<string, MemoryTable>) {
     this.tables = initialTables !== undefined ? cloneTablesMap(initialTables) : new Map();
@@ -386,7 +571,26 @@ export class MemorySqliteDriver implements SqliteDriver {
     return JSON.stringify({ tables: record });
   }
 
-  async exec(sql: string): Promise<void> {
+  private async waitForTurn(): Promise<() => void> {
+    await new Promise<void>((resolve) => {
+      this.pendingQueue.push(resolve);
+    });
+    this.locked = true;
+    return () => {
+      this.releaseLock();
+    };
+  }
+
+  private releaseLock(): void {
+    const next = this.pendingQueue.shift();
+    if (next !== undefined) {
+      next();
+    } else {
+      this.locked = false;
+    }
+  }
+
+  private rawExec(sql: string): void {
     this.assertOpen();
     const statements = splitStatements(sql);
     for (const statement of statements) {
@@ -394,37 +598,147 @@ export class MemorySqliteDriver implements SqliteDriver {
     }
   }
 
-  async run(sql: string, params: readonly SqlValue[] = []): Promise<SqliteRunResult> {
+  private rawRun(sql: string, params: readonly SqlValue[] = []): SqliteRunResult {
     this.assertOpen();
     const trimmed = sql.trim().replace(/;$/, '');
     return this.executeStatement(trimmed, params);
   }
 
-  async getFirst(sql: string, params: readonly SqlValue[] = []): Promise<unknown | null> {
+  private rawGetFirst(sql: string, params: readonly SqlValue[] = []): unknown | null {
     this.assertOpen();
     const rows = this.executeSelect(sql.trim().replace(/;$/, ''), params);
     const first = rows[0];
     return first === undefined ? null : first;
   }
 
-  async getAll(sql: string, params: readonly SqlValue[] = []): Promise<readonly unknown[]> {
+  private rawGetAll(sql: string, params: readonly SqlValue[] = []): readonly unknown[] {
     this.assertOpen();
     return this.executeSelect(sql.trim().replace(/;$/, ''), params);
   }
 
-  async withTransaction<T>(task: () => Promise<T>): Promise<T> {
-    this.assertOpen();
-    const backup = cloneTablesMap(this.tables);
+  private createTransactionExecutor(): SqliteDriver {
+    const tx: SqliteDriver = {
+      exec: async (sql: string): Promise<void> => {
+        this.rawExec(sql);
+      },
+      run: async (sql: string, params: readonly SqlValue[] = []): Promise<SqliteRunResult> => {
+        return this.rawRun(sql, params);
+      },
+      getFirst: async (sql: string, params: readonly SqlValue[] = []): Promise<unknown | null> => {
+        return this.rawGetFirst(sql, params);
+      },
+      getAll: async (
+        sql: string,
+        params: readonly SqlValue[] = [],
+      ): Promise<readonly unknown[]> => {
+        return this.rawGetAll(sql, params);
+      },
+      withTransaction: async <T>(subTask: (innerTx: SqliteDriver) => Promise<T>): Promise<T> => {
+        this.assertOpen();
+        const nestedBackup = cloneTablesMap(this.tables);
+        try {
+          return await subTask(tx);
+        } catch (error) {
+          this.tables = nestedBackup;
+          throw error;
+        }
+      },
+      close: async (): Promise<void> => {
+        throw new Error('SQLITE_MISUSE: Cannot close database inside an active transaction');
+      },
+    };
+    return tx;
+  }
+
+  async exec(sql: string): Promise<void> {
+    if (this.legacyReentrantDepth > 0 || (!this.locked && this.pendingQueue.length === 0)) {
+      this.rawExec(sql);
+      return;
+    }
+    const release = await this.waitForTurn();
     try {
-      return await task();
-    } catch (error) {
-      this.tables = backup;
-      throw error;
+      this.rawExec(sql);
+    } finally {
+      release();
+    }
+  }
+
+  async run(sql: string, params: readonly SqlValue[] = []): Promise<SqliteRunResult> {
+    if (this.legacyReentrantDepth > 0 || (!this.locked && this.pendingQueue.length === 0)) {
+      return this.rawRun(sql, params);
+    }
+    const release = await this.waitForTurn();
+    try {
+      return this.rawRun(sql, params);
+    } finally {
+      release();
+    }
+  }
+
+  async getFirst(sql: string, params: readonly SqlValue[] = []): Promise<unknown | null> {
+    if (this.legacyReentrantDepth > 0 || (!this.locked && this.pendingQueue.length === 0)) {
+      return this.rawGetFirst(sql, params);
+    }
+    const release = await this.waitForTurn();
+    try {
+      return this.rawGetFirst(sql, params);
+    } finally {
+      release();
+    }
+  }
+
+  async getAll(sql: string, params: readonly SqlValue[] = []): Promise<readonly unknown[]> {
+    if (this.legacyReentrantDepth > 0 || (!this.locked && this.pendingQueue.length === 0)) {
+      return this.rawGetAll(sql, params);
+    }
+    const release = await this.waitForTurn();
+    try {
+      return this.rawGetAll(sql, params);
+    } finally {
+      release();
+    }
+  }
+
+  async withTransaction<T>(task: (tx: SqliteDriver) => Promise<T>): Promise<T> {
+    const isLegacyReentrant = task.length === 0;
+    if (this.locked || this.pendingQueue.length > 0) {
+      await this.waitForTurn();
+    } else {
+      this.locked = true;
+    }
+    try {
+      this.assertOpen();
+      const backup = cloneTablesMap(this.tables);
+      const tx = this.createTransactionExecutor();
+      if (isLegacyReentrant) {
+        this.legacyReentrantDepth += 1;
+      }
+      try {
+        return await task(tx);
+      } catch (error) {
+        this.tables = backup;
+        throw error;
+      } finally {
+        if (isLegacyReentrant) {
+          this.legacyReentrantDepth -= 1;
+        }
+      }
+    } finally {
+      this.releaseLock();
     }
   }
 
   async close(): Promise<void> {
-    this.closed = true;
+    if (this.legacyReentrantDepth > 0 || (!this.locked && this.pendingQueue.length === 0)) {
+      this.closed = true;
+      return;
+    }
+    const release = await this.waitForTurn();
+    try {
+      this.closed = true;
+    } finally {
+      release();
+    }
   }
 
   private assertOpen(): void {
@@ -449,6 +763,10 @@ export class MemorySqliteDriver implements SqliteDriver {
     }
     if (upper.startsWith('CREATE TABLE')) {
       this.executeCreateTable(statement);
+      return { changes: 0, lastInsertRowId: 0 };
+    }
+    if (upper.startsWith('ALTER TABLE')) {
+      this.executeAlterTable(statement);
       return { changes: 0, lastInsertRowId: 0 };
     }
     if (upper.startsWith('CREATE INDEX') || upper.startsWith('CREATE UNIQUE INDEX')) {
@@ -546,6 +864,69 @@ export class MemorySqliteDriver implements SqliteDriver {
       nextRowId: 1,
       rows: [],
     });
+  }
+
+  private executeAlterTable(statement: string): void {
+    const match =
+      /^ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_"]*)\s+ADD\s+(?:COLUMN\s+)?([\s\S]+)$/i.exec(
+        statement.trim(),
+      );
+    if (match === null) {
+      throw new Error(`Invalid ALTER TABLE syntax: ${statement}`);
+    }
+    const rawTable = match[1];
+    const colDefRaw = match[2];
+    if (rawTable === undefined || colDefRaw === undefined) {
+      throw new Error(`Invalid ALTER TABLE syntax: ${statement}`);
+    }
+    const table = this.getTableOrThrow(rawTable);
+    const tokens = colDefRaw.trim().split(/\s+/);
+    const colNameRaw = tokens[0];
+    if (colNameRaw === undefined) {
+      throw new Error(`Invalid ALTER TABLE column definition: ${statement}`);
+    }
+    const colName = stripIdentifierQuotes(colNameRaw);
+    const defaultMatch = /\bDEFAULT\s+('(?:''|[^'])*'|-?\d+(?:\.\d+)?|NULL)\b/i.exec(colDefRaw);
+    let defaultValue: SqlValue = null;
+    if (defaultMatch !== null && defaultMatch[1] !== undefined) {
+      const parsedDefault = parseLiteral(defaultMatch[1]);
+      if (parsedDefault.ok) {
+        defaultValue = parsedDefault.value;
+      }
+    }
+
+    const existingCol = table.columns.find((col) => col.name === colName);
+    if (existingCol !== undefined) {
+      for (const row of table.rows) {
+        if (row[colName] === undefined) {
+          row[colName] = defaultValue;
+        }
+      }
+      return;
+    }
+
+    const upperDef = colDefRaw.toUpperCase();
+    const primaryKey = upperDef.includes('PRIMARY KEY');
+    const autoIncrement = upperDef.includes('AUTOINCREMENT');
+    const notNull = upperDef.includes('NOT NULL') || primaryKey;
+    const unique = upperDef.includes('UNIQUE') || primaryKey;
+
+    table.columns.push({
+      name: colName,
+      notNull,
+      primaryKey,
+      autoIncrement,
+      unique,
+    });
+    if (unique) {
+      table.uniqueConstraints.push([colName]);
+    }
+
+    for (const row of table.rows) {
+      if (row[colName] === undefined) {
+        row[colName] = defaultValue;
+      }
+    }
   }
 
   private executeCreateIndex(statement: string): void {
@@ -825,10 +1206,22 @@ export class MemorySqliteDriver implements SqliteDriver {
       }
 
       const literal = parseLiteral(rhs);
-      if (!literal.ok) {
-        throw new Error(`Unsupported SET expression: ${rhs}`);
+      if (literal.ok) {
+        return { col, evaluate: () => literal.value };
       }
-      return { col, evaluate: () => literal.value };
+
+      const colRefMatch = /^([a-zA-Z_][a-zA-Z0-9_"]*)$/.exec(rhs);
+      if (colRefMatch !== null && colRefMatch[1] !== undefined) {
+        const refCol = stripIdentifierQuotes(colRefMatch[1]);
+        if (table.columns.some((tableCol) => tableCol.name === refCol)) {
+          return {
+            col,
+            evaluate: (row: MemoryRow): SqlValue => row[refCol] ?? null,
+          };
+        }
+      }
+
+      throw new Error(`Unsupported SET expression: ${rhs}`);
     });
 
     const predicate = compileWhereClause(whereClause, cursor);
@@ -881,7 +1274,7 @@ export class MemorySqliteDriver implements SqliteDriver {
 
   private executeSelect(statement: string, params: readonly SqlValue[]): MemoryRow[] {
     const match =
-      /^SELECT\s+([\s\S]+?)\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_"]*)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(\d+|\?))?$/i.exec(
+      /^SELECT\s+([\s\S]+?)\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_"]*)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(-?\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i.exec(
         statement.trim(),
       );
     if (match === null) {
@@ -893,6 +1286,7 @@ export class MemorySqliteDriver implements SqliteDriver {
     const whereClause = match[3];
     const orderByClause = match[4];
     const limitRaw = match[5];
+    const offsetRaw = match[6];
 
     if (selectColsRaw === undefined || rawTable === undefined) {
       throw new Error(`Invalid SELECT syntax: ${statement}`);
@@ -905,15 +1299,20 @@ export class MemorySqliteDriver implements SqliteDriver {
     let matched = table.rows.filter((row) => predicate(row)).map((row) => ({ ...row }));
 
     if (orderByClause !== undefined && orderByClause.trim().length > 0) {
-      const orderSpecs = splitTopLevelCommas(orderByClause).map((spec) => {
-        const tokens = spec.trim().split(/\s+/);
-        const col = stripIdentifierQuotes(tokens[0] ?? '');
-        const dir = (tokens[1] ?? 'ASC').toUpperCase() === 'DESC' ? -1 : 1;
-        return { col, dir };
-      });
+      const orderSpecs = splitTopLevelCommas(orderByClause).map((spec) => parseOrderSpec(spec));
       matched.sort((left, right) => {
         for (const spec of orderSpecs) {
-          const cmp = compareSqlValues(left[spec.col] ?? null, right[spec.col] ?? null);
+          const leftRaw = spec.evaluate(left);
+          const rightRaw = spec.evaluate(right);
+          const leftVal =
+            spec.collateNocase && typeof leftRaw === 'string'
+              ? leftRaw.toLowerCase()
+              : leftRaw;
+          const rightVal =
+            spec.collateNocase && typeof rightRaw === 'string'
+              ? rightRaw.toLowerCase()
+              : rightRaw;
+          const cmp = compareSqlValues(leftVal, rightVal);
           if (cmp !== 0) {
             return cmp * spec.dir;
           }
@@ -924,7 +1323,18 @@ export class MemorySqliteDriver implements SqliteDriver {
 
     if (limitRaw !== undefined) {
       const limit = limitRaw === '?' ? Number(nextParam(cursor) ?? 0) : Number(limitRaw);
-      matched = matched.slice(0, Math.max(0, limit));
+      const offset =
+        offsetRaw !== undefined
+          ? offsetRaw === '?'
+            ? Number(nextParam(cursor) ?? 0)
+            : Number(offsetRaw)
+          : 0;
+      const safeOffset = Math.max(0, offset);
+      if (limit < 0) {
+        matched = matched.slice(safeOffset);
+      } else {
+        matched = matched.slice(safeOffset, safeOffset + Math.max(0, limit));
+      }
     }
 
     const trimmedSelect = selectColsRaw.trim();

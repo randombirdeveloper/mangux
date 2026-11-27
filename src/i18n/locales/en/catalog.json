@@ -2,10 +2,38 @@
   "home": {
     "featuredTitle": "Featured",
     "continueTracking": "Continue tracking",
+    "continueMarkEpisode": "Mark S{{season}} E{{episode}}",
+    "continueMarkEpisodeNoSeason": "Mark Ep. {{episode}}",
+    "continueMarkChapter": "Mark Ch. {{chapter}}",
+    "continueMarkWatched": "Mark watched",
+    "continueOpenEditor": "Edit progress",
+    "progressMarkedToast": "{{title}} · {{action}} saved",
+    "progressUndoneToast": "Progress undone",
+    "serviceUnavailableTitle": "Catalog temporarily unavailable",
+    "serviceUnavailableBody": "Your local tracking list remains available offline.",
     "trending": "Trending",
     "popular": "Popular",
+    "topRated": "Top rated",
+    "newReleases": "New releases",
     "categoryShelf": "{{category}} picks",
-    "prototypeBanner": "Local prototype catalog is active. Displayed titles are fictional sample entries."
+    "prototypeBanner": "Local prototype catalog is active. Displayed titles are fictional sample entries.",
+    "featuredBadge": "Featured",
+    "inspectAction": "Inspect title",
+    "exploreCatalogAction": "Explore catalog",
+    "categoryBrowseLabel": "Browse by category",
+    "startTrackingTitle": "Start your tracker",
+    "startTrackingDiscoverTitle": "Explore catalog",
+    "startTrackingDiscoverBody": "Filter by category, genre, and year.",
+    "startTrackingSearchTitle": "Find a title",
+    "startTrackingSearchBody": "Search by name or add any title manually.",
+    "startTrackingLibraryTitle": "Your lists & tiers",
+    "startTrackingLibraryBody": "Track episodes, chapters, and custom lists offline.",
+    "browseMoreShelf": "Explore more",
+    "browseMoreShelfA11y": "Explore more in {{shelf}}",
+    "scrollShelfPrevA11y": "Scroll {{shelf}} left",
+    "scrollShelfNextA11y": "Scroll {{shelf}} right",
+    "listLink": "Lists",
+    "catalogFootnote": "Titles in the prototype catalog are fictional."
   },
   "discover": {
     "title": "Discover",
@@ -26,7 +54,10 @@
     },
     "emptyTitle": "No titles match these filters",
     "emptyDescription": "Try clearing your filters or add a title manually.",
-    "loadMore": "Load more"
+    "loadMore": "Load more",
+    "subtitle": "The full catalog, from movies to manhwa.",
+    "popularWorks": "Popular titles",
+    "applyFilters": "Apply filters"
   },
   "detail": {
     "overview": "Overview",
@@ -48,7 +79,17 @@
     "runtimeLabel": "Runtime",
     "originLabel": "Origin",
     "statusLabel": "Release status",
-    "providerLabel": "Source"
+    "releaseStatusLine": "Release: {{status}}",
+    "trackingStatusLine": "Tracking: {{status}}",
+    "providerLabel": "Source",
+    "screenLabel": "Title details",
+    "spoilerDetails": "Spoiler details",
+    "sourceSection": "Source",
+    "addToListTitle": "Add to tracking list",
+    "addToListSubtitle": "Save your status and progress.",
+    "perEpisode": "{{minutes}} min / ep",
+    "markUpToHere": "Mark up to here",
+    "markUpToHereA11y": "Mark all up to {{unit}}"
   },
   "card": {
     "posterFallbackA11y": "No cover image available for {{title}}",
@@ -59,6 +100,9 @@
   },
   "carousel": {
     "regionLabel": "Featured media carousel",
-    "itemPosition": "{{title}}, {{index}} of {{total}}"
+    "itemPosition": "{{title}}, {{index}} of {{total}}",
+    "prevSlideA11y": "Previous featured title",
+    "nextSlideA11y": "Next featured title",
+    "goToSlideA11y": "Go to featured title {{index}} of {{total}}"
   }
 }

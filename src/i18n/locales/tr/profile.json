@@ -1,9 +1,23 @@
 {
   "title": "Profil",
+  "publicViewButton": "Açık görünüm",
+  "summarySection": "Özet",
+  "editLink": "Düzenle",
+  "tierListsSection": "Tier listeler",
   "guest": {
     "heading": "Misafir profili",
+    "title": "Misafir profili",
     "description": "İlerleme özetin bu cihazda hesaplanıyor. Bulut senkronizasyonu ve paylaşılabilir profil için hesap aç.",
-    "signInCta": "Giriş yap veya hesap oluştur"
+    "signInCta": "Giriş yap veya hesap oluştur",
+    "cta": "Giriş yap veya hesap oluştur",
+    "localSummary": "Yerel özet",
+    "showcaseLocked": "Hesap açtığında favorilerini profilinde sergileyebilirsin."
+  },
+  "editor": {
+    "photoTitle": "Profil fotoğrafı",
+    "visibilityLabel": "Görünürlük",
+    "showcaseHeading": "Vitrinde gösterilenler",
+    "saveChanges": "Değişiklikleri kaydet"
   },
   "edit": {
     "title": "Profili düzenle",
@@ -47,6 +61,8 @@
     "openInApp": "Mangux uygulamasında aç",
     "updatedAt": "Son güncelleme: {{date}}"
   },
+  "previewNotice": "Ziyaretçiler profilinizi tam olarak bu şekilde görür.",
+  "retryLoad": "Tekrar dene",
   "validation": {
     "displayNameRequired": "Görünen ad gerekli.",
     "handleRequired": "Kullanıcı adı gerekli.",

@@ -96,24 +96,31 @@ import {
 } from '@/features/auth';
 import {
   PrototypeCatalogRepository,
+  catalogFreshnessSchema,
+  createRemoteCatalogRepository,
   type CatalogPageResponse,
   type CatalogRepository,
   type SearchRequest,
 } from '@/features/catalog';
 import {
   GUEST_SCOPE_ID,
+  LibrarySyncOrchestrator,
   SqliteLibraryRepository,
+  SupabaseLibraryPullAdapter,
   createUserScopeId,
   detectEntryConflicts,
   executeGuestMerge,
   flushOutbox,
   previewGuestMerge,
+  pullAccountSnapshot,
   type GuestMergeCommitPayload,
   type GuestMergeCommitResult,
   type GuestMergeRemoteAdapter,
   type OutboxItem,
   type OutboxPushResult,
   type OutboxSyncAdapter,
+  type SupabaseLibraryPullClient,
+  type SupabasePullQuery,
   type TrackableMediaSnapshot,
 } from '@/features/library';
 import {
@@ -123,8 +130,10 @@ import {
 import { SearchController } from '@/features/search';
 import {
   ACCOUNT_DELETION_CONFIRMATION_WORD,
+  SupabaseAccountDataRemoteAdapter,
   buildAccountDataExport,
   executeAccountDeletion,
+  type AccountDataRpcClient,
 } from '@/features/settings';
 import { calculateUserStats } from '@/features/stats';
 import { createAppQueryClient } from '@/lib/query';
@@ -136,12 +145,14 @@ import {
 } from '@/lib/supabase/session-storage';
 import {
   createAppError,
+  type MediaSeason,
   type MediaUnit,
   type UnitProgressRecord,
   type UserMediaEntry,
 } from '@/types';
 import {
   DEFAULT_PROVIDER_POLICIES,
+  type CanonicalMediaDetail,
   type CanonicalMediaItem,
   type ProviderPolicy,
   type ProviderPort,
@@ -150,6 +161,7 @@ import {
   handleCatalogRequest,
   type CatalogIndexRepository,
 } from '../../supabase/functions/catalog-api/handler';
+import { createCatalogApiFetchHandler } from '../../supabase/functions/catalog-api/index';
 import {
   runCatalogWorkerJob,
   type CatalogWorkerStore,
@@ -159,6 +171,7 @@ import {
   sanitizePublicProfile as sanitizeEdgePublicProfile,
   type PublicProfileLookupPort,
 } from '../../supabase/functions/public-profile/handler';
+import { createPublicProfileFetchHandler } from '../../supabase/functions/public-profile/index';
 
 function createMemorySecureStoreDriver(): {
   readonly driver: SecureStoreDriver;
@@ -237,6 +250,8 @@ function createCanonicalMovieItem(id: string, externalId: string, title: string)
     externalIds: [{ namespace: 'tmdb', value: externalId }],
     provider: 'tmdb',
     providerExternalId: externalId,
+    isPrototype: false,
+    isManual: false,
     policyVersion: 1,
     expiresAt: null,
     attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.',
@@ -247,7 +262,7 @@ function createCanonicalMovieItem(id: string, externalId: string, title: string)
 const catalogSearchJsonSchema = z.object({
   items: z.array(z.object({ id: z.string() })),
   partial: z.boolean(),
-  freshness: z.string(),
+  freshness: catalogFreshnessSchema,
 });
 
 const publicProfileJsonSchema = z.object({
@@ -278,7 +293,7 @@ const publicProfileJsonSchema = z.object({
   updatedAt: z.string(),
 });
 
-describe('Mangux End-to-End Acceptance Suite (10 Scenarios)', () => {
+describe('Mangux End-to-End Acceptance Suite (14 Scenarios)', () => {
   beforeEach(() => {
     useAuthStore.getState().resetAuthStore();
   });
@@ -1365,10 +1380,13 @@ describe('Mangux End-to-End Acceptance Suite (10 Scenarios)', () => {
         authoritativeServerUnits,
       );
       expect(preCheck.hasConflicts).toBe(true);
-      expect(preCheck.conflicts).toHaveLength(1);
+      expect(preCheck.conflicts).toHaveLength(2);
       expect(preCheck.conflicts[0]?.field).toBe('score');
       expect(preCheck.conflicts[0]?.localValue).toBe(90);
       expect(preCheck.conflicts[0]?.serverValue).toBe(80);
+      expect(preCheck.conflicts[1]?.field).toBe('episodeProgress');
+      expect(preCheck.conflicts[1]?.localValue).toEqual({ seasonNumber: 1, episodeNumber: 4 });
+      expect(preCheck.conflicts[1]?.serverValue).toEqual({ seasonNumber: 1, episodeNumber: 2 });
       expect(preCheck.mergedUnits.map((u) => u.unitId)).toEqual([
         'proto-series-galata-s1e1',
         'proto-series-galata-s1e2',
@@ -1399,6 +1417,12 @@ describe('Mangux End-to-End Acceptance Suite (10 Scenarios)', () => {
         serverValue: 80,
         serverRevision: 4,
       },
+      {
+        field: 'episodeProgress',
+        localValue: { seasonNumber: 1, episodeNumber: 4 },
+        serverValue: { seasonNumber: 1, episodeNumber: 2 },
+        serverRevision: 4,
+      },
     ]);
 
     const resolved = await deviceBRepo.resolveEntryConflict(
@@ -1407,6 +1431,7 @@ describe('Mangux End-to-End Acceptance Suite (10 Scenarios)', () => {
       'keepServer',
     );
     expect(resolved.score).toBe(80);
+    expect(resolved.episodeProgress).toEqual({ seasonNumber: 1, episodeNumber: 2 });
     expect(resolved.syncState).toBe('synced');
     expect(await deviceBRepo.getEntryConflict(scopeId, mediaSnapshot.mediaId)).toBeNull();
 
@@ -2110,5 +2135,965 @@ describe('Mangux End-to-End Acceptance Suite (10 Scenarios)', () => {
     expect(await authRepo.getCurrentSession()).toBeNull();
     expect(secureStore.disk.size).toBe(0);
     expect(useAuthStore.getState().status).toBe('guest');
+  });
+
+  test('Scenario 11: Paginated consistent pull over 1,050 rows preserves local pending +1 and isolates other accounts', async () => {
+    const accountScope = createUserScopeId('acc-11');
+    const otherScope = createUserScopeId('acc-11-other');
+    const driver = new MemorySqliteDriver();
+    const libraryRepo = new SqliteLibraryRepository(driver, {
+      now: () => '2026-11-26T17:00:00.000Z',
+    });
+    await libraryRepo.initialize();
+
+    await libraryRepo.addOrGetEntry({
+      scopeId: otherScope,
+      media: {
+        mediaId: 'other-account-movie',
+        mediaKind: 'movie',
+        trackingFormat: 'movie',
+        title: 'Other Account Isolated Movie',
+        posterUrl: null,
+        totalUnits: 1,
+        releaseStatus: 'completed',
+        runtimeMinutes: 90,
+        isManual: false,
+      },
+    });
+
+    await libraryRepo.addOrGetEntry({
+      scopeId: accountScope,
+      actionId: 'pending-local-add-series',
+      media: {
+        mediaId: 'local-pending-series',
+        mediaKind: 'series',
+        trackingFormat: 'episode',
+        title: 'Local Pending Series',
+        posterUrl: null,
+        totalUnits: 12,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: 24,
+        isManual: false,
+      },
+    });
+    const pendingUnit: MediaUnit = {
+      id: 'local-pending-series-s1e1',
+      mediaId: 'local-pending-series',
+      seasonId: 's1',
+      unitType: 'episode',
+      providerUnitId: null,
+      numberLabel: 'S1E1',
+      sortKey: 1,
+      title: 'Ep 1',
+      overview: null,
+      runtimeMinutes: 24,
+      runtimeIsEstimate: false,
+      isSpecial: false,
+      isReleased: true,
+      releaseDate: '2026-01-01',
+    };
+    await libraryRepo.incrementProgress({
+      scopeId: accountScope,
+      actionId: 'pending-local-inc-ep1',
+      mediaId: 'local-pending-series',
+      units: [pendingUnit],
+    });
+
+    const remoteMediaRows = Array.from({ length: 1055 }, (_, index) => {
+      const num = String(index + 1).padStart(4, '0');
+      return {
+        id: `um-row-${num}`,
+        media_id: `remote-media-${num}`,
+        media_kind: index % 2 === 0 ? 'movie' : 'anime',
+        tracking_format: index % 2 === 0 ? 'movie' : 'episode',
+        status: 'inProgress',
+        score: 80,
+        is_favorite: index % 10 === 0,
+        private_note: null,
+        show_in_showcase: false,
+        active_run_id: 'run-1',
+        run_count: 1,
+        chapter_progress_mode: 'units',
+        chapter_counter: 0,
+        chapter_last_label: null,
+        volume_count: 0,
+        is_manual: false,
+        snapshot_title: `Remote Title ${num}`,
+        snapshot_poster_url: null,
+        revision: 1,
+        updated_at: '2026-11-26T16:50:00.000Z',
+      };
+    });
+
+    const remoteUnitRows = Array.from({ length: 1055 }, (_, index) => {
+      const num = String(index + 1).padStart(4, '0');
+      return {
+        id: `up-row-${num}`,
+        media_id: `remote-media-${num}`,
+        unit_id: `remote-unit-${num}`,
+        run_id: 'run-1',
+        unit_type: index % 2 === 0 ? 'movie' : 'episode',
+        runtime_minutes: 24,
+        runtime_is_estimate: false,
+        completed_at: '2026-11-26T16:50:00.000Z',
+        undone_at: null,
+        last_action_id: `act-remote-${num}`,
+      };
+    });
+
+    let metaCallCount = 0;
+    const makePullQuery = (rows: readonly unknown[]): SupabasePullQuery => {
+      let rangeStart = 0;
+      let rangeEnd = rows.length - 1;
+      const query: SupabasePullQuery = {
+        eq: () => query,
+        order: () => query,
+        range: (from, to) => {
+          rangeStart = from;
+          rangeEnd = to;
+          return query;
+        },
+        then: (onfulfilled, onrejected) =>
+          Promise.resolve({
+            data: rows.slice(rangeStart, rangeEnd + 1),
+            error: null,
+          }).then(onfulfilled, onrejected),
+      };
+      return query;
+    };
+
+    const pullClient: SupabaseLibraryPullClient = {
+      rpc: () => {
+        metaCallCount += 1;
+        const maxRevision = metaCallCount === 1 ? 1054 : 1055;
+        return Promise.resolve({
+          data: {
+            isDeleted: false,
+            serverEpoch: 1,
+            maxRevision,
+            entryCount: remoteMediaRows.length,
+            unitProgressCount: remoteUnitRows.length,
+          },
+          error: null,
+        });
+      },
+      from: (relation) => ({
+        select: () => {
+          if (relation === 'user_media') {
+            return makePullQuery(remoteMediaRows);
+          }
+          if (relation === 'user_unit_progress') {
+            return makePullQuery(remoteUnitRows);
+          }
+          return makePullQuery([]);
+        },
+      }),
+    };
+
+    const pullAdapter = new SupabaseLibraryPullAdapter(pullClient, {
+      pageSize: 500,
+      maxConsistencyAttempts: 3,
+    });
+    const pullOutcome = await pullAccountSnapshot(libraryRepo, accountScope, pullAdapter);
+    expect(pullOutcome.status).toBe('applied');
+    expect(metaCallCount).toBe(4);
+    if (pullOutcome.status === 'applied') {
+      expect(pullOutcome.appliedEntryCount).toBe(1055);
+      expect(pullOutcome.appliedUnitCount).toBe(1055);
+    }
+
+    const allAccountEntries = await libraryRepo.listEntries(accountScope);
+    expect(allAccountEntries).toHaveLength(1056);
+
+    const preservedPending = await libraryRepo.getEntry(accountScope, 'local-pending-series');
+    expect(preservedPending?.syncState).toBe('pending');
+    const pendingUnits = await libraryRepo.listUnitProgress(accountScope, 'local-pending-series');
+    expect(pendingUnits).toHaveLength(1);
+    expect(await libraryRepo.listOutbox(accountScope, 'pending')).toHaveLength(2);
+
+    const isolatedOtherEntries = await libraryRepo.listEntries(otherScope);
+    expect(isolatedOtherEntries).toHaveLength(1);
+    expect(isolatedOtherEntries[0]?.mediaId).toBe('other-account-movie');
+  });
+
+  test('Scenario 12: Real Edge catalog-api/index.ts and public-profile/index.ts pass RemoteCatalogRepository Zod validation and misconfig guards', async () => {
+    const sampleMovie = createCanonicalMovieItem('edge-movie-1', '501', 'Bosporus Echo');
+    const sampleDetail: CanonicalMediaDetail = {
+      ...sampleMovie,
+      seasons: [],
+      units: [],
+    };
+
+    const edgeIndexRepo: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return {
+          featured: [sampleMovie],
+          shelves: [
+            {
+              id: 'trending',
+              titleKey: 'catalog:home.trending',
+              category: null,
+              sort: 'trending',
+              provider: 'tmdb',
+              timeWindow: 'week',
+              items: [sampleMovie],
+              partial: false,
+            },
+          ],
+          failedShelfIds: [],
+          snapshotVersion: 'edge-snap-1',
+          partial: false,
+        };
+      },
+      async discover() {
+        return {
+          items: [sampleMovie],
+          totalCount: 1,
+          snapshotVersion: 'edge-snap-1',
+        };
+      },
+      async search() {
+        return {
+          items: [sampleMovie],
+          totalCount: 1,
+          snapshotVersion: 'edge-snap-1',
+        };
+      },
+      async getMediaById({ id }) {
+        return id === sampleDetail.id ? sampleDetail : null;
+      },
+    };
+
+    const enabledTmdbPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.tmdb,
+      killSwitch: false,
+      defaultMode: 'index',
+      allowPublicProfile: true,
+      noStore: false,
+      maxTtlSeconds: 3600,
+      fieldCapabilities: {
+        core: 'index',
+        titles: 'index',
+        overview: 'index',
+        artwork: 'index',
+        ratings: 'index',
+        units: 'index',
+        external_ids: 'index',
+      },
+    };
+
+    const catalogFetchHandler = createCatalogApiFetchHandler({
+      indexRepository: edgeIndexRepo,
+      policies: { tmdb: enabledTmdbPolicy },
+    });
+
+    const fetchViaEdge: typeof fetch = (input, init) => {
+      const request = input instanceof Request ? input : new Request(String(input), init);
+      return catalogFetchHandler(request);
+    };
+
+    const remoteCatalogRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://edge.mangux.invalid/functions/v1/catalog-api',
+      fetchImpl: fetchViaEdge,
+    });
+
+    const home = await remoteCatalogRepo.getHomeShelves({
+      contentLanguage: 'en',
+      region: 'US',
+    });
+    expect(home.featured).toHaveLength(1);
+    expect(home.featured[0]?.id).toBe('edge-movie-1');
+    expect(home.shelves).toHaveLength(1);
+
+    const discover = await remoteCatalogRepo.getDiscoverPage({
+      category: 'movie',
+      genre: null,
+      year: null,
+      sort: 'popular',
+      cursor: null,
+      contentLanguage: 'en',
+      region: 'US',
+    });
+    expect(discover.items.map((item) => item.id)).toEqual(['edge-movie-1']);
+
+    const search = await remoteCatalogRepo.search({
+      query: 'Bosporus',
+      category: 'all',
+      cursor: null,
+      contentLanguage: 'en',
+      region: 'US',
+    });
+    expect(search.items.map((item) => item.id)).toEqual(['edge-movie-1']);
+
+    const detail = await remoteCatalogRepo.getMediaDetails({
+      mediaId: 'edge-movie-1',
+      contentLanguage: 'en',
+      region: 'US',
+    });
+    expect(detail.item.id).toBe('edge-movie-1');
+    expect(detail.item.isPrototype).toBe(false);
+    expect(detail.item.isManual).toBe(false);
+
+    const misconfiguredCatalogFetch = createCatalogApiFetchHandler(undefined, (key) =>
+      key === 'EXPO_PUBLIC_APP_ENV' || key === 'MANGUX_ENV' ? 'production' : undefined,
+    );
+    const misconfigCatalogRes = await misconfiguredCatalogFetch(
+      new Request('https://edge.mangux.invalid/v1/home?locale=en&region=US'),
+    );
+    expect(misconfigCatalogRes.status).toBe(503);
+
+    const publicProfileFetch = createPublicProfileFetchHandler({
+      lookup: {
+        async findByHandle(normalizedHandle) {
+          if (normalizedHandle !== 'edge_user') {
+            return null;
+          }
+          return {
+            handle: 'edge_user',
+            displayName: 'Edge User',
+            bio: 'Verified edge bio',
+            avatarUrl: null,
+            visibility: 'public',
+            isDeleted: false,
+            showStats: true,
+            showShowcase: true,
+            showcaseItems: [
+              {
+                mediaId: 'edge-movie-1',
+                title: 'Bosporus Echo',
+                kind: 'movie',
+                posterUrl: null,
+                position: 0,
+              },
+            ],
+            stats: {
+              totalWatchMinutes: 100,
+              estimatedWatchMinutes: 0,
+              watchRuntimeCoverageRatio: 1,
+              completedMovies: 1,
+              completedEpisodes: 0,
+              chaptersRead: 0,
+              volumesRead: 0,
+              countsByKind: { movie: 1, series: 0, anime: 0, manga: 0, manhwa: 0, manhua: 0 },
+              averageScoreOutOfTen: 8.5,
+            },
+            attributions: ['TMDB'],
+            updatedAt: '2026-11-26T17:00:00.000Z',
+          };
+        },
+      },
+    });
+
+    const profileJsonRes = await publicProfileFetch(
+      new Request('https://mangux.app/functions/v1/public-profile/v1/public-profile/edge_user'),
+    );
+    expect(profileJsonRes.status).toBe(200);
+    expect(profileJsonRes.headers.get('Cache-Control')).toBe('no-store');
+    expect(profileJsonRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+
+    const wellKnownRes = await publicProfileFetch(
+      new Request('https://mangux.app/.well-known/apple-app-site-association'),
+    );
+    expect(wellKnownRes.status).toBe(200);
+
+    const misconfiguredProfileFetch = createPublicProfileFetchHandler(undefined, (key) =>
+      key === 'MANGUX_ENV' ? 'staging' : undefined,
+    );
+    const misconfigProfileRes = await misconfiguredProfileFetch(
+      new Request('https://staging.mangux.app/v1/public-profile/edge_user'),
+    );
+    expect(misconfigProfileRes.status).toBe(503);
+  });
+
+  test('Scenario 13: Continue Watching one-tap increment and movie completion reverse cleanly on undo', async () => {
+    const driver = new MemorySqliteDriver();
+    const repo = new SqliteLibraryRepository(driver, {
+      now: () => '2026-11-26T18:00:00.000Z',
+    });
+    await repo.initialize();
+
+    const catalogRepo = new PrototypeCatalogRepository();
+    const seriesDetail = (
+      await catalogRepo.getMediaDetails({
+        mediaId: 'proto-series-galata',
+        contentLanguage: 'en',
+        region: 'US',
+      })
+    ).item;
+    const movieDetail = (
+      await catalogRepo.getMediaDetails({
+        mediaId: 'proto-movie-istanbul-100',
+        contentLanguage: 'en',
+        region: 'US',
+      })
+    ).item;
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: {
+        mediaId: seriesDetail.id,
+        mediaKind: seriesDetail.kind,
+        trackingFormat: seriesDetail.trackingFormat,
+        title: seriesDetail.titles.original,
+        posterUrl: seriesDetail.posterUrl,
+        totalUnits: seriesDetail.totalUnits,
+        releaseStatus: seriesDetail.releaseStatus,
+        runtimeMinutes: seriesDetail.runtimeMinutes,
+        isManual: false,
+      },
+      units: seriesDetail.units,
+    });
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: {
+        mediaId: movieDetail.id,
+        mediaKind: movieDetail.kind,
+        trackingFormat: movieDetail.trackingFormat,
+        title: movieDetail.titles.original,
+        posterUrl: movieDetail.posterUrl,
+        totalUnits: movieDetail.totalUnits,
+        releaseStatus: movieDetail.releaseStatus,
+        runtimeMinutes: movieDetail.runtimeMinutes,
+        isManual: false,
+      },
+      units: movieDetail.units,
+    });
+
+    const continueBefore = await repo.listContinueEntries(GUEST_SCOPE_ID);
+    expect(continueBefore).toHaveLength(0);
+
+    const seriesInc = await repo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: seriesDetail.id,
+      units: seriesDetail.units,
+    });
+    expect(seriesInc.outcome).toBe('applied');
+    const seriesActionId =
+      seriesInc.outcome === 'applied' ? (seriesInc.event?.actionId ?? '') : '';
+    expect(seriesActionId.length).toBeGreaterThan(0);
+
+    const continueAfterInc = await repo.listContinueEntries(GUEST_SCOPE_ID);
+    expect(continueAfterInc.map((entry) => entry.mediaId)).toContain('proto-series-galata');
+
+    const movieComplete = await repo.completeMovie({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: movieDetail.id,
+      runtimeMinutes: movieDetail.runtimeMinutes ?? 100,
+    });
+    expect(movieComplete.outcome).toBe('applied');
+    const movieActionId =
+      movieComplete.outcome === 'applied' ? (movieComplete.event?.actionId ?? '') : '';
+    expect(movieActionId.length).toBeGreaterThan(0);
+
+    const statsAfterTap = calculateUserStats(
+      await repo.listEntries(GUEST_SCOPE_ID),
+      await repo.listUnitProgress(GUEST_SCOPE_ID),
+    );
+    expect(statsAfterTap.completedEpisodes).toBe(1);
+    expect(statsAfterTap.completedMovies).toBe(1);
+    expect(statsAfterTap.totalWatchMinutes).toBe(124);
+
+    const undoSeries = await repo.undoAction({
+      scopeId: GUEST_SCOPE_ID,
+      actionId: seriesActionId,
+    });
+    expect(undoSeries.outcome).toBe('undone');
+
+    const undoMovie = await repo.undoAction({
+      scopeId: GUEST_SCOPE_ID,
+      actionId: movieActionId,
+    });
+    expect(undoMovie.outcome).toBe('undone');
+
+    const statsAfterUndo = calculateUserStats(
+      await repo.listEntries(GUEST_SCOPE_ID),
+      await repo.listUnitProgress(GUEST_SCOPE_ID),
+    );
+    expect(statsAfterUndo.completedEpisodes).toBe(0);
+    expect(statsAfterUndo.completedMovies).toBe(0);
+    expect(statsAfterUndo.totalWatchMinutes).toBe(0);
+  });
+
+  test('Scenario 14: Account deletion acceptance returns zero-PII status token and second device wipes local scope upon remote deletion signal', async () => {
+    const targetUserId = 'acc-14-wipe';
+    const targetScopeId = createUserScopeId(targetUserId);
+    const bystanderScopeId = createUserScopeId('acc-14-bystander');
+
+    const device1Driver = new MemorySqliteDriver();
+    const device1Repo = new SqliteLibraryRepository(device1Driver);
+    await device1Repo.initialize();
+    await device1Repo.addOrGetEntry({
+      scopeId: targetScopeId,
+      media: {
+        mediaId: 'm-del-14',
+        mediaKind: 'movie',
+        trackingFormat: 'movie',
+        title: 'Deleted Account Movie',
+        posterUrl: null,
+        totalUnits: 1,
+        releaseStatus: 'completed',
+        runtimeMinutes: 95,
+        isManual: false,
+      },
+    });
+
+    const secureStore = createMemorySecureStoreDriver();
+    const authStorage = new RememberMeStorageAdapter({
+      driver: secureStore.driver,
+      initialRememberMe: true,
+    });
+    const authRepo = new LocalPrototypeAuthRepository({
+      storage: authStorage,
+      accounts: [
+        {
+          userId: targetUserId,
+          email: 'wipe@mangux.app',
+          password: 'password123',
+          verified: true,
+        },
+      ],
+    });
+    const profileRepo = new InMemoryProfileRepository();
+    const queryClient = createAppQueryClient();
+    await executeSignIn({
+      email: 'wipe@mangux.app',
+      password: 'password123',
+      rememberMe: true,
+      authRepository: authRepo,
+      libraryRepository: device1Repo,
+      queryClient,
+    });
+
+    let serverAccountDeleted = false;
+    const issuedStatusToken = 'del_status_tok_14_xyz';
+    const accountRpcClient: AccountDataRpcClient = {
+      async rpc(
+        fn: string,
+        params?: { readonly p_confirmation?: string; readonly p_status_token?: string },
+      ) {
+        if (fn === 'request_account_deletion') {
+          serverAccountDeleted = true;
+          return {
+            data: {
+              requestId: 'del-req-14',
+              status: 'pending',
+              profileClosed: params?.p_confirmation === 'DELETE',
+              requestedAt: '2026-11-26T18:10:00.000Z',
+              statusToken: issuedStatusToken,
+              statusExpiresAt: '2026-12-26T18:10:00.000Z',
+            },
+            error: null,
+          };
+        }
+        if (fn === 'get_account_deletion_status') {
+          if (params?.p_status_token === issuedStatusToken) {
+            return {
+              data: {
+                found: true,
+                status: 'completed',
+                requestedAt: '2026-11-26T18:10:00.000Z',
+                completedAt: '2026-11-26T18:11:00.000Z',
+                expiresAt: '2026-12-26T18:10:00.000Z',
+              },
+              error: null,
+            };
+          }
+          return { data: { found: false }, error: null };
+        }
+        return {
+          data: {
+            requestId: 'exp-unused',
+            status: 'pending',
+            requestedAt: '2026-11-26T18:10:00.000Z',
+          },
+          error: null,
+        };
+      },
+    };
+    const accountRemoteAdapter = new SupabaseAccountDataRemoteAdapter(accountRpcClient);
+
+    const deletionOutcome = await executeAccountDeletion({
+      confirmation: {
+        confirmed: true,
+        confirmationText: ACCOUNT_DELETION_CONFIRMATION_WORD,
+      },
+      userId: targetUserId,
+      activeScopeId: targetScopeId,
+      authRepository: authRepo,
+      libraryRepository: device1Repo,
+      profileRepository: profileRepo,
+      queryClient,
+      remoteAdapter: accountRemoteAdapter,
+    });
+
+    expect(deletionOutcome.ok).toBe(true);
+    if (deletionOutcome.ok) {
+      expect(deletionOutcome.statusToken).toBe(issuedStatusToken);
+      expect(deletionOutcome.publicProfileClosed).toBe(true);
+    }
+    expect(serverAccountDeleted).toBe(true);
+    expect(await device1Repo.listEntries(targetScopeId)).toHaveLength(0);
+    expect(useAuthStore.getState().status).toBe('guest');
+
+    const postSignOutStatus = await accountRemoteAdapter.checkDeletionStatus(issuedStatusToken);
+    expect(postSignOutStatus).toEqual({
+      found: true,
+      status: 'completed',
+      requestedAt: '2026-11-26T18:10:00.000Z',
+      completedAt: '2026-11-26T18:11:00.000Z',
+      expiresAt: '2026-12-26T18:10:00.000Z',
+    });
+    const statusJson = JSON.stringify(postSignOutStatus);
+    expect(statusJson).not.toContain('wipe@mangux.app');
+    expect(statusJson).not.toContain(targetUserId);
+
+    const device2Repo = new SqliteLibraryRepository(new MemorySqliteDriver());
+    await device2Repo.initialize();
+    await device2Repo.addOrGetEntry({
+      scopeId: targetScopeId,
+      media: {
+        mediaId: 'm-del-14-device2',
+        mediaKind: 'anime',
+        trackingFormat: 'episode',
+        title: 'Stale Cached Anime',
+        posterUrl: null,
+        totalUnits: 12,
+        releaseStatus: 'completed',
+        runtimeMinutes: 24,
+        isManual: false,
+      },
+    });
+    await device2Repo.addOrGetEntry({
+      scopeId: bystanderScopeId,
+      media: {
+        mediaId: 'm-bystander-14',
+        mediaKind: 'movie',
+        trackingFormat: 'movie',
+        title: 'Bystander Safe Movie',
+        posterUrl: null,
+        totalUnits: 1,
+        releaseStatus: 'completed',
+        runtimeMinutes: 110,
+        isManual: false,
+      },
+    });
+
+    const device2PullAdapter = new SupabaseLibraryPullAdapter({
+      rpc: () =>
+        Promise.resolve({
+          data: {
+            isDeleted: serverAccountDeleted,
+            serverEpoch: 2,
+            maxRevision: 10,
+            entryCount: 0,
+            unitProgressCount: 0,
+          },
+          error: null,
+        }),
+      from: () => ({
+        select: () => ({
+          then: (onfulfilled, onrejected) =>
+            Promise.resolve({ data: [], error: null }).then(onfulfilled, onrejected),
+        }),
+      }),
+    });
+
+    const device2DeletedScopes: string[] = [];
+    const device2QueryClient = createAppQueryClient();
+    device2QueryClient.setQueryData(['library', targetScopeId], { stale: true });
+
+    const orchestrator = new LibrarySyncOrchestrator({
+      repository: device2Repo,
+      outboxAdapter: null,
+      pullAdapter: device2PullAdapter,
+      queryClient: device2QueryClient,
+      isOnline: () => true,
+      onAccountDeleted: (scopeId) => {
+        device2DeletedScopes.push(scopeId);
+      },
+    });
+
+    orchestrator.setScope(targetScopeId, true);
+    const cycleResult = await orchestrator.triggerFullSync();
+    expect(cycleResult.status).toBe('accountDeleted');
+    expect(device2DeletedScopes).toEqual([targetScopeId]);
+    expect(await device2Repo.listEntries(targetScopeId)).toHaveLength(0);
+    expect(await device2Repo.listOutbox(targetScopeId)).toHaveLength(0);
+    expect(device2QueryClient.getQueryData(['library', targetScopeId])).toBeUndefined();
+    expect(await device2Repo.listEntries(bystanderScopeId)).toHaveLength(1);
+    orchestrator.stop();
+  });
+
+  test('Scenario 15: Granular season/episode progress (catalog & manual) and chapter/volume range tracking persist across SQLite reopen', async () => {
+    const initialDriver = new MemorySqliteDriver();
+    const initialRepo = new SqliteLibraryRepository(initialDriver, {
+      now: () => '2026-11-27T12:00:00.000Z',
+    });
+    await initialRepo.initialize();
+
+    const seasons: readonly MediaSeason[] = [
+      { id: 'cat-s0', mediaId: 'cat-multi-series', seasonNumber: 0, title: 'Specials', isSpecial: true, unitCount: 1 },
+      { id: 'cat-s1', mediaId: 'cat-multi-series', seasonNumber: 1, title: 'Season 1', isSpecial: false, unitCount: 2 },
+      { id: 'cat-s2', mediaId: 'cat-multi-series', seasonNumber: 2, title: 'Season 2', isSpecial: false, unitCount: 3 },
+    ];
+    const seriesUnits: readonly MediaUnit[] = [
+      {
+        id: 'cat-s0e1',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s0',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S0E1',
+        sortKey: 0.1,
+        title: 'Special',
+        overview: null,
+        runtimeMinutes: 30,
+        runtimeIsEstimate: false,
+        isSpecial: true,
+        isReleased: true,
+        releaseDate: '2025-12-01',
+      },
+      {
+        id: 'cat-s1e1',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s1',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S1E1',
+        sortKey: 101,
+        title: 'Episode 1',
+        overview: null,
+        runtimeMinutes: 45,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-01-01',
+      },
+      {
+        id: 'cat-s1e2',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s1',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S1E2',
+        sortKey: 102,
+        title: 'Episode 2',
+        overview: null,
+        runtimeMinutes: 45,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-01-08',
+      },
+      {
+        id: 'cat-s2e1',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s2',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S2E1',
+        sortKey: 201,
+        title: 'Season 2 Ep 1',
+        overview: null,
+        runtimeMinutes: 45,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-06-01',
+      },
+      {
+        id: 'cat-s2e2',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s2',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S2E2',
+        sortKey: 202,
+        title: 'Season 2 Ep 2',
+        overview: null,
+        runtimeMinutes: 45,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-06-08',
+      },
+      {
+        id: 'cat-s2e3',
+        mediaId: 'cat-multi-series',
+        seasonId: 'cat-s2',
+        unitType: 'episode',
+        providerUnitId: null,
+        numberLabel: 'S2E3',
+        sortKey: 203,
+        title: 'Upcoming',
+        overview: null,
+        runtimeMinutes: 45,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: false,
+        releaseDate: '2027-01-01',
+      },
+    ];
+
+    await initialRepo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: {
+        mediaId: 'cat-multi-series',
+        mediaKind: 'series',
+        trackingFormat: 'episode',
+        title: 'Multi Season Show',
+        posterUrl: null,
+        totalUnits: 5,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: 45,
+        isManual: false,
+      },
+      units: seriesUnits,
+    });
+
+    const catEpRes = await initialRepo.setEpisodeProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'cat-multi-series',
+      seasonNumber: 2,
+      episodeNumber: 1,
+      units: seriesUnits,
+      seasons,
+    });
+    expect(catEpRes.outcome).toBe('applied');
+    if (catEpRes.outcome === 'applied') {
+      expect(catEpRes.entry.status).toBe('inProgress');
+      expect(catEpRes.entry.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 1 });
+    }
+
+    const manualSeriesRes = await initialRepo.createManualMedia({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'manual-series-granular',
+      input: {
+        kind: 'series',
+        title: 'Manual Multi-Season',
+        initialSeasonNumber: 2,
+        initialEpisodeNumber: 5,
+        initialStatus: 'inProgress',
+      },
+    });
+    expect(manualSeriesRes.entry.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 5 });
+
+    const manualInc = await initialRepo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'manual-series-granular',
+    });
+    expect(manualInc.outcome).toBe('applied');
+    if (manualInc.outcome === 'applied') {
+      expect(manualInc.entry.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 6 });
+    }
+
+    const chapterUnits: readonly MediaUnit[] = [
+      {
+        id: 'manga-ch-1',
+        mediaId: 'cat-manga-vol',
+        seasonId: null,
+        unitType: 'chapter',
+        providerUnitId: null,
+        numberLabel: '1',
+        sortKey: 1,
+        title: 'Ch 1',
+        overview: null,
+        runtimeMinutes: null,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-01-01',
+      },
+      {
+        id: 'manga-ch-12',
+        mediaId: 'cat-manga-vol',
+        seasonId: null,
+        unitType: 'chapter',
+        providerUnitId: null,
+        numberLabel: '12',
+        sortKey: 12,
+        title: 'Ch 12',
+        overview: null,
+        runtimeMinutes: null,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-02-01',
+      },
+      {
+        id: 'manga-ch-12-5',
+        mediaId: 'cat-manga-vol',
+        seasonId: null,
+        unitType: 'chapter',
+        providerUnitId: null,
+        numberLabel: '12.5',
+        sortKey: 12.5,
+        title: 'Ch 12.5',
+        overview: null,
+        runtimeMinutes: null,
+        runtimeIsEstimate: false,
+        isSpecial: false,
+        isReleased: true,
+        releaseDate: '2026-02-08',
+      },
+    ];
+
+    await initialRepo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: {
+        mediaId: 'cat-manga-vol',
+        mediaKind: 'manga',
+        trackingFormat: 'chapter',
+        title: 'Granular Manga',
+        posterUrl: null,
+        totalUnits: 100,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: null,
+        isManual: false,
+      },
+      units: chapterUnits,
+    });
+
+    const chapterRes = await initialRepo.setChapterUnits({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'cat-manga-vol',
+      targetUnitId: 'manga-ch-12-5',
+      units: chapterUnits,
+      volumeCount: 3,
+    });
+    expect(chapterRes.outcome).toBe('applied');
+    if (chapterRes.outcome === 'applied') {
+      expect(chapterRes.entry.chapterProgress).toEqual({
+        mode: 'units',
+        completedUnitIds: ['manga-ch-1', 'manga-ch-12', 'manga-ch-12-5'],
+        volumeCount: 3,
+      });
+    }
+
+    const snapshot = initialDriver.serializeSnapshot();
+    await initialDriver.close();
+
+    const reopenedRepo = new SqliteLibraryRepository(MemorySqliteDriver.fromSnapshot(snapshot));
+    await reopenedRepo.initialize();
+
+    const reopenedCatSeries = await reopenedRepo.getEntry(GUEST_SCOPE_ID, 'cat-multi-series');
+    const reopenedCatUnits = await reopenedRepo.listUnitProgress(GUEST_SCOPE_ID, 'cat-multi-series');
+    const reopenedManualSeries = await reopenedRepo.getEntry(
+      GUEST_SCOPE_ID,
+      'manual-series-granular',
+    );
+    const reopenedManga = await reopenedRepo.getEntry(GUEST_SCOPE_ID, 'cat-manga-vol');
+
+    expect(reopenedCatSeries?.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 1 });
+    expect(
+      reopenedCatUnits.filter((u) => u.undoneAt === null).map((u) => u.unitId).sort(),
+    ).toEqual(['cat-s1e1', 'cat-s1e2', 'cat-s2e1']);
+    expect(reopenedManualSeries?.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 6 });
+    expect(reopenedManga?.chapterProgress).toEqual({
+      mode: 'units',
+      completedUnitIds: ['manga-ch-1', 'manga-ch-12', 'manga-ch-12-5'],
+      volumeCount: 3,
+    });
   });
 });

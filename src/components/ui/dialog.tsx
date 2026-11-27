@@ -67,7 +67,7 @@ export function Dialog({
             styles.card,
             {
               backgroundColor: colors.surfaceRaised,
-              borderColor: colors.border,
+              borderColor: colors.borderSubtle,
               borderWidth: highContrast ? 2 : 1,
               borderRadius: radii.lg,
               padding: spacing.lg,

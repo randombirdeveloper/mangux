@@ -1,7 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -15,14 +15,14 @@ import { HeadBar } from '@/components/head-bar';
 import { MediaCard } from '@/components/media-card';
 import {
   Button,
+  Chip,
+  ChipRow,
   EmptyState,
   ErrorBanner,
-  Select,
+  SegmentedControl,
   Sheet,
   Skeleton,
-  Tabs,
-  type SelectOption,
-  type TabOption,
+  type SegmentedControlOption,
 } from '@/components/ui';
 import {
   PROTOTYPE_GENRES,
@@ -34,7 +34,14 @@ import {
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
 import type { CatalogMediaItem, DiscoverSort } from '@/types';
-import type { ActiveDiscoverFilter, DiscoverCategoryFilter } from './types';
+import {
+  clearDiscoverFilters,
+  getAvailableSortsForCategory,
+  updateDiscoverFilters,
+  type ActiveDiscoverFilter,
+  type DiscoverCategoryFilter,
+  type DiscoverFilters,
+} from './types';
 import { useDiscoverCatalog } from './use-discover-catalog';
 
 export interface DiscoverScreenProps {
@@ -47,7 +54,6 @@ export interface DiscoverScreenProps {
 
 const YEAR_OPTIONS: readonly string[] = [
   'all',
-  '2026',
   '2025',
   '2024',
   '2023',
@@ -57,7 +63,9 @@ const YEAR_OPTIONS: readonly string[] = [
 ];
 
 const SKELETON_GRID_KEYS: readonly string[] = ['d-sk-1', 'd-sk-2', 'd-sk-3', 'd-sk-4'];
-const MIN_TOUCH_TARGET = 44;
+const GRID_GAP = 10;
+const TARGET_CARD_WIDTH = 170;
+const MAX_GRID_COLUMNS = 6;
 
 export function DiscoverScreen({
   initialCategory,
@@ -67,13 +75,14 @@ export function DiscoverScreen({
   repository: repositoryProp,
 }: DiscoverScreenProps): ReactElement {
   const { t } = useTranslation(['common', 'catalog', 'errors']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, radii, spacing, typography } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
+  const capabilities = repository.getProviderCapabilities();
 
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
 
@@ -88,6 +97,8 @@ export function DiscoverScreen({
     pageSize: 10,
   });
 
+  const [draftFilters, setDraftFilters] = useState<DiscoverFilters>(discover.filters);
+
   const { applyFilters } = discover;
 
   useEffect(() => {
@@ -100,9 +111,42 @@ export function DiscoverScreen({
     });
   }, [applyFilters, initialCategory, initialSort]);
 
-  const cardWidth = Math.max(132, Math.floor((windowWidth - spacing.md * 2 - spacing.sm) / 2));
+  const openFilterSheet = useCallback(() => {
+    setDraftFilters(discover.filters);
+    setFilterSheetVisible(true);
+  }, [discover.filters]);
 
-  const categoryTabOptions: readonly TabOption<DiscoverCategoryFilter>[] = [
+  const handleClearFiltersInSheet = useCallback(() => {
+    setDraftFilters(clearDiscoverFilters(capabilities));
+    discover.clearAll();
+  }, [capabilities, discover]);
+
+  const handleApplyFiltersFromSheet = useCallback(() => {
+    discover.applyFilters({
+      category: draftFilters.category,
+      genre: draftFilters.genre,
+      year: draftFilters.year,
+      sort: draftFilters.sort,
+    });
+    setFilterSheetVisible(false);
+  }, [discover, draftFilters]);
+
+  const gridColumns = Math.max(
+    2,
+    Math.min(
+      MAX_GRID_COLUMNS,
+      Math.floor((windowWidth - spacing.lg * 2 + GRID_GAP) / (TARGET_CARD_WIDTH + GRID_GAP)),
+    ),
+  );
+  const cardWidth = Math.max(
+    132,
+    Math.floor((windowWidth - spacing.lg * 2 - GRID_GAP * (gridColumns - 1)) / gridColumns),
+  );
+
+  const categoryOptions: readonly {
+    readonly value: DiscoverCategoryFilter;
+    readonly label: string;
+  }[] = [
     { value: 'all', label: t('common:mediaKinds.all') },
     ...discover.enabledCategories.map((category) => ({
       value: category,
@@ -110,33 +154,12 @@ export function DiscoverScreen({
     })),
   ];
 
-  const sortTabOptions: readonly TabOption<DiscoverSort>[] = discover.availableSorts.map((sort) => ({
+  const draftAvailableSorts = getAvailableSortsForCategory(draftFilters.category, capabilities);
+  const sortOptions: readonly SegmentedControlOption<DiscoverSort>[] = (
+    draftAvailableSorts.length > 0 ? draftAvailableSorts : discover.availableSorts
+  ).map((sort) => ({
     value: sort,
     label: t(`catalog:discover.sort.${sort}`),
-  }));
-
-  const categorySelectOptions: readonly SelectOption<DiscoverCategoryFilter>[] =
-    categoryTabOptions.map((option) => ({
-      value: option.value,
-      label: option.label,
-    }));
-
-  const genreSelectOptions: readonly SelectOption<string>[] = [
-    { value: 'all', label: t('catalog:discover.allGenres') },
-    ...PROTOTYPE_GENRES.map((genre) => ({
-      value: genre,
-      label: genre,
-    })),
-  ];
-
-  const yearSelectOptions: readonly SelectOption<string>[] = YEAR_OPTIONS.map((year) => ({
-    value: year,
-    label: year === 'all' ? t('catalog:discover.allYears') : year,
-  }));
-
-  const sortSelectOptions: readonly SelectOption<DiscoverSort>[] = sortTabOptions.map((option) => ({
-    value: option.value,
-    label: option.label,
   }));
 
   const formatActiveFilterLabel = useCallback(
@@ -166,7 +189,10 @@ export function DiscoverScreen({
           isPrototype={item.isPrototype}
           isManual={item.isManual}
           sourceRating={item.sourceRating}
-          width={cardWidth}
+          layout="vertical"
+          gridMode
+          showRatingBadge
+          style={{ width: cardWidth }}
           onPress={() => onOpenMedia(item.id)}
         />
       );
@@ -185,81 +211,94 @@ export function DiscoverScreen({
         })()
       : null;
 
-  const filterLabel =
-    discover.activeFilters.length > 0
-      ? `${t('catalog:discover.filters')} (${discover.activeFilters.length})`
-      : t('catalog:discover.filters');
+  const toolbarHeading =
+    discover.filters.sort === 'popular'
+      ? t('catalog:discover.popularWorks')
+      : t(`catalog:discover.sort.${discover.filters.sort}`);
 
   const listHeader = (
-    <View style={{ gap: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing.sm }}>
-      <Tabs
-        options={categoryTabOptions}
-        value={discover.filters.category}
-        onChange={discover.setCategory}
-        accessibilityLabel={t('catalog:discover.categoryLabel')}
-      />
+    <View style={styles.listHeader}>
+      <View style={styles.leadBlock}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: colors.text,
+            fontSize: typography.headline.fontSize,
+            lineHeight: typography.headline.lineHeight,
+            fontWeight: typography.headline.fontWeight,
+            letterSpacing: -1.5,
+          }}
+        >
+          {t('catalog:discover.title')}
+        </Text>
+        <Text
+          style={{
+            color: colors.muted,
+            fontSize: typography.body.fontSize - 1,
+            lineHeight: typography.body.lineHeight,
+          }}
+        >
+          {t('catalog:discover.subtitle')}
+        </Text>
+      </View>
 
-      <View style={[styles.toolbarRow, { gap: spacing.xs }]}>
-        <Button
-          label={filterLabel}
-          variant={discover.hasActiveFilters ? 'primary' : 'outline'}
-          size="sm"
-          onPress={() => setFilterSheetVisible(true)}
-        />
-        {sortTabOptions.length > 0 ? (
-          <View style={styles.sortStrip}>
-            <Tabs
-              options={sortTabOptions}
-              value={discover.filters.sort}
-              onChange={discover.setSort}
-              accessibilityLabel={t('catalog:discover.sortLabel')}
-            />
-          </View>
-        ) : null}
+      <ChipRow accessibilityLabel={t('catalog:discover.categoryLabel')}>
+        {categoryOptions.map((option) => (
+          <Chip
+            key={option.value}
+            label={option.label}
+            selected={discover.filters.category === option.value}
+            onPress={() => discover.setCategory(option.value)}
+          />
+        ))}
+      </ChipRow>
+
+      <View style={styles.toolbarRow}>
+        <Text
+          style={{
+            flex: 1,
+            color: colors.text,
+            fontSize: typography.sectionTitle.fontSize,
+            lineHeight: typography.sectionTitle.lineHeight,
+            fontWeight: typography.sectionTitle.fontWeight,
+            letterSpacing: -0.5,
+          }}
+          numberOfLines={1}
+        >
+          {toolbarHeading}
+        </Text>
+        <View style={styles.toolbarChips}>
+          <Chip
+            label={t('catalog:discover.filters')}
+            iconName="options-outline"
+            selected={discover.hasActiveFilters}
+            {...(discover.activeFilters.length > 0
+              ? { badgeCount: discover.activeFilters.length }
+              : {})}
+            onPress={openFilterSheet}
+          />
+          <Chip
+            label={t(`catalog:discover.sort.${discover.filters.sort}`)}
+            iconName="swap-vertical-outline"
+            selected
+            onPress={openFilterSheet}
+          />
+        </View>
       </View>
 
       {discover.hasActiveFilters ? (
-        <View style={[styles.activeFilterRow, { gap: spacing.xs }]}>
+        <View style={styles.activeFilterRow}>
           {discover.activeFilters.map((filter) => {
             const label = formatActiveFilterLabel(filter);
             return (
-              <Pressable
+              <Chip
                 key={`${filter.kind}:${String(filter.value)}`}
+                label={label}
+                iconName="close"
+                selected
                 onPress={() => discover.removeFilter(filter.kind)}
-                accessibilityRole="button"
                 accessibilityLabel={`${t('common:actions.remove')}: ${label}`}
-                style={[
-                  styles.filterPill,
-                  {
-                    minHeight: MIN_TOUCH_TARGET,
-                    paddingHorizontal: spacing.sm,
-                    borderRadius: radii.pill,
-                    backgroundColor: colors.surfaceRaised,
-                    borderColor: colors.accent,
-                    borderWidth: highContrast ? 2 : 1,
-                    gap: spacing.xxs,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.caption.fontSize,
-                    fontWeight: '600',
-                  }}
-                >
-                  {label}
-                </Text>
-                <Text
-                  style={{
-                    color: colors.accentText,
-                    fontSize: typography.bodyStrong.fontSize,
-                    fontWeight: '700',
-                  }}
-                >
-                  ×
-                </Text>
-              </Pressable>
+              />
             );
           })}
           <Button
@@ -290,9 +329,9 @@ export function DiscoverScreen({
   );
 
   const listEmpty = discover.isLoading ? (
-    <View style={[styles.skeletonGrid, { gap: spacing.sm }]}>
+    <View style={styles.skeletonGrid}>
       {SKELETON_GRID_KEYS.map((key) => (
-        <Skeleton key={key} width={cardWidth} height={240} radius={radii.lg} />
+        <Skeleton key={key} width={cardWidth} height={240} radius={radii.md} />
       ))}
     </View>
   ) : !discover.isError ? (
@@ -329,6 +368,7 @@ export function DiscoverScreen({
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
       <HeadBar
         title={t('catalog:discover.title')}
+        showWordmark
         showSearchAction
         onSearchPress={onOpenSearch}
       />
@@ -337,8 +377,9 @@ export function DiscoverScreen({
         data={discover.items}
         keyExtractor={(item) => item.id}
         renderItem={renderGridItem}
-        numColumns={2}
-        columnWrapperStyle={{ gap: spacing.sm }}
+        key={`discover-grid-${gridColumns}`}
+        numColumns={gridColumns}
+        columnWrapperStyle={styles.gridRow}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}
         ListFooterComponent={listFooter}
@@ -349,8 +390,8 @@ export function DiscoverScreen({
           }
         }}
         contentContainerStyle={{
-          paddingHorizontal: spacing.md,
-          gap: spacing.sm,
+          paddingHorizontal: spacing.lg,
+          gap: 14,
           paddingBottom: spacing.xxl,
         }}
         refreshControl={
@@ -367,59 +408,141 @@ export function DiscoverScreen({
         title={t('catalog:discover.filters')}
         onClose={() => setFilterSheetVisible(false)}
         footer={
-          <View style={[styles.sheetFooter, { gap: spacing.sm }]}>
+          <View style={styles.sheetFooter}>
             <Button
-              label={t('common:actions.clearAll')}
-              variant="outline"
-              onPress={discover.clearAll}
-              style={{ flex: 1 }}
+              label={t('common:actions.clear')}
+              variant="secondary"
+              onPress={handleClearFiltersInSheet}
+              style={styles.sheetFooterButton}
             />
             <Button
-              label={t('common:actions.done')}
+              label={t('catalog:discover.applyFilters')}
               variant="primary"
-              onPress={() => setFilterSheetVisible(false)}
-              style={{ flex: 1 }}
+              onPress={handleApplyFiltersFromSheet}
+              leftSlot={<Ionicons name="checkmark" size={18} color={colors.onAccent} />}
+              style={styles.sheetFooterButton}
             />
           </View>
         }
       >
-        <Select
-          label={t('catalog:discover.categoryLabel')}
-          value={discover.filters.category}
-          options={categorySelectOptions}
-          onChange={discover.setCategory}
-        />
+        <View style={styles.sheetSection}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('catalog:discover.categoryLabel')}
+          </Text>
+          <ChipRow accessibilityLabel={t('catalog:discover.categoryLabel')}>
+            {categoryOptions.map((option) => (
+              <Chip
+                key={option.value}
+                label={option.label}
+                selected={draftFilters.category === option.value}
+                onPress={() =>
+                  setDraftFilters((current) =>
+                    updateDiscoverFilters(current, { category: option.value }, capabilities),
+                  )
+                }
+              />
+            ))}
+          </ChipRow>
+        </View>
 
-        <Select
-          label={t('catalog:discover.genreLabel')}
-          value={discover.filters.genre ?? 'all'}
-          options={genreSelectOptions}
-          onChange={(nextGenre) => discover.setGenre(nextGenre === 'all' ? null : nextGenre)}
-        />
+        <View style={styles.sheetSection}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('catalog:discover.genreLabel')}
+          </Text>
+          <ChipRow accessibilityLabel={t('catalog:discover.genreLabel')}>
+            <Chip
+              label={t('catalog:discover.allGenres')}
+              selected={draftFilters.genre === null}
+              onPress={() =>
+                setDraftFilters((current) =>
+                  updateDiscoverFilters(current, { genre: null }, capabilities),
+                )
+              }
+            />
+            {PROTOTYPE_GENRES.map((genre) => (
+              <Chip
+                key={genre}
+                label={genre}
+                selected={draftFilters.genre === genre}
+                onPress={() =>
+                  setDraftFilters((current) =>
+                    updateDiscoverFilters(current, { genre }, capabilities),
+                  )
+                }
+              />
+            ))}
+          </ChipRow>
+        </View>
 
-        <Select
-          label={t('catalog:discover.yearLabel')}
-          value={discover.filters.year !== null ? String(discover.filters.year) : 'all'}
-          options={yearSelectOptions}
-          onChange={(nextYear) => {
-            if (nextYear === 'all') {
-              discover.setYear(null);
-              return;
-            }
-            const parsed = Number.parseInt(nextYear, 10);
-            if (Number.isFinite(parsed)) {
-              discover.setYear(parsed);
-            }
-          }}
-        />
+        <View style={styles.sheetSection}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('catalog:discover.yearLabel')}
+          </Text>
+          <ChipRow accessibilityLabel={t('catalog:discover.yearLabel')}>
+            {YEAR_OPTIONS.map((year) => {
+              const parsedYear = year === 'all' ? null : Number.parseInt(year, 10);
+              const isSelected =
+                year === 'all' ? draftFilters.year === null : draftFilters.year === parsedYear;
+              return (
+                <Chip
+                  key={year}
+                  label={year === 'all' ? t('catalog:discover.allYears') : year}
+                  selected={isSelected}
+                  onPress={() =>
+                    setDraftFilters((current) =>
+                      updateDiscoverFilters(current, { year: parsedYear }, capabilities),
+                    )
+                  }
+                />
+              );
+            })}
+          </ChipRow>
+        </View>
 
-        {sortSelectOptions.length > 0 ? (
-          <Select
-            label={t('catalog:discover.sortLabel')}
-            value={discover.filters.sort}
-            options={sortSelectOptions}
-            onChange={discover.setSort}
-          />
+        {sortOptions.length > 0 ? (
+          <View style={styles.sheetSection}>
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: typography.label.fontSize,
+                lineHeight: typography.label.lineHeight,
+                fontWeight: '700',
+              }}
+            >
+              {t('catalog:discover.sortLabel')}
+            </Text>
+            <SegmentedControl
+              options={sortOptions}
+              value={draftFilters.sort}
+              onChange={(nextSort) =>
+                setDraftFilters((current) =>
+                  updateDiscoverFilters(current, { sort: nextSort }, capabilities),
+                )
+              }
+              accessibilityLabel={t('catalog:discover.sortLabel')}
+            />
+          </View>
         ) : null}
       </Sheet>
     </View>
@@ -430,28 +553,49 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  listHeader: {
+    paddingTop: 6,
+    gap: 14,
+  },
+  leadBlock: {
+    gap: 5,
+    marginBottom: 2,
+  },
   toolbarRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
   },
-  sortStrip: {
-    flex: 1,
+  toolbarChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
   activeFilterRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 8,
   },
-  filterPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  gridRow: {
+    gap: 10,
   },
   skeletonGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  sheetSection: {
+    gap: 7,
   },
   sheetFooter: {
     flexDirection: 'row',
+    gap: 8,
+  },
+  sheetFooterButton: {
+    flex: 1,
   },
 });

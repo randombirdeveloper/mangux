@@ -1,0 +1,73 @@
+appId: ${APP_ID}
+name: Sync Status, Beta Telemetry, Export, and Account Lifecycle
+tags:
+  - auth
+  - sync
+  - settings
+  - account-lifecycle
+env:
+  MAESTRO_TEST_EMAIL: ${MAESTRO_TEST_EMAIL:-test@mangux.app}
+  MAESTRO_TEST_PASSWORD: ${MAESTRO_TEST_PASSWORD:-Password123!}
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-profile
+- assertVisible:
+    id: profile-guest-view
+- tapOn:
+    id: profile-open-settings
+- assertVisible: Settings
+- scrollUntilVisible:
+    element:
+      id: settings-beta-telemetry
+    direction: DOWN
+- tapOn:
+    id: settings-beta-telemetry
+- tapOn:
+    id: settings-export-button
+- extendedWaitUntil:
+    visible:
+      id: settings-export-ready
+    timeout: 15000
+- assertVisible:
+    id: settings-export-share-button
+- scrollUntilVisible:
+    element:
+      id: settings-deletion-status-input
+    direction: DOWN
+- assertVisible:
+    id: settings-deletion-status-button
+- assertVisible:
+    id: settings-deletion-web-hint
+- tapOn:
+    id: settings-sign-in-button
+- tapOn:
+    id: sign-in-email-input
+- inputText: ${MAESTRO_TEST_EMAIL}
+- tapOn:
+    id: sign-in-password-input
+- inputText: ${MAESTRO_TEST_PASSWORD}
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: main-bottom-bar
+    timeout: 15000
+- tapOn:
+    id: bottom-tab-profile
+- tapOn:
+    id: profile-open-settings
+- scrollUntilVisible:
+    element:
+      id: settings-sign-out-button
+    direction: DOWN
+- tapOn:
+    id: settings-sign-out-button
+- assertVisible:
+    id: settings-sign-out-dialog
+- tapOn: Sign out
+- assertVisible:
+    id: profile-guest-view

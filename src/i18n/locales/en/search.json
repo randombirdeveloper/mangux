@@ -14,5 +14,12 @@
   "errorTitle": "Search failed",
   "manualAddCta": "Add title manually",
   "recentSearches": "Recent searches",
-  "clearRecent": "Clear history"
+  "clearRecent": "Clear history",
+  "loadMoreError": "Could not load the next page. Please try again.",
+  "resultsHeading": "Search results",
+  "outsideCatalogTitle": "Not in the catalog?",
+  "manualAddTitle": "Add title manually",
+  "manualAddSubtitle": "Create your own movie, series, or reading entry.",
+  "placeholderShort": "Search movies, series, anime, manga",
+  "itemCount": "{{count}} works"
 }

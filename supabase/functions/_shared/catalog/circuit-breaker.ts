@@ -1,4 +1,4 @@
-import type { CatalogProviderId } from './types';
+import type { CatalogProviderId } from './types.ts';
 
 export type CircuitState = 'closed' | 'open' | 'halfOpen';
 

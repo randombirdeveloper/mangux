@@ -10,6 +10,7 @@ import profileEn from './locales/en/profile.json';
 import searchEn from './locales/en/search.json';
 import settingsEn from './locales/en/settings.json';
 import statsEn from './locales/en/stats.json';
+import tierListsEn from './locales/en/tierLists.json';
 import authTr from './locales/tr/auth.json';
 import catalogTr from './locales/tr/catalog.json';
 import commonTr from './locales/tr/common.json';
@@ -22,6 +23,7 @@ import profileTr from './locales/tr/profile.json';
 import searchTr from './locales/tr/search.json';
 import settingsTr from './locales/tr/settings.json';
 import statsTr from './locales/tr/stats.json';
+import tierListsTr from './locales/tr/tierLists.json';
 
 export type I18nNamespace =
   | 'common'
@@ -35,7 +37,8 @@ export type I18nNamespace =
   | 'settings'
   | 'errors'
   | 'credits'
-  | 'legal';
+  | 'legal'
+  | 'tierLists';
 
 export const I18N_NAMESPACES: readonly I18nNamespace[] = [
   'common',
@@ -50,6 +53,7 @@ export const I18N_NAMESPACES: readonly I18nNamespace[] = [
   'errors',
   'credits',
   'legal',
+  'tierLists',
 ];
 
 export const i18nResources = {
@@ -66,6 +70,7 @@ export const i18nResources = {
     errors: errorsTr,
     credits: creditsTr,
     legal: legalTr,
+    tierLists: tierListsTr,
   },
   en: {
     common: commonEn,
@@ -80,6 +85,7 @@ export const i18nResources = {
     errors: errorsEn,
     credits: creditsEn,
     legal: legalEn,
+    tierLists: tierListsEn,
   },
 };
 

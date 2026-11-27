@@ -35,12 +35,17 @@ export default function HomeTabRoute(): ReactElement {
     router.push('/search');
   }, [router]);
 
+  const handleOpenLibrary = useCallback(() => {
+    router.push('/library');
+  }, [router]);
+
   return (
     <HomeScreen
       scopeId={activeScopeId}
       onOpenMedia={handleOpenMedia}
       onOpenDiscover={handleOpenDiscover}
       onOpenSearch={handleOpenSearch}
+      onOpenLibrary={handleOpenLibrary}
     />
   );
 }

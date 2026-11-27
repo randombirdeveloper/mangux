@@ -44,6 +44,8 @@ export type {
   ScopeSnapshot,
   SetChapterCounterInput,
   SetChapterLabelInput,
+  SetChapterUnitsInput,
+  SetEpisodeProgressInput,
   SetFavoriteInput,
   SetPrivateNoteInput,
   SetScoreInput,
@@ -55,21 +57,43 @@ export type {
   UpdateStatusInput,
 } from './types';
 export {
+  buildManualEpisodeUnitsForEntry,
   buildManualMediaArtifacts,
+  buildSeasonNumberMap,
   canTransitionChapterModeToUnits,
   canonicalizeJson,
   checkUndoSuperseding,
   computeActionPayloadHash,
+  computeChapterUnitRangeChanges,
+  computeEpisodeUnitRangeChanges,
   createNextRunId,
   defaultTrackingFormatForKind,
   determineInitialChapterProgress,
   internalScoreToUi,
+  isEpisodePositionHigher,
+  parseEpisodePositionFromUnit,
+  resolveEpisodeProgressFromUnits,
   resolveStatusOnProgress,
   selectNextNormalReleasedUnit,
   shouldSuggestCompletion,
   uiScoreToInternal,
 } from './rules';
-export type { ProgressStatusResolution, UndoSupersedingCheck } from './rules';
+export type {
+  ChapterRangeChangesResult,
+  EpisodeRangeChanges,
+  ProgressStatusResolution,
+  UndoSupersedingCheck,
+} from './rules';
+export {
+  computeEntryProgressPercent,
+  countActiveRunCompletedUnits,
+  formatEntryProgressText,
+} from './progress-summary';
+export type {
+  FormatEntryProgressOptions,
+  ProgressSummaryKey,
+  ProgressSummaryTranslator,
+} from './progress-summary';
 export type { LibraryRepository } from './repository';
 export { LibraryDomainError, SqliteLibraryRepository } from './sqlite-library-repository';
 export type { SqliteLibraryRepositoryOptions } from './sqlite-library-repository';
@@ -106,6 +130,7 @@ export {
   setDefaultLibraryRepository,
   subscribeLibraryScope,
   useLibrary,
+  useLibraryOutboxSummary,
   useLibraryRepository,
 } from './use-library';
 export type { LibraryRepositoryProviderProps, UseLibraryState } from './use-library';

@@ -8,7 +8,7 @@ import {
   type CatalogResult,
   type ExternalIdRef,
   type ReleaseStatus,
-} from '../types';
+} from '../types.ts';
 import {
   computeExpiresAtIso,
   filterMediaDetailByPolicy,
@@ -17,9 +17,9 @@ import {
   isProviderEnabled,
   TMDB_ATTRIBUTION_TEXT,
   type ProviderPolicy,
-} from '../policy';
-import type { ProviderCircuitBreaker } from '../circuit-breaker';
-import type { ProviderRateLimiter, RateLimitLane } from '../rate-limiter';
+} from '../policy.ts';
+import type { ProviderCircuitBreaker } from '../circuit-breaker.ts';
+import type { ProviderRateLimiter, RateLimitLane } from '../rate-limiter.ts';
 import type {
   ProviderChangeEntry,
   ProviderChangesParams,
@@ -28,7 +28,7 @@ import type {
   ProviderPageResult,
   ProviderPort,
   ProviderSearchParams,
-} from './port';
+} from './port.ts';
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_POSTER_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -45,33 +45,33 @@ const tmdbExternalIdsSchema = z.object({
 
 const tmdbMovieSummarySchema = z.object({
   id: z.number().int(),
-  title: z.string().optional(),
-  original_title: z.string().optional(),
+  title: z.string().nullable().optional(),
+  original_title: z.string().nullable().optional(),
   overview: z.string().nullable().optional(),
   poster_path: z.string().nullable().optional(),
   backdrop_path: z.string().nullable().optional(),
   release_date: z.string().nullable().optional(),
   original_language: z.string().nullable().optional(),
-  genre_ids: z.array(z.number().int()).optional(),
+  genre_ids: z.array(z.number().int()).nullable().optional(),
   vote_average: z.number().nullable().optional(),
   vote_count: z.number().int().nonnegative().nullable().optional(),
-  adult: z.boolean().optional(),
+  adult: z.boolean().nullable().optional(),
 });
 
 const tmdbTvSummarySchema = z.object({
   id: z.number().int(),
-  name: z.string().optional(),
-  original_name: z.string().optional(),
+  name: z.string().nullable().optional(),
+  original_name: z.string().nullable().optional(),
   overview: z.string().nullable().optional(),
   poster_path: z.string().nullable().optional(),
   backdrop_path: z.string().nullable().optional(),
   first_air_date: z.string().nullable().optional(),
-  origin_country: z.array(z.string()).optional(),
+  origin_country: z.array(z.string()).nullable().optional(),
   original_language: z.string().nullable().optional(),
-  genre_ids: z.array(z.number().int()).optional(),
+  genre_ids: z.array(z.number().int()).nullable().optional(),
   vote_average: z.number().nullable().optional(),
   vote_count: z.number().int().nonnegative().nullable().optional(),
-  adult: z.boolean().optional(),
+  adult: z.boolean().nullable().optional(),
 });
 
 const tmdbMoviePageSchema = z.object({
@@ -86,13 +86,19 @@ const tmdbTvPageSchema = z.object({
   results: z.array(tmdbTvSummarySchema),
 });
 
+const tmdbMultiPageSchema = z.object({
+  page: z.number().int().positive(),
+  total_pages: z.number().int().nonnegative(),
+  results: z.array(z.record(z.unknown())),
+});
+
 const tmdbMovieDetailSchema = tmdbMovieSummarySchema.extend({
   runtime: z.number().int().nonnegative().nullable().optional(),
   status: z.string().nullable().optional(),
-  genres: z.array(tmdbGenreSchema).optional(),
-  origin_country: z.array(z.string()).optional(),
+  genres: z.array(tmdbGenreSchema).nullable().optional(),
+  origin_country: z.array(z.string()).nullable().optional(),
   imdb_id: z.string().nullable().optional(),
-  external_ids: tmdbExternalIdsSchema.optional(),
+  external_ids: tmdbExternalIdsSchema.nullable().optional(),
 });
 
 const tmdbSeasonSchema = z.object({
@@ -114,12 +120,12 @@ const tmdbEpisodeSchema = z.object({
 
 const tmdbTvDetailSchema = tmdbTvSummarySchema.extend({
   number_of_episodes: z.number().int().nonnegative().nullable().optional(),
-  episode_run_time: z.array(z.number().int().nonnegative()).optional(),
+  episode_run_time: z.array(z.number().int().nonnegative()).nullable().optional(),
   status: z.string().nullable().optional(),
-  genres: z.array(tmdbGenreSchema).optional(),
-  seasons: z.array(tmdbSeasonSchema).optional(),
-  episodes: z.array(tmdbEpisodeSchema).optional(),
-  external_ids: tmdbExternalIdsSchema.optional(),
+  genres: z.array(tmdbGenreSchema).nullable().optional(),
+  seasons: z.array(tmdbSeasonSchema).nullable().optional(),
+  episodes: z.array(tmdbEpisodeSchema).nullable().optional(),
+  external_ids: tmdbExternalIdsSchema.nullable().optional(),
 });
 
 const tmdbChangesPageSchema = z.object({
@@ -171,6 +177,62 @@ const TMDB_GENRE_NAMES: Readonly<Record<number, string>> = {
   10762: 'kids',
   10765: 'scifi',
 };
+
+const MOVIE_GENRE_IDS_BY_NAME: Readonly<Record<string, string>> = {
+  action: '28',
+  adventure: '12',
+  animation: '16',
+  comedy: '35',
+  crime: '80',
+  documentary: '99',
+  drama: '18',
+  family: '10751',
+  fantasy: '14',
+  history: '36',
+  horror: '27',
+  music: '10402',
+  mystery: '9648',
+  romance: '10749',
+  scifi: '878',
+  'sci-fi': '878',
+  'tv-movie': '10770',
+  thriller: '53',
+  war: '10752',
+  western: '37',
+};
+
+const TV_GENRE_IDS_BY_NAME: Readonly<Record<string, string>> = {
+  action: '10759',
+  adventure: '10759',
+  animation: '16',
+  comedy: '35',
+  crime: '80',
+  documentary: '99',
+  drama: '18',
+  family: '10751',
+  kids: '10762',
+  mystery: '9648',
+  scifi: '10765',
+  'sci-fi': '10765',
+  fantasy: '10765',
+  western: '37',
+};
+
+function resolveTmdbGenreParam(genre: string, kind: 'movie' | 'series'): string {
+  const trimmed = genre.trim();
+  if (/^\d+(,\d+)*$/.test(trimmed)) {
+    return trimmed;
+  }
+  const map = kind === 'movie' ? MOVIE_GENRE_IDS_BY_NAME : TV_GENRE_IDS_BY_NAME;
+  const parts = trimmed
+    .split(',')
+    .map((part) => {
+      const normalized = part.trim().toLowerCase();
+      return map[normalized] ?? part.trim();
+    })
+    .filter((part) => part.length > 0);
+  return parts.join(',');
+}
 
 export function parseRetryAfterHeader(headerValue: string | null, nowMs: number = Date.now()): number | null {
   if (headerValue === null) {
@@ -236,18 +298,18 @@ function mapTmdbStatus(status: string | null | undefined, kind: 'movie' | 'serie
 
 function buildLocalizedTitles(
   locale: string,
-  localizedTitle: string | undefined,
-  originalTitle: string | undefined,
+  localizedTitle: string | null | undefined,
+  originalTitle: string | null | undefined,
 ): { tr?: string; en?: string; original: string } {
   const original =
-    originalTitle !== undefined && originalTitle.trim().length > 0
+    originalTitle !== undefined && originalTitle !== null && originalTitle.trim().length > 0
       ? originalTitle.trim()
-      : localizedTitle !== undefined && localizedTitle.trim().length > 0
+      : localizedTitle !== undefined && localizedTitle !== null && localizedTitle.trim().length > 0
         ? localizedTitle.trim()
         : 'Untitled';
 
   const result: { tr?: string; en?: string; original: string } = { original };
-  if (localizedTitle !== undefined && localizedTitle.trim().length > 0) {
+  if (localizedTitle !== undefined && localizedTitle !== null && localizedTitle.trim().length > 0) {
     if (locale.toLowerCase().startsWith('tr')) {
       result.tr = localizedTitle.trim();
     } else {
@@ -292,8 +354,8 @@ function normalizeImageUrl(base: string, pathValue: string | null | undefined): 
   return `${base}${pathValue}`;
 }
 
-function mapGenresFromIds(ids: readonly number[] | undefined): string[] {
-  if (ids === undefined) {
+function mapGenresFromIds(ids: readonly number[] | null | undefined): string[] {
+  if (ids === undefined || ids === null) {
     return [];
   }
   const result: string[] = [];
@@ -355,8 +417,71 @@ export class TmdbProvider implements ProviderPort {
       };
     }
 
+    if (params.kind === null) {
+      const allowMovie = isKindAllowedByPolicy(this.policy, 'movie');
+      const allowSeries = isKindAllowedByPolicy(this.policy, 'series');
+      if (!allowMovie && !allowSeries) {
+        return {
+          ok: false,
+          error: {
+            kind: 'unsupportedOperation',
+            provider: 'tmdb',
+            operation: 'search:all',
+            retryable: false,
+          },
+        };
+      }
+
+      const queryParams = new URLSearchParams({
+        query: params.query,
+        language: toTmdbLanguageParam(params.locale, params.region),
+        region: params.region.toUpperCase(),
+        page: String(Math.max(1, params.page)),
+        include_adult: params.safeMode ? 'false' : 'true',
+      });
+
+      const responseResult = await this.fetchJson('/search/multi', queryParams, params.signal);
+      if (!responseResult.ok) {
+        return responseResult;
+      }
+
+      const parsed = tmdbMultiPageSchema.safeParse(responseResult.data.payload);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: { kind: 'validation', message: 'INVALID_TMDB_MULTI_SEARCH_DTO', retryable: false },
+        };
+      }
+
+      const items: CanonicalMediaItem[] = [];
+      for (const rawEntry of parsed.data.results) {
+        const mediaType = rawEntry.media_type;
+        if (mediaType === 'movie' && allowMovie) {
+          const parsedMovie = tmdbMovieSummarySchema.safeParse(rawEntry);
+          if (parsedMovie.success && !(params.safeMode && parsedMovie.data.adult === true)) {
+            items.push(this.normalizeMovieSummary(parsedMovie.data, params.locale));
+          }
+        } else if (mediaType === 'tv' && allowSeries) {
+          const parsedTv = tmdbTvSummarySchema.safeParse(rawEntry);
+          if (parsedTv.success && !(params.safeMode && parsedTv.data.adult === true)) {
+            items.push(this.normalizeTvSummary(parsedTv.data, params.locale));
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        data: {
+          items,
+          page: parsed.data.page,
+          totalPages: parsed.data.total_pages,
+          cacheMaxAgeSeconds: responseResult.data.cacheMaxAgeSeconds,
+        },
+      };
+    }
+
     const targetKind: 'movie' | 'series' | null =
-      params.kind === null ? 'movie' : params.kind === 'movie' || params.kind === 'series' ? params.kind : null;
+      params.kind === 'movie' || params.kind === 'series' ? params.kind : null;
 
     if (targetKind === null || !isKindAllowedByPolicy(this.policy, targetKind)) {
       return {
@@ -364,7 +489,7 @@ export class TmdbProvider implements ProviderPort {
         error: {
           kind: 'unsupportedOperation',
           provider: 'tmdb',
-          operation: `search:${params.kind ?? 'all'}`,
+          operation: `search:${params.kind}`,
           retryable: false,
         },
       };
@@ -487,6 +612,11 @@ export class TmdbProvider implements ProviderPort {
       if (params.year !== undefined) {
         queryParams.set(isMovie ? 'primary_release_year' : 'first_air_date_year', String(params.year));
       }
+      if (params.genre !== undefined && params.genre.trim().length > 0) {
+        queryParams.set('with_genres', resolveTmdbGenreParam(params.genre, params.kind));
+      }
+    } else if (params.genre !== undefined && params.genre.trim().length > 0) {
+      queryParams.set('with_genres', resolveTmdbGenreParam(params.genre, params.kind));
     }
 
     const responseResult = await this.fetchJson(endpoint, queryParams, params.signal);
@@ -591,7 +721,7 @@ export class TmdbProvider implements ProviderPort {
       const base = this.normalizeMovieSummary(dto, params.locale);
       const imdbId = dto.external_ids?.imdb_id ?? dto.imdb_id;
       const genres =
-        dto.genres !== undefined
+        dto.genres !== undefined && dto.genres !== null
           ? dto.genres.map((genre) => genre.name.trim().toLowerCase())
           : base.genres;
 
@@ -620,11 +750,11 @@ export class TmdbProvider implements ProviderPort {
     const base = this.normalizeTvSummary(dto, params.locale);
     const mediaId = base.id;
     const genres =
-      dto.genres !== undefined
+      dto.genres !== undefined && dto.genres !== null
         ? dto.genres.map((genre) => genre.name.trim().toLowerCase())
         : base.genres;
     const avgRuntime =
-      dto.episode_run_time !== undefined && dto.episode_run_time.length > 0
+      dto.episode_run_time !== undefined && dto.episode_run_time !== null && dto.episode_run_time.length > 0
         ? Math.round(
             dto.episode_run_time.reduce((sum, item) => sum + item, 0) / dto.episode_run_time.length,
           )
@@ -744,7 +874,11 @@ export class TmdbProvider implements ProviderPort {
   ): CanonicalMediaItem {
     const titles = buildLocalizedTitles(locale, dto.title, dto.original_title);
     const aliases =
-      dto.title !== undefined && dto.original_title !== undefined && dto.title !== dto.original_title
+      dto.title !== undefined &&
+      dto.title !== null &&
+      dto.original_title !== undefined &&
+      dto.original_title !== null &&
+      dto.title !== dto.original_title
         ? [dto.title, dto.original_title]
         : [titles.original];
 
@@ -778,6 +912,8 @@ export class TmdbProvider implements ProviderPort {
       externalIds: buildExternalIds(dto.id, undefined),
       provider: 'tmdb',
       providerExternalId: String(dto.id),
+      isPrototype: false,
+      isManual: false,
       policyVersion: this.policy.policyVersion,
       expiresAt: computeExpiresAtIso(this.policy, 'shelf', this.nowProvider()),
       attribution: this.policy.attributionText ?? TMDB_ATTRIBUTION_TEXT,
@@ -793,7 +929,11 @@ export class TmdbProvider implements ProviderPort {
   ): CanonicalMediaItem {
     const titles = buildLocalizedTitles(locale, dto.name, dto.original_name);
     const aliases =
-      dto.name !== undefined && dto.original_name !== undefined && dto.name !== dto.original_name
+      dto.name !== undefined &&
+      dto.name !== null &&
+      dto.original_name !== undefined &&
+      dto.original_name !== null &&
+      dto.name !== dto.original_name
         ? [dto.name, dto.original_name]
         : [titles.original];
 
@@ -827,6 +967,8 @@ export class TmdbProvider implements ProviderPort {
       externalIds: buildExternalIds(dto.id, undefined),
       provider: 'tmdb',
       providerExternalId: String(dto.id),
+      isPrototype: false,
+      isManual: false,
       policyVersion: this.policy.policyVersion,
       expiresAt: computeExpiresAtIso(this.policy, 'shelf', this.nowProvider()),
       attribution: this.policy.attributionText ?? TMDB_ATTRIBUTION_TEXT,

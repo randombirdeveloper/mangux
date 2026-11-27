@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 const CHUNK_MANIFEST_PREFIX = '__mangux_chunked_v1__:';
 const KEY_REGISTRY_STORAGE_KEY = 'mangux_auth_persisted_keys_v1';
+const REMEMBER_ME_FLAG_STORAGE_KEY = 'mangux_auth_remember_me_flag_v1';
 const DEFAULT_MAX_CHUNK_BYTES = 1800;
 
 const stringArraySchema = z.array(z.string());
@@ -28,7 +29,64 @@ export interface RememberMeStorageOptions {
   readonly onStorageError?: (reason: StorageErrorReason) => void;
 }
 
+function createWebStorageDriver(): SecureStoreDriver {
+  const memoryFallback = new Map<string, string>();
+  const getLocalStorage = (): Storage | null => {
+    try {
+      if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+        return globalThis.localStorage;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  return {
+    async getItemAsync(key: string): Promise<string | null> {
+      const storage = getLocalStorage();
+      if (storage !== null) {
+        try {
+          return storage.getItem(key);
+        } catch {
+          return memoryFallback.get(key) ?? null;
+        }
+      }
+      return memoryFallback.get(key) ?? null;
+    },
+    async setItemAsync(key: string, value: string): Promise<void> {
+      memoryFallback.set(key, value);
+      const storage = getLocalStorage();
+      if (storage !== null) {
+        try {
+          storage.setItem(key, value);
+        } catch {
+          return;
+        }
+      }
+    },
+    async deleteItemAsync(key: string): Promise<void> {
+      memoryFallback.delete(key);
+      const storage = getLocalStorage();
+      if (storage !== null) {
+        try {
+          storage.removeItem(key);
+        } catch {
+          return;
+        }
+      }
+    },
+  };
+}
+
+function isWebRuntime(): boolean {
+  return typeof window !== 'undefined' && typeof document !== 'undefined';
+}
+
 export function createExpoSecureStoreDriver(): SecureStoreDriver {
+  if (isWebRuntime()) {
+    return createWebStorageDriver();
+  }
   return {
     getItemAsync: (key: string) => SecureStore.getItemAsync(key),
     setItemAsync: (key: string, value: string) => SecureStore.setItemAsync(key, value),
@@ -89,12 +147,14 @@ export class RememberMeStorageAdapter implements SupabaseAuthStorage {
   private readonly driver: SecureStoreDriver;
   private readonly maxChunkBytes: number;
   private readonly onStorageError: ((reason: StorageErrorReason) => void) | undefined;
+  private readonly explicitInitialRememberMe: boolean | undefined;
   private readonly storageErrorListeners = new Set<(reason: StorageErrorReason) => void>();
   private readonly memoryStore = new Map<string, string>();
   private rememberMe: boolean;
 
   constructor(options: RememberMeStorageOptions = {}) {
     this.driver = options.driver ?? createExpoSecureStoreDriver();
+    this.explicitInitialRememberMe = options.initialRememberMe;
     this.rememberMe = options.initialRememberMe ?? false;
     this.maxChunkBytes = Math.max(64, options.maxChunkBytes ?? DEFAULT_MAX_CHUNK_BYTES);
     this.onStorageError = options.onStorageError;
@@ -104,11 +164,39 @@ export class RememberMeStorageAdapter implements SupabaseAuthStorage {
     return this.rememberMe;
   }
 
+  public async bootstrapFromDriver(): Promise<boolean> {
+    try {
+      const flag = await this.driver.getItemAsync(REMEMBER_ME_FLAG_STORAGE_KEY);
+      if (flag === '1') {
+        this.rememberMe = true;
+        return true;
+      }
+      if (this.explicitInitialRememberMe === true) {
+        this.rememberMe = true;
+        return true;
+      }
+      this.rememberMe = false;
+      await this.clearPersistedKeys();
+      return false;
+    } catch {
+      this.emitStorageError();
+      if (this.explicitInitialRememberMe !== true) {
+        this.rememberMe = false;
+      }
+      return this.rememberMe;
+    }
+  }
+
   public async setRememberMe(enabled: boolean): Promise<void> {
     this.rememberMe = enabled;
     if (!enabled) {
       await this.clearPersistedKeys();
       return;
+    }
+    try {
+      await this.driver.setItemAsync(REMEMBER_ME_FLAG_STORAGE_KEY, '1');
+    } catch {
+      this.emitStorageError();
     }
     for (const [key, value] of this.memoryStore.entries()) {
       await this.writeToSecureStore(key, value);
@@ -179,6 +267,11 @@ export class RememberMeStorageAdapter implements SupabaseAuthStorage {
     }
     try {
       await this.driver.deleteItemAsync(KEY_REGISTRY_STORAGE_KEY);
+    } catch {
+      this.emitStorageError();
+    }
+    try {
+      await this.driver.deleteItemAsync(REMEMBER_ME_FLAG_STORAGE_KEY);
     } catch {
       this.emitStorageError();
     }

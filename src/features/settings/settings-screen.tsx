@@ -1,26 +1,36 @@
-import { useMemo, useState, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { HeadBar } from '@/components/head-bar';
 import {
+  ActionCard,
   Badge,
   Button,
   Dialog,
   ErrorBanner,
+  SectionHeader,
   Select,
+  Sheet,
   Switch,
   TextInput,
   type SelectOption,
 } from '@/components/ui';
 import { useAuth } from '@/features/auth';
-import { useLibrary } from '@/features/library';
+import { resolveAppErrorTranslation } from '@/features/catalog';
+import { CsvImportSheet } from '@/features/library/csv-import-sheet';
+import { useLibraryOutboxSummary } from '@/features/library';
 import {
   changeUiLanguage,
+  formatLocalizedDate,
   useLanguagePreferences,
   type ContentLanguage,
   type DiscoveryRegion,
 } from '@/i18n';
+import { appConfig } from '@/lib/config';
+import { isBetaTelemetryOptedIn, setBetaTelemetryOptIn } from '@/lib/observability';
 import {
   useTheme,
   useThemePreferences,
@@ -29,18 +39,37 @@ import {
 } from '@/theme';
 import type {
   AccentColor,
+  AppError,
   DarkSurface,
   LightSurface,
   ThemeMode,
   UiLanguage,
 } from '@/types';
 
+import { AccountDataRemoteError, type AccountDeletionStatusResult } from './account-data-remote';
 import { CreditsSection } from './credits-section';
+import { deliverExportJson } from './export-delivery';
 import {
   ACCOUNT_DELETION_CONFIRMATION_WORD,
   isAccountDeletionConfirmed,
   useAccountData,
 } from './use-account-data';
+
+function resolveUiLocale(language: string): UiLanguage {
+  return language.startsWith('tr') ? 'tr' : 'en';
+}
+
+interface AccentSwatchItem {
+  readonly value: AccentColor;
+  readonly hex: string;
+}
+
+const ACCENT_SWATCHES: readonly AccentSwatchItem[] = [
+  { value: 'red', hex: '#D72D4C' },
+  { value: 'blue', hex: '#426ACD' },
+  { value: 'cyan', hex: '#007E87' },
+  { value: 'orange', hex: '#AB531F' },
+];
 
 export interface SettingsScreenProps {
   readonly onNavigateProfile?: () => void;
@@ -57,8 +86,9 @@ export function SettingsScreen({
   onAccountDeleted,
   onBack,
 }: SettingsScreenProps): ReactElement {
-  const { t } = useTranslation(['settings', 'auth', 'profile', 'common', 'errors']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { t, i18n } = useTranslation(['settings', 'auth', 'profile', 'common', 'errors']);
+  const { colors, radii, spacing, typography, resolvedMode, highContrast } = useTheme();
+  const locale = resolveUiLocale(i18n.language);
 
   const {
     mode,
@@ -86,7 +116,8 @@ export function SettingsScreen({
   } = useLanguagePreferences();
 
   const { isAuthenticated, email, activeScopeId, signOut } = useAuth();
-  const { pendingOutboxCount } = useLibrary(activeScopeId);
+  const { summary: { pendingCount: pendingOutboxCount } } =
+    useLibraryOutboxSummary(activeScopeId);
 
   const {
     exportStatus,
@@ -94,16 +125,67 @@ export function SettingsScreen({
     exportError,
     deletionStatus,
     deletionError,
+    deletionStatusToken,
     startExport,
     deleteAccount,
+    checkDeletionStatus,
   } = useAccountData();
 
+  const [betaTelemetryEnabled, setBetaTelemetryEnabled] = useState<boolean>(() =>
+    isBetaTelemetryOptedIn(),
+  );
+  const [exportSharePending, setExportSharePending] = useState(false);
+  const [exportShareError, setExportShareError] = useState<string | null>(null);
+
+  const [accountDataSheetOpen, setAccountDataSheetOpen] = useState(false);
+  const [csvImportSheetOpen, setCsvImportSheetOpen] = useState(false);
   const [signOutDialogOpen, setSignOutDialogOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirmedFlag, setDeleteConfirmedFlag] = useState(false);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
+
+  const [copiedTokenFeedback, setCopiedTokenFeedback] = useState(false);
+  const copyTokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [statusTokenInput, setStatusTokenInput] = useState('');
+  const [checkingDeletionStatus, setCheckingDeletionStatus] = useState(false);
+  const [deletionStatusResult, setDeletionStatusResult] =
+    useState<AccountDeletionStatusResult | null>(null);
+  const [deletionStatusLookupError, setDeletionStatusLookupError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTokenTimerRef.current !== null) {
+        clearTimeout(copyTokenTimerRef.current);
+        copyTokenTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (deletionStatusToken !== null && deletionStatusToken.length > 0) {
+      setStatusTokenInput(deletionStatusToken);
+    }
+  }, [deletionStatusToken]);
+
+  const translateAppError = (error: AppError): string => {
+    if (error.messageKey === 'settings:data.exportExpired') {
+      return t('settings:data.exportExpired');
+    }
+    if (error.messageKey === 'settings:data.exportFailed') {
+      return t('settings:data.exportFailed');
+    }
+    if (error.messageKey === 'errors:accountDeleted') {
+      return t('errors:accountDeleted');
+    }
+    const descriptor = resolveAppErrorTranslation(error);
+    if (descriptor.key === 'rateLimitedWithRetry' && descriptor.seconds !== undefined) {
+      return t('errors:rateLimitedWithRetry', { seconds: descriptor.seconds });
+    }
+    return t(`errors:${descriptor.key}`);
+  };
 
   const uiLanguageOptions = useMemo<readonly SelectOption<UiLanguage>[]>(
     () => [
@@ -158,16 +240,6 @@ export function SettingsScreen({
     [t],
   );
 
-  const accentOptions = useMemo<readonly SelectOption<AccentColor>[]>(
-    () => [
-      { value: 'red', label: t('settings:appearance.accents.red') },
-      { value: 'blue', label: t('settings:appearance.accents.blue') },
-      { value: 'cyan', label: t('settings:appearance.accents.cyan') },
-      { value: 'orange', label: t('settings:appearance.accents.orange') },
-    ],
-    [t],
-  );
-
   const reduceMotionOptions = useMemo<readonly SelectOption<ReduceMotionPreference>[]>(
     () => [
       { value: 'system', label: t('settings:accessibility.reduceMotionOptions.system') },
@@ -213,25 +285,120 @@ export function SettingsScreen({
       setDeleteDialogOpen(false);
       setDeleteConfirmedFlag(false);
       setDeleteConfirmationText('');
-      if (onAccountDeleted !== undefined) {
+      const hasToken =
+        typeof result.statusToken === 'string' && result.statusToken.trim().length > 0;
+      if (!hasToken && onAccountDeleted !== undefined) {
         onAccountDeleted();
       }
     }
   };
 
-  const sectionCardStyle = {
-    backgroundColor: colors.surfaceRaised,
-    borderColor: colors.border,
-    borderWidth: highContrast ? 2 : 1,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    gap: spacing.md,
+  const handleShareExport = async (): Promise<void> => {
+    if (exportData === null) {
+      return;
+    }
+    setExportSharePending(true);
+    setExportShareError(null);
+    try {
+      await deliverExportJson(exportData);
+    } catch (error) {
+      if (error instanceof AccountDataRemoteError) {
+        setExportShareError(translateAppError(error.appError));
+      } else {
+        setExportShareError(t('settings:data.exportFailed'));
+      }
+    } finally {
+      setExportSharePending(false);
+    }
   };
+
+  const handleCopyDeletionToken = async (): Promise<void> => {
+    if (deletionStatusToken === null || deletionStatusToken.length === 0) {
+      return;
+    }
+    await Clipboard.setStringAsync(deletionStatusToken);
+    setCopiedTokenFeedback(true);
+    if (copyTokenTimerRef.current !== null) {
+      clearTimeout(copyTokenTimerRef.current);
+    }
+    copyTokenTimerRef.current = setTimeout(() => {
+      setCopiedTokenFeedback(false);
+      copyTokenTimerRef.current = null;
+    }, 2000);
+  };
+
+  const handleCheckDeletionStatus = async (): Promise<void> => {
+    const trimmed = statusTokenInput.trim();
+    if (trimmed.length === 0) {
+      setDeletionStatusLookupError(t('errors:validation'));
+      setDeletionStatusResult(null);
+      return;
+    }
+    setCheckingDeletionStatus(true);
+    setDeletionStatusLookupError(null);
+    setDeletionStatusResult(null);
+    try {
+      const lookup = await checkDeletionStatus(trimmed);
+      if (lookup === null) {
+        setDeletionStatusLookupError(t('errors:network'));
+        return;
+      }
+      setDeletionStatusResult(lookup);
+    } catch (error) {
+      if (error instanceof AccountDataRemoteError) {
+        setDeletionStatusLookupError(translateAppError(error.appError));
+      } else {
+        setDeletionStatusLookupError(t('errors:network'));
+      }
+    } finally {
+      setCheckingDeletionStatus(false);
+    }
+  };
+
+  const groupedPanelStyle = {
+    backgroundColor: colors.surfaceRaised,
+    borderColor: highContrast ? colors.border : colors.borderSubtle,
+    borderWidth: highContrast ? 2 : 1,
+    borderRadius: 15,
+    paddingHorizontal: 13,
+  };
+
+  const sheetCardStyle = {
+    backgroundColor: colors.surfaceRaised,
+    borderColor: highContrast ? colors.border : colors.borderSubtle,
+    borderWidth: highContrast ? 2 : 1,
+    borderRadius: 15,
+    padding: 13,
+    gap: 10,
+  };
+
+  const dividerStyle = {
+    height: 1,
+    backgroundColor: colors.borderSubtle,
+  };
+
+  const resolvedExportError =
+    exportStatus === 'error' && exportError !== null
+      ? exportError.messageKey.toLowerCase().includes('expired')
+        ? t('settings:data.exportExpired')
+        : `${t('settings:data.exportFailed')} ${translateAppError(exportError)}`
+      : null;
+
+  const exportServerBadgeLabel =
+    exportStatus === 'pending'
+      ? t('settings:accountDataSheet.exportStatus.pending')
+      : exportStatus === 'ready'
+        ? t('settings:accountDataSheet.exportStatus.ready')
+        : exportStatus === 'error'
+          ? exportError !== null && exportError.messageKey.toLowerCase().includes('expired')
+            ? t('settings:accountDataSheet.exportStatus.expired')
+            : t('settings:accountDataSheet.exportStatus.failed')
+          : null;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
       <HeadBar
-        title={t('settings:title')}
+        title={t('settings:backLabel')}
         showBack
         {...(onBack !== undefined ? { onBack } : {})}
       />
@@ -239,23 +406,110 @@ export function SettingsScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { padding: spacing.md, gap: spacing.lg },
+          { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 28, gap: 20 },
         ]}
       >
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.languageAndRegion')}
-          </Text>
-          <View style={sectionCardStyle}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: colors.text,
+            fontSize: typography.headline.fontSize,
+            lineHeight: typography.headline.lineHeight,
+            fontWeight: '700',
+            letterSpacing: -1.4,
+          }}
+        >
+          {t('settings:title')}
+        </Text>
+
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:sections.appearance')} />
+          <View style={groupedPanelStyle}>
             <Select
-              label={t('settings:language.uiLanguageLabel')}
+              variant="row"
+              iconName="contrast-outline"
+              label={t('settings:appearance.themeRow')}
+              value={mode}
+              options={themeModeOptions}
+              onChange={setMode}
+              testID="settings-theme-mode"
+            />
+            <View style={dividerStyle} />
+            {resolvedMode === 'dark' ? (
+              <Select
+                variant="row"
+                iconName="color-palette-outline"
+                label={t('settings:appearance.surfaceRow')}
+                value={darkSurface}
+                options={darkSurfaceOptions}
+                onChange={setDarkSurface}
+                testID="settings-dark-surface"
+              />
+            ) : (
+              <Select
+                variant="row"
+                iconName="color-palette-outline"
+                label={t('settings:appearance.surfaceRow')}
+                value={lightSurface}
+                options={lightSurfaceOptions}
+                onChange={setLightSurface}
+                testID="settings-light-surface"
+              />
+            )}
+            <View style={dividerStyle} />
+            <View style={styles.accentRow} testID="settings-accent">
+              <Ionicons name="color-palette-outline" size={18} color={colors.accentText} />
+              <Text
+                style={{
+                  flex: 1,
+                  color: colors.text,
+                  fontSize: typography.caption.fontSize,
+                  lineHeight: typography.caption.lineHeight,
+                }}
+                numberOfLines={1}
+              >
+                {t('settings:appearance.accentRow')}
+              </Text>
+              <View style={styles.swatchGroup} accessibilityRole="radiogroup">
+                {ACCENT_SWATCHES.map((item) => {
+                  const selected = accent === item.value;
+                  return (
+                    <Pressable
+                      key={item.value}
+                      onPress={() => setAccent(item.value)}
+                      hitSlop={6}
+                      accessibilityRole="radio"
+                      accessibilityLabel={t(`settings:appearance.accents.${item.value}`)}
+                      accessibilityState={{ selected }}
+                      testID={`settings-accent-${item.value}`}
+                      style={[
+                        styles.swatchOuter,
+                        {
+                          borderColor: selected ? colors.text : 'transparent',
+                          borderWidth: selected ? 1.5 : 0,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.swatchInner, { backgroundColor: item.hex }]}>
+                        {selected ? (
+                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        </View>
+
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:sections.languageAndRegion')} />
+          <View style={groupedPanelStyle}>
+            <Select
+              variant="row"
+              iconName="globe-outline"
+              label={t('settings:language.uiRow')}
               value={uiLanguage}
               options={uiLanguageOptions}
               onChange={(next) => {
@@ -263,15 +517,21 @@ export function SettingsScreen({
               }}
               testID="settings-ui-language"
             />
+            <View style={dividerStyle} />
             <Select
-              label={t('settings:language.contentLanguageLabel')}
+              variant="row"
+              iconName="language-outline"
+              label={t('settings:language.titleLanguageRow')}
               value={contentLanguage}
               options={contentLanguageOptions}
               onChange={setContentLanguage}
               testID="settings-content-language"
             />
+            <View style={dividerStyle} />
             <Select
-              label={t('settings:language.discoveryRegionLabel')}
+              variant="row"
+              iconName="location-outline"
+              label={t('settings:language.regionRow')}
               value={discoveryRegion}
               options={regionOptions}
               onChange={setDiscoveryRegion}
@@ -280,77 +540,34 @@ export function SettingsScreen({
           </View>
         </View>
 
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.appearance')}
-          </Text>
-          <View style={sectionCardStyle}>
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:sections.accessibility')} />
+          <View style={groupedPanelStyle}>
+            <View style={styles.switchRow}>
+              <Ionicons name="eye-outline" size={18} color={colors.accentText} />
+              <Switch
+                label={t('settings:accessibility.highContrastRow')}
+                value={highContrastPref}
+                onValueChange={setHighContrast}
+                testID="settings-high-contrast"
+                style={styles.flexSwitch}
+              />
+            </View>
+            <View style={dividerStyle} />
             <Select
-              label={t('settings:appearance.modeLabel')}
-              value={mode}
-              options={themeModeOptions}
-              onChange={setMode}
-              testID="settings-theme-mode"
-            />
-            <Select
-              label={t('settings:appearance.darkSurfaceLabel')}
-              value={darkSurface}
-              options={darkSurfaceOptions}
-              onChange={setDarkSurface}
-              testID="settings-dark-surface"
-            />
-            <Select
-              label={t('settings:appearance.lightSurfaceLabel')}
-              value={lightSurface}
-              options={lightSurfaceOptions}
-              onChange={setLightSurface}
-              testID="settings-light-surface"
-            />
-            <Select
-              label={t('settings:appearance.accentLabel')}
-              value={accent}
-              options={accentOptions}
-              onChange={setAccent}
-              testID="settings-accent"
-            />
-          </View>
-        </View>
-
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.accessibility')}
-          </Text>
-          <View style={sectionCardStyle}>
-            <Switch
-              label={t('settings:accessibility.highContrastLabel')}
-              description={t('settings:accessibility.highContrastHint')}
-              value={highContrastPref}
-              onValueChange={setHighContrast}
-              testID="settings-high-contrast"
-            />
-            <Select
-              label={t('settings:accessibility.reduceMotionLabel')}
+              variant="row"
+              iconName="sparkles-outline"
+              label={t('settings:accessibility.reduceMotionRow')}
               value={reduceMotion}
               options={reduceMotionOptions}
               onChange={setReduceMotion}
               testID="settings-reduce-motion"
             />
+            <View style={dividerStyle} />
             <Select
-              label={t('settings:accessibility.textScaleLabel')}
+              variant="row"
+              iconName="text-outline"
+              label={t('settings:accessibility.textSizeRow')}
               value={largeTextScale}
               options={textScaleOptions}
               onChange={setLargeTextScale}
@@ -359,183 +576,397 @@ export function SettingsScreen({
           </View>
         </View>
 
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.privacyAndData')}
-          </Text>
-          <View style={sectionCardStyle}>
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:sections.privacyAndData')} />
+          <View style={{ gap: 10 }}>
             {onNavigateProfile !== undefined ? (
-              <Button
-                label={t('profile:visibility.title')}
+              <ActionCard
+                iconName="eye-outline"
+                title={t('settings:privacy.visibilityTitle')}
+                description={t('settings:privacy.visibilitySubtitle')}
                 onPress={onNavigateProfile}
-                variant="outline"
-                fullWidth
                 testID="settings-privacy-shortcut"
               />
             ) : null}
 
-            <View style={{ gap: spacing.xs }}>
-              <Text
-                style={{
-                  color: colors.text,
-                  fontSize: typography.bodyStrong.fontSize,
-                  fontWeight: typography.bodyStrong.fontWeight,
-                }}
-              >
-                {t('settings:data.exportTitle')}
-              </Text>
-              <Text
-                style={{
-                  color: colors.muted,
-                  fontSize: typography.caption.fontSize,
-                  lineHeight: typography.caption.lineHeight,
-                }}
-              >
-                {t('settings:data.exportDescription')}
-              </Text>
+            <ActionCard
+              iconName="download-outline"
+              title={t('settings:data.exportTitle')}
+              description={t('settings:privacy.exportSubtitle')}
+              onPress={() => setAccountDataSheetOpen(true)}
+              testID="settings-open-export-sheet"
+            />
 
-              {exportStatus === 'pending' ? (
-                <ErrorBanner message={t('settings:data.exportPending')} tone="info" />
-              ) : null}
+            <ActionCard
+              iconName="document-text-outline"
+              title={t('settings:csv.title')}
+              description={t('settings:csv.description')}
+              onPress={() => setCsvImportSheetOpen(true)}
+              testID="settings-open-csv-import"
+            />
 
-              {exportStatus === 'ready' && exportData !== null ? (
-                <ErrorBanner
-                  message={`${t('settings:data.exportReady')} (${t('common:units.item', { count: exportData.entries.length })})`}
-                  tone="info"
-                  testID="settings-export-ready"
-                />
-              ) : null}
-
-              {exportStatus === 'error' && exportError !== null ? (
-                <ErrorBanner message={t('errors:storage')} tone="danger" />
-              ) : null}
-
-              <Button
-                label={t('settings:data.exportAction')}
-                onPress={() => {
-                  void startExport();
-                }}
-                loading={exportStatus === 'pending'}
-                variant="secondary"
-                fullWidth
-                testID="settings-export-button"
-              />
-            </View>
+            <ActionCard
+              iconName="person-remove-outline"
+              title={t('settings:data.deleteAccountTitle')}
+              description={t('settings:privacy.deleteSubtitle')}
+              onPress={() => setAccountDataSheetOpen(true)}
+              testID="settings-open-delete-sheet"
+            />
           </View>
         </View>
 
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.account')}
-          </Text>
-          <View style={sectionCardStyle}>
-            {isAuthenticated ? (
-              <>
-                <View style={styles.accountRow}>
-                  <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.bodyStrong.fontSize,
-                      flex: 1,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {email ?? activeScopeId}
-                  </Text>
-                  {pendingOutboxCount > 0 ? (
-                    <Badge label={t('common:states.pendingSync')} tone="warning" />
-                  ) : null}
-                </View>
-
-                <Button
-                  label={t('auth:signOut.title')}
-                  onPress={() => setSignOutDialogOpen(true)}
-                  variant="outline"
-                  fullWidth
-                  testID="settings-sign-out-button"
-                />
-
-                <View style={{ gap: spacing.xs }}>
-                  <Text
-                    style={{
-                      color: colors.danger,
-                      fontSize: typography.bodyStrong.fontSize,
-                      fontWeight: typography.bodyStrong.fontWeight,
-                    }}
-                  >
-                    {t('settings:data.deleteAccountTitle')}
-                  </Text>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: typography.caption.fontSize,
-                      lineHeight: typography.caption.lineHeight,
-                    }}
-                  >
-                    {t('settings:data.deleteAccountDescription')}
-                  </Text>
-
-                  {deletionStatus === 'completed' ? (
-                    <ErrorBanner message={t('settings:data.deletePending')} tone="warning" />
-                  ) : null}
-
-                  {deletionError !== null ? (
-                    <ErrorBanner message={t('errors:storage')} tone="danger" />
-                  ) : null}
-
-                  <Button
-                    label={t('settings:data.deleteAccountAction')}
-                    onPress={() => setDeleteDialogOpen(true)}
-                    variant="danger"
-                    fullWidth
-                    testID="settings-delete-account-button"
-                  />
-                </View>
-              </>
-            ) : (
-              <View style={{ gap: spacing.sm }}>
-                <Badge label={t('common:badges.guest')} tone="neutral" />
-                {onNavigateSignIn !== undefined ? (
-                  <Button
-                    label={t('profile:guest.signInCta')}
-                    onPress={onNavigateSignIn}
-                    fullWidth
-                    testID="settings-sign-in-button"
-                  />
-                ) : null}
-              </View>
-            )}
-          </View>
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:sections.account')} />
+          {isAuthenticated ? (
+            <ActionCard
+              iconName="log-out-outline"
+              title={t('auth:signOut.title')}
+              {...(email !== null ? { description: email } : {})}
+              rightSlot={
+                pendingOutboxCount > 0 ? (
+                  <Badge label={t('common:states.pendingSync')} tone="warning" />
+                ) : undefined
+              }
+              onPress={() => setSignOutDialogOpen(true)}
+              testID="settings-sign-out-button"
+            />
+          ) : onNavigateSignIn !== undefined ? (
+            <ActionCard
+              iconName="log-in-outline"
+              title={t('profile:guest.cta')}
+              onPress={onNavigateSignIn}
+              testID="settings-sign-in-button"
+            />
+          ) : null}
         </View>
 
-        <View style={{ gap: spacing.xs }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              fontWeight: typography.subtitle.fontWeight,
-            }}
-          >
-            {t('settings:sections.about')}
-          </Text>
+        <View style={{ gap: 11 }}>
+          <SectionHeader title={t('settings:creditsSection')} />
           <CreditsSection />
         </View>
       </ScrollView>
+
+      <Sheet
+        visible={accountDataSheetOpen}
+        title={t('settings:accountDataSheet.title')}
+        onClose={() => setAccountDataSheetOpen(false)}
+        testID="settings-account-data-sheet"
+        footer={
+          <Button
+            label={t('common:actions.close')}
+            onPress={() => setAccountDataSheetOpen(false)}
+            variant="secondary"
+            fullWidth
+          />
+        }
+      >
+        <View style={sheetCardStyle}>
+          <View style={styles.sheetCardHeader}>
+            <Ionicons name="download-outline" size={18} color={colors.accentText} />
+            <Text
+              style={{
+                flex: 1,
+                color: colors.text,
+                fontSize: typography.caption.fontSize + 1,
+                fontWeight: '700',
+              }}
+            >
+              {t('settings:data.exportTitle')}
+            </Text>
+            {exportServerBadgeLabel !== null ? (
+              <Badge
+                label={exportServerBadgeLabel}
+                tone={
+                  exportStatus === 'ready'
+                    ? 'success'
+                    : exportStatus === 'error'
+                      ? 'danger'
+                      : 'warning'
+                }
+                testID="settings-export-status-badge"
+              />
+            ) : (
+              <Badge label={t('settings:accountDataSheet.jsonBadge')} tone="neutral" />
+            )}
+          </View>
+          <View style={dividerStyle} />
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: typography.caption.fontSize,
+              lineHeight: typography.caption.lineHeight,
+            }}
+          >
+            {t('settings:data.exportDescription')}
+          </Text>
+
+          {pendingOutboxCount > 0 ? (
+            <ErrorBanner
+              message={t('settings:data.exportPendingOutboxNotice', {
+                count: pendingOutboxCount,
+              })}
+              tone="warning"
+              testID="settings-export-pending-outbox"
+            />
+          ) : null}
+
+          {exportStatus === 'pending' ? (
+            <ErrorBanner message={t('settings:data.exportPending')} tone="info" />
+          ) : null}
+
+          {exportStatus === 'ready' && exportData !== null ? (
+            <ErrorBanner
+              message={`${t('settings:data.exportReady')} (${t('common:units.item', { count: exportData.entries.length })})`}
+              tone="info"
+              testID="settings-export-ready"
+            />
+          ) : null}
+
+          {resolvedExportError !== null ? (
+            <ErrorBanner
+              message={resolvedExportError}
+              tone="danger"
+              testID="settings-export-error"
+            />
+          ) : null}
+
+          {exportShareError !== null ? (
+            <ErrorBanner message={exportShareError} tone="danger" />
+          ) : null}
+
+          <View style={styles.sheetButtonRow}>
+            <Button
+              label={t('settings:accountDataSheet.startExport')}
+              onPress={() => {
+                setExportShareError(null);
+                void startExport();
+              }}
+              loading={exportStatus === 'pending'}
+              variant="secondary"
+              size="sm"
+              leftSlot={<Ionicons name="download-outline" size={17} color={colors.text} />}
+              testID="settings-export-button"
+            />
+            {exportStatus === 'ready' && exportData !== null ? (
+              <Button
+                label={t('settings:data.exportShareAction')}
+                onPress={() => {
+                  void handleShareExport();
+                }}
+                loading={exportSharePending}
+                variant="outline"
+                size="sm"
+                testID="settings-export-share-button"
+              />
+            ) : null}
+          </View>
+        </View>
+
+        <View
+          style={[
+            sheetCardStyle,
+            { paddingVertical: 6 },
+          ]}
+        >
+          <Switch
+            label={t('settings:privacy.betaTelemetryLabel')}
+            description={t('settings:privacy.betaTelemetryHint')}
+            value={betaTelemetryEnabled}
+            onValueChange={(next) => {
+              setBetaTelemetryOptIn(next);
+              setBetaTelemetryEnabled(next);
+            }}
+            testID="settings-beta-telemetry"
+          />
+        </View>
+
+        <View style={sheetCardStyle}>
+          <View style={styles.sheetCardHeader}>
+            <Ionicons name="trash-outline" size={18} color={colors.accentText} />
+            <Text
+              style={{
+                flex: 1,
+                color: colors.text,
+                fontSize: typography.caption.fontSize + 1,
+                fontWeight: '700',
+              }}
+            >
+              {t('settings:data.deleteAccountTitle')}
+            </Text>
+          </View>
+          <View style={dividerStyle} />
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: typography.caption.fontSize,
+              lineHeight: typography.caption.lineHeight,
+            }}
+          >
+            {t('settings:data.deleteAccountDescription')}
+          </Text>
+
+          {deletionError !== null ? (
+            <ErrorBanner
+              message={translateAppError(deletionError)}
+              tone="danger"
+              testID="settings-deletion-error"
+            />
+          ) : null}
+
+          {isAuthenticated ? (
+            <View style={styles.sheetButtonRow}>
+              <Button
+                label={t('settings:accountDataSheet.deleteAction')}
+                onPress={() => setDeleteDialogOpen(true)}
+                variant="danger"
+                size="sm"
+                leftSlot={
+                  <Ionicons
+                    name="trash-outline"
+                    size={17}
+                    color={highContrast ? colors.danger : colors.accentText}
+                  />
+                }
+                testID="settings-delete-account-button"
+              />
+            </View>
+          ) : null}
+
+          {deletionStatus === 'completed' ? (
+            <View style={{ gap: spacing.xs }} testID="settings-deletion-completed">
+              <ErrorBanner message={t('settings:data.deletePending')} tone="warning" />
+
+              {deletionStatusToken !== null && deletionStatusToken.length > 0 ? (
+                <View
+                  style={[
+                    styles.tokenCard,
+                    {
+                      backgroundColor: colors.surfaceOverlay,
+                      borderColor: colors.borderSubtle,
+                      borderWidth: 1,
+                      borderRadius: radii.md,
+                      padding: spacing.sm,
+                      gap: spacing.xs,
+                    },
+                  ]}
+                  testID="settings-deletion-token-card"
+                >
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                  >
+                    {t('settings:data.deletionStatusTokenLabel')}
+                  </Text>
+                  <Text
+                    selectable
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.bodyStrong.fontSize,
+                      fontWeight: typography.bodyStrong.fontWeight,
+                    }}
+                    testID="settings-deletion-status-token"
+                  >
+                    {deletionStatusToken}
+                  </Text>
+                  <View style={[styles.tokenActions, { gap: spacing.xs }]}>
+                    <Button
+                      label={
+                        copiedTokenFeedback
+                          ? t('common:actions.copied')
+                          : t('common:actions.copyLink')
+                      }
+                      onPress={() => {
+                        void handleCopyDeletionToken();
+                      }}
+                      variant="outline"
+                      size="sm"
+                      testID="settings-copy-deletion-token"
+                    />
+                    {onAccountDeleted !== undefined ? (
+                      <Button
+                        label={t('common:actions.done')}
+                        onPress={onAccountDeleted}
+                        size="sm"
+                        testID="settings-deletion-done-button"
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={dividerStyle} />
+
+          <TextInput
+            label={t('settings:data.deletionCheckStatusTitle')}
+            value={statusTokenInput}
+            onChangeText={setStatusTokenInput}
+            placeholder={t('settings:data.deletionCheckStatusPlaceholder')}
+            autoCapitalize="none"
+            autoCorrect={false}
+            testID="settings-deletion-status-input"
+          />
+
+          <Button
+            label={t('settings:data.deletionCheckStatusAction')}
+            onPress={() => {
+              void handleCheckDeletionStatus();
+            }}
+            loading={checkingDeletionStatus}
+            variant="outline"
+            size="sm"
+            fullWidth
+            testID="settings-deletion-status-button"
+          />
+
+          {deletionStatusLookupError !== null ? (
+            <ErrorBanner
+              message={deletionStatusLookupError}
+              tone="danger"
+              testID="settings-deletion-status-error"
+            />
+          ) : null}
+
+          {deletionStatusResult !== null ? (
+            deletionStatusResult.found ? (
+              <ErrorBanner
+                message={`${deletionStatusResult.status} · ${formatLocalizedDate(deletionStatusResult.requestedAt, locale)}${deletionStatusResult.completedAt !== null ? ` → ${formatLocalizedDate(deletionStatusResult.completedAt, locale)}` : ''}`}
+                tone="info"
+                testID="settings-deletion-status-result"
+              />
+            ) : (
+              <ErrorBanner
+                message={t('errors:notFound')}
+                tone="warning"
+                testID="settings-deletion-status-not-found"
+              />
+            )
+          ) : null}
+
+          <Text
+            selectable
+            style={{
+              color: colors.muted,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
+            }}
+            testID="settings-deletion-web-hint"
+          >
+            {t('settings:data.deletionWebPathHint', { url: appConfig.accountDeletionUrl })}
+          </Text>
+        </View>
+      </Sheet>
+
+      <CsvImportSheet
+        key={activeScopeId}
+        visible={csvImportSheetOpen}
+        scopeId={activeScopeId}
+        onClose={() => setCsvImportSheetOpen(false)}
+      />
 
       <Dialog
         visible={signOutDialogOpen}
@@ -613,10 +1044,55 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
   },
-  accountRow: {
+  accentRow: {
+    minHeight: 45,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 8,
+    paddingVertical: 8,
+  },
+  swatchGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  swatchOuter: {
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchInner: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  flexSwitch: {
+    flex: 1,
+  },
+  sheetCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sheetButtonRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  tokenCard: {
+    width: '100%',
+  },
+  tokenActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
 });

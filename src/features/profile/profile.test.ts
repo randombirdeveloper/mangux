@@ -58,13 +58,22 @@ jest.mock('expo-router', () => ({
   })),
 }));
 
+import { createLiveProviderCapabilities } from '@/features/catalog';
+import { calculateUserStats } from '@/features/stats';
 import { parseAppConfig } from '@/lib/config';
+import type { CatalogMediaDetail, UnitProgressRecord, UserMediaEntry } from '@/types';
 
 import { RESERVED_HANDLES, normalizeHandle, validateHandle } from './handle-validation';
 import { InMemoryProfileRepository } from './profile-repository';
-import { sanitizePublicProfile } from './repository';
+import { sanitizePinnedTierBoards, sanitizePublicProfile } from './repository';
 import type { ShowcaseCandidate } from './types';
-import { buildCanonicalProfileUrl, copyProfileUrl, shareProfileUrl } from './use-profile';
+import {
+  buildCanonicalProfileUrl,
+  copyProfileUrl,
+  resolveShowcaseCandidateEligibility,
+  shareProfileUrl,
+  synchronizeShowcaseMediaIds,
+} from './use-profile';
 
 function makeCandidate(
   mediaId: string,
@@ -423,6 +432,305 @@ describe('Profile module', () => {
         message: `Check out ${canonical}`,
         url: canonical,
       });
+    });
+  });
+
+  describe('Showcase eligibility policy, synchronization, and public stats parity', () => {
+    function makeEntry(
+      mediaId: string,
+      overrides: Partial<UserMediaEntry> = {},
+    ): UserMediaEntry {
+      return {
+        id: `entry-${mediaId}`,
+        scopeId: 'user:u1',
+        mediaId,
+        mediaKind: 'movie',
+        trackingFormat: 'movie',
+        status: 'completed',
+        score: 80,
+        isFavorite: false,
+        privateNote: null,
+        showInShowcase: false,
+        activeRunId: 'run-1',
+        runCount: 1,
+        chapterProgress: { mode: 'units', completedUnitIds: [], volumeCount: 0 },
+        revision: 1,
+        updatedAt: '2026-11-26T00:00:00.000Z',
+        syncState: 'synced',
+        isManual: false,
+        snapshotTitle: `Title ${mediaId}`,
+        snapshotPosterUrl: 'https://images.mangux.app/' + mediaId + '.jpg',
+        snapshotTotalUnits: 1,
+        snapshotReleaseStatus: 'completed',
+        snapshotRuntimeMinutes: 100,
+        ...overrides,
+      };
+    }
+
+    function makeDetail(
+      mediaId: string,
+      overrides: Partial<CatalogMediaDetail> = {},
+    ): CatalogMediaDetail {
+      return {
+        id: mediaId,
+        kind: 'movie',
+        trackingFormat: 'movie',
+        titles: { original: `Title ${mediaId}` },
+        aliases: [],
+        overview: {},
+        posterUrl: 'https://images.mangux.app/' + mediaId + '.jpg',
+        backdropUrl: null,
+        releaseYear: 2025,
+        releaseStatus: 'completed',
+        genres: [],
+        originCountry: 'TR',
+        originalLanguage: 'tr',
+        totalUnits: 1,
+        totalVolumes: null,
+        runtimeMinutes: 100,
+        averageUnitRuntimeMinutes: 100,
+        sourceRating: null,
+        externalIds: [],
+        provider: 'tmdb',
+        isPrototype: false,
+        isManual: false,
+        isTombstoned: false,
+        policyVersion: 1,
+        expiresAt: null,
+        attribution: null,
+        seasons: [],
+        units: [],
+        ...overrides,
+      };
+    }
+
+    it('checks real catalog policy, tombstones, and environment rules for showcase candidates', () => {
+      const capabilities = createLiveProviderCapabilities({
+        tmdbMode: 'index',
+        anilistMode: 'live',
+      });
+
+      const manualCandidate = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('manual-1', { isManual: true }),
+        detail: null,
+        capabilities,
+        appEnv: 'production',
+      });
+      expect(manualCandidate.allowPublicProfile).toBe(false);
+
+      const tmdbAllowed = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('tmdb-movie-1'),
+        detail: makeDetail('tmdb-movie-1', { provider: 'tmdb' }),
+        capabilities,
+        appEnv: 'production',
+      });
+      expect(tmdbAllowed.allowPublicProfile).toBe(true);
+      expect(tmdbAllowed.provider).toBe('tmdb');
+
+      const tmdbTombstoned = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('tmdb-movie-2'),
+        detail: makeDetail('tmdb-movie-2', { provider: 'tmdb', isTombstoned: true }),
+        capabilities,
+        appEnv: 'production',
+      });
+      expect(tmdbTombstoned.allowPublicProfile).toBe(false);
+      expect(tmdbTombstoned.isTombstoned).toBe(true);
+
+      const anilistRestricted = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('anilist-anime-1'),
+        detail: makeDetail('anilist-anime-1', { provider: 'anilist', kind: 'anime' }),
+        capabilities,
+        appEnv: 'production',
+      });
+      expect(anilistRestricted.allowPublicProfile).toBe(false);
+
+      const protoDevAllowed = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('proto-movie-1'),
+        detail: makeDetail('proto-movie-1', { provider: 'prototype', isPrototype: true }),
+        capabilities: [
+          {
+            provider: 'prototype',
+            mode: 'index',
+            categories: ['movie'],
+            supportedSorts: ['popular'],
+            supportsLiveDiscovery: true,
+            supportsSearch: true,
+            supportsExternalIdLookup: true,
+            allowPublicProfileDisplay: false,
+            allowClientCache: true,
+            manualFallbackRecommended: false,
+            policyVersion: 1,
+            attribution: null,
+          },
+        ],
+        appEnv: 'development',
+      });
+      expect(protoDevAllowed.allowPublicProfile).toBe(true);
+
+      const protoProdBlocked = resolveShowcaseCandidateEligibility({
+        entry: makeEntry('proto-movie-1'),
+        detail: makeDetail('proto-movie-1', { provider: 'prototype', isPrototype: true }),
+        capabilities: [
+          {
+            provider: 'prototype',
+            mode: 'index',
+            categories: ['movie'],
+            supportedSorts: ['popular'],
+            supportsLiveDiscovery: true,
+            supportsSearch: true,
+            supportsExternalIdLookup: true,
+            allowPublicProfileDisplay: false,
+            allowClientCache: true,
+            manualFallbackRecommended: false,
+            policyVersion: 1,
+            attribution: null,
+          },
+        ],
+        appEnv: 'production',
+      });
+      expect(protoProdBlocked.allowPublicProfile).toBe(false);
+    });
+
+    it('synchronizes showInShowcase entries with profile.showcaseMediaIds cleanly and caps at 6', () => {
+      const candidates = [
+        makeCandidate('m1'),
+        makeCandidate('m2'),
+        makeCandidate('m3'),
+        makeCandidate('m4'),
+        makeCandidate('m5'),
+        makeCandidate('m6'),
+        makeCandidate('m7'),
+      ];
+      const entries: UserMediaEntry[] = [
+        makeEntry('m2', { showInShowcase: true }),
+        makeEntry('m3', { showInShowcase: true }),
+        makeEntry('m4', { showInShowcase: true }),
+        makeEntry('m5', { showInShowcase: true }),
+        makeEntry('m6', { showInShowcase: true }),
+        makeEntry('m7', { showInShowcase: true }),
+        makeEntry('m-manual', { isManual: true, showInShowcase: true }),
+      ];
+
+      const merged = synchronizeShowcaseMediaIds(['m1', 'm-manual', 'm1'], entries, candidates);
+      expect(merged).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+    });
+
+    it('excludes pending changes from public preview stats when includePending is false', () => {
+      const syncedEntry = makeEntry('m-synced', { syncState: 'synced' });
+      const pendingEntry = makeEntry('m-pending', { syncState: 'pending' });
+      const unitProgress: UnitProgressRecord[] = [
+        {
+          id: 'up-1',
+          scopeId: 'user:u1',
+          mediaId: 'm-synced',
+          unitId: 'movie',
+          runId: 'run-1',
+          unitType: 'movie',
+          runtimeMinutes: 100,
+          runtimeIsEstimate: false,
+          completedAt: '2026-11-26T00:00:00.000Z',
+          undoneAt: null,
+          actionId: 'a1',
+        },
+        {
+          id: 'up-2',
+          scopeId: 'user:u1',
+          mediaId: 'm-pending',
+          unitId: 'movie',
+          runId: 'run-1',
+          unitType: 'movie',
+          runtimeMinutes: 120,
+          runtimeIsEstimate: false,
+          completedAt: '2026-11-26T01:00:00.000Z',
+          undoneAt: null,
+          actionId: 'a2',
+        },
+      ];
+
+      const ownerStats = calculateUserStats([syncedEntry, pendingEntry], unitProgress, {
+        includePending: true,
+      });
+      const publicPreviewStats = calculateUserStats([syncedEntry, pendingEntry], unitProgress, {
+        includePending: false,
+      });
+
+      expect(ownerStats.completedMovies).toBe(2);
+      expect(ownerStats.totalWatchMinutes).toBe(220);
+      expect(publicPreviewStats.completedMovies).toBe(1);
+      expect(publicPreviewStats.totalWatchMinutes).toBe(100);
+    });
+  });
+
+  describe('Pinned tier boards sanitization and max-3 enforcement', () => {
+    it('deduplicates, caps at 3, and reindexes pinned tier boards in sanitizePublicProfile and InMemoryProfileRepository', async () => {
+      const sanitizedList = sanitizePinnedTierBoards([
+        { shareId: 'share-1', kind: 'list', title: 'Top Anime', version: 1, position: 2 },
+        { shareId: 'share-1', kind: 'list', title: 'Duplicate', version: 1, position: 0 },
+        { shareId: 'share-2', kind: 'template', title: 'Sci-Fi Starter', version: 2, position: 1 },
+        { shareId: 'share-3', kind: 'list', title: 'Manga Classics', version: 1, position: 2 },
+        { shareId: 'share-4', kind: 'list', title: 'Overflow Board', version: 1, position: 0 },
+      ]);
+
+      expect(sanitizedList).toEqual([
+        { shareId: 'share-1', kind: 'list', title: 'Top Anime', version: 1, position: 0 },
+        { shareId: 'share-2', kind: 'template', title: 'Sci-Fi Starter', version: 2, position: 1 },
+        { shareId: 'share-3', kind: 'list', title: 'Manga Classics', version: 1, position: 2 },
+      ]);
+
+      const sanitizedProfile = sanitizePublicProfile({
+        handle: 'tier_user',
+        displayName: 'Tier User',
+        bio: null,
+        publicAvatarUrl: null,
+        showStats: false,
+        showShowcase: false,
+        showcaseMediaIds: [],
+        showcaseCandidates: [],
+        pinnedTierBoards: sanitizedList,
+        stats: null,
+        attributions: [],
+        updatedAt: '2026-11-26T00:00:00.000Z',
+      });
+
+      expect(sanitizedProfile.pinnedTierBoards).toHaveLength(3);
+      expect(sanitizedProfile.pinnedTierBoards?.map((b) => b.shareId)).toEqual([
+        'share-1',
+        'share-2',
+        'share-3',
+      ]);
+
+      const repo = new InMemoryProfileRepository();
+      await repo.updateProfile(
+        'user-tier',
+        {
+          displayName: 'Tier User',
+          handle: 'tier_user',
+          bio: null,
+          visibility: 'public',
+          showStats: false,
+          showShowcase: false,
+          showcaseMediaIds: [],
+        },
+        {
+          isOnline: true,
+          showcaseCandidates: [],
+          stats: null,
+          attributions: [],
+        },
+      );
+      repo.setPinnedTierBoards('user-tier', [
+        { shareId: 's1', kind: 'list', title: 'Board 1', version: 1, position: 0 },
+        { shareId: 's2', kind: 'template', title: 'Template 2', version: 1, position: 1 },
+        { shareId: 's3', kind: 'list', title: 'Board 3', version: 3, position: 2 },
+        { shareId: 's4', kind: 'list', title: 'Board 4', version: 1, position: 2 },
+      ]);
+
+      const lookup = await repo.getPublicProfileByHandle('tier_user');
+      expect(lookup.status).toBe('available');
+      if (lookup.status === 'available') {
+        expect(lookup.profile.pinnedTierBoards).toHaveLength(3);
+        expect(lookup.profile.pinnedTierBoards?.map((b) => b.shareId)).toEqual(['s1', 's2', 's3']);
+      }
     });
   });
 });

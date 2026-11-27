@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   chapterProgressModeSchema,
+  episodeProgressSchema,
   mediaKindSchema,
   mediaReleaseStatusSchema,
   primaryMediaKindSchema,
@@ -34,8 +35,10 @@ export const userMediaRowSchema = z.object({
   active_run_id: z.string(),
   run_count: z.number().int(),
   chapter_progress_json: z.string(),
+  episode_progress_json: z.string().nullable().optional(),
   revision: z.number().int(),
   updated_at: z.string(),
+  last_progress_at: z.string().nullable().optional(),
   sync_state: syncStateSchema,
   is_manual: z.number().int(),
   snapshot_title: z.string(),
@@ -45,6 +48,29 @@ export const userMediaRowSchema = z.object({
   snapshot_runtime_minutes: z.number().nullable(),
   conflict_payload_json: z.string().nullable(),
 });
+
+export const offlineSearchCandidateRowSchema = z.object({
+  id: z.string(),
+  media_id: z.string(),
+  media_kind: mediaKindSchema,
+  snapshot_title: z.string(),
+  snapshot_poster_url: z.string().nullable(),
+  is_manual: z.number().int(),
+  status: trackingStatusSchema,
+});
+
+export function parseOfflineSearchCandidate(raw: unknown) {
+  const row = offlineSearchCandidateRowSchema.parse(raw);
+  return {
+    id: row.id,
+    mediaId: row.media_id,
+    mediaKind: row.media_kind,
+    snapshotTitle: row.snapshot_title,
+    snapshotPosterUrl: row.snapshot_poster_url,
+    isManual: row.is_manual === 1,
+    status: row.status,
+  };
+}
 
 export const unitProgressRowSchema = z.object({
   id: z.string(),
@@ -107,6 +133,10 @@ export const countRowSchema = z.object({
   total: z.number().int(),
 });
 
+export const localMetaRowSchema = z.object({
+  value: z.string(),
+});
+
 export const entryConflictRowSchema = z.object({
   conflict_payload_json: z.string().nullable(),
 });
@@ -151,12 +181,42 @@ export const movieUndoPayloadSchema = z.object({
   runId: z.string(),
 });
 
+export const episodeProgressUnitSnapshotSchema = z.object({
+  unitId: z.string(),
+  unitType: z.enum(['movie', 'episode', 'chapter', 'volume']),
+  runtimeMinutes: z.number().nullable(),
+  runtimeIsEstimate: z.boolean(),
+});
+
+export const setEpisodeProgressUndoPayloadSchema = z.object({
+  runId: z.string(),
+  previousEpisodeProgress: episodeProgressSchema.nullable(),
+  nextEpisodeProgress: episodeProgressSchema.nullable(),
+  completedUnits: z.array(z.string()),
+  undoneUnitIds: z.array(z.string()),
+  completedUnitPayloads: z.array(episodeProgressUnitSnapshotSchema).optional(),
+});
+
+export const setChapterUnitsUndoPayloadSchema = z.object({
+  runId: z.string(),
+  previousChapterProgress: chapterProgressModeSchema,
+  nextChapterProgress: chapterProgressModeSchema,
+  completedUnits: z.array(z.string()),
+  undoneUnitIds: z.array(z.string()),
+});
+
 export type TrackingEventRow = TrackingEventRecord & { readonly seqId: number };
 
 export function parseUserMediaRow(raw: unknown): UserMediaEntry {
   const row = userMediaRowSchema.parse(raw);
   const chapterRaw: unknown = JSON.parse(row.chapter_progress_json);
   const chapterProgress = chapterProgressModeSchema.parse(chapterRaw);
+  const episodeProgressRaw: unknown =
+    row.episode_progress_json !== undefined && row.episode_progress_json !== null
+      ? JSON.parse(row.episode_progress_json)
+      : null;
+  const episodeProgress =
+    episodeProgressRaw === null ? null : episodeProgressSchema.parse(episodeProgressRaw);
   return {
     id: row.id,
     scopeId: row.scope_id,
@@ -171,8 +231,10 @@ export function parseUserMediaRow(raw: unknown): UserMediaEntry {
     activeRunId: row.active_run_id,
     runCount: row.run_count,
     chapterProgress,
+    episodeProgress,
     revision: row.revision,
     updatedAt: row.updated_at,
+    lastProgressAt: row.last_progress_at ?? null,
     syncState: row.sync_state,
     isManual: row.is_manual === 1,
     snapshotTitle: row.snapshot_title,

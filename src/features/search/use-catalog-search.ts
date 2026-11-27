@@ -40,6 +40,7 @@ export interface CatalogSearchState {
   readonly failedProviders: readonly ProviderId[];
   readonly freshness: CatalogFreshness | null;
   readonly error: AppError | null;
+  readonly loadMoreError: AppError | null;
   readonly canOfferManualAdd: boolean;
 }
 
@@ -96,6 +97,7 @@ export class SearchController {
       failedProviders: [],
       freshness: null,
       error: null,
+      loadMoreError: null,
       canOfferManualAdd: false,
     };
   }
@@ -157,6 +159,7 @@ export class SearchController {
       failedProviders: [],
       freshness: null,
       error: null,
+      loadMoreError: null,
       canOfferManualAdd: false,
     });
   }
@@ -182,6 +185,13 @@ export class SearchController {
       region: this.region,
     });
 
+    const keyChanged = normalizedKey !== this.state.normalizedKey;
+    if (keyChanged) {
+      this.clearDebounce();
+      this.abortInFlight();
+      this.generation += 1;
+    }
+
     if (this.state.isComposing) {
       this.clearDebounce();
       this.emit({
@@ -189,6 +199,21 @@ export class SearchController {
         rawQuery,
         normalizedQuery,
         normalizedKey,
+        ...(keyChanged
+          ? {
+              status: 'idle' as const,
+              items: [],
+              nextCursor: null,
+              totalEstimate: null,
+              isLoadingMore: false,
+              partial: false,
+              failedProviders: [],
+              freshness: null,
+              error: null,
+              loadMoreError: null,
+              canOfferManualAdd: false,
+            }
+          : {}),
       });
       return;
     }
@@ -209,6 +234,21 @@ export class SearchController {
       rawQuery,
       normalizedQuery,
       normalizedKey,
+      ...(keyChanged
+        ? {
+            status: 'idle' as const,
+            items: [],
+            nextCursor: null,
+            totalEstimate: null,
+            isLoadingMore: false,
+            partial: false,
+            failedProviders: [],
+            freshness: null,
+            error: null,
+            loadMoreError: null,
+            canOfferManualAdd: false,
+          }
+        : {}),
     });
     this.scheduleDebouncedSearch();
   }
@@ -277,6 +317,7 @@ export class SearchController {
       totalEstimate: null,
       isLoadingMore: false,
       error: null,
+      loadMoreError: null,
     });
     void this.executeFirstPage();
   }
@@ -312,6 +353,7 @@ export class SearchController {
       totalEstimate: null,
       isLoadingMore: false,
       error: null,
+      loadMoreError: null,
     });
     void this.executeFirstPage();
   }
@@ -396,6 +438,7 @@ export class SearchController {
       partial: false,
       failedProviders: [],
       error: null,
+      loadMoreError: null,
       canOfferManualAdd: false,
     });
 
@@ -440,7 +483,8 @@ export class SearchController {
         failedProviders: response.failedProviders,
         freshness: response.freshness,
         error: null,
-        canOfferManualAdd: status === 'empty' || (status === 'partial' && uniqueItems.length === 0),
+        loadMoreError: null,
+        canOfferManualAdd: true,
       });
     } catch (error) {
       if (
@@ -470,6 +514,7 @@ export class SearchController {
         partial: false,
         failedProviders: [],
         error: appError,
+        loadMoreError: null,
         canOfferManualAdd: true,
       });
     }
@@ -497,6 +542,7 @@ export class SearchController {
       ...this.state,
       isLoadingMore: true,
       error: null,
+      loadMoreError: null,
     });
 
     try {
@@ -527,6 +573,13 @@ export class SearchController {
       const mergedFailedProviders = Array.from(
         new Set([...this.state.failedProviders, ...response.failedProviders]),
       );
+      const mergedFreshness = this.state.freshness === null
+        ? response.freshness
+        : {
+            ...response.freshness,
+            stale: this.state.freshness.stale || response.freshness.stale,
+            noStore: this.state.freshness.noStore || response.freshness.noStore,
+          };
 
       this.emit({
         ...this.state,
@@ -537,8 +590,9 @@ export class SearchController {
         isLoadingMore: false,
         partial: mergedPartial,
         failedProviders: mergedFailedProviders,
-        freshness: response.freshness,
+        freshness: mergedFreshness,
         error: null,
+        loadMoreError: null,
       });
     } catch (error) {
       if (
@@ -561,6 +615,7 @@ export class SearchController {
         ...this.state,
         isLoadingMore: false,
         error: appError,
+        loadMoreError: appError,
       });
     }
   }

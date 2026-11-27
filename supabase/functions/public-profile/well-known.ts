@@ -7,8 +7,8 @@ export interface AppLinkConfig {
 
 export const DEFAULT_APP_LINK_CONFIG: AppLinkConfig = {
   iosTeamId: 'MANGUXTEAM',
-  iosBundleId: 'com.mangux.app',
-  androidPackageName: 'com.mangux.app',
+  iosBundleId: 'app.mangux.mobile',
+  androidPackageName: 'app.mangux.mobile',
   androidSha256Fingerprints: [
     '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00',
   ],
@@ -42,7 +42,13 @@ export function buildAppleAppSiteAssociation(
       details: [
         {
           appIDs: [`${config.iosTeamId}.${config.iosBundleId}`],
-          components: [{ '/': '/u/*' }, { '/': '/media/*' }],
+          components: [
+            { '/': '/u/*' },
+            { '/': '/media/*' },
+            { '/': '/t/*' },
+            { '/': '/templates/*' },
+            { '/': '/auth/callback' },
+          ],
         },
       ],
     },

@@ -67,10 +67,15 @@ import {
   type GuestMergeCommitPayload,
   type GuestMergeRemoteAdapter,
 } from '@/features/library';
+import { AuthError, type Session } from '@supabase/supabase-js';
 import type { AppConfig } from '@/lib/config';
 import { createAppQueryClient } from '@/lib/query';
 import { MemorySqliteDriver, createUuid, isValidUuid } from '@/lib/storage';
-import { RememberMeStorageAdapter, type SecureStoreDriver } from '@/lib/supabase';
+import {
+  RememberMeStorageAdapter,
+  createManguxSupabaseClient,
+  type SecureStoreDriver,
+} from '@/lib/supabase';
 
 import {
   CallbackDeduplicator,
@@ -80,7 +85,10 @@ import {
 import { resolveGuestMergeAdapter } from './guest-merge-modal';
 import { classifyAuthError, type AuthActionResult, type VerifyCallbackOutcome } from './repository';
 import { useAuthStore } from './store';
-import { LocalPrototypeAuthRepository } from './supabase-auth-repository';
+import {
+  LocalPrototypeAuthRepository,
+  SupabaseAuthRepository,
+} from './supabase-auth-repository';
 import {
   executeAuthCallback,
   executeBootstrapAuth,
@@ -212,6 +220,123 @@ describe('Auth module', () => {
       expect(useAuthStore.getState().status).toBe('guest');
       expect(useAuthStore.getState().activeScopeId).toBe('guest');
     });
+
+    it('cold-restarts RememberMeStorageAdapter without initialRememberMe flag for ON and OFF', async () => {
+      const secureStore = createMockSecureStore();
+      const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+      const queryClient = createAppQueryClient();
+
+      const storage1 = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const repo1 = new LocalPrototypeAuthRepository({ storage: storage1 });
+
+      const signInOn = await executeSignIn({
+        email: 'demo@mangux.app',
+        password: 'password123',
+        rememberMe: true,
+        authRepository: repo1,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(signInOn.result.ok).toBe(true);
+      expect(secureStore.store.get('mangux_auth_remember_me_flag_v1')).toBe('1');
+
+      useAuthStore.getState().resetAuthStore();
+
+      const coldStorageOn = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const coldRepoOn = new LocalPrototypeAuthRepository({ storage: coldStorageOn });
+      const coldBootOn = await executeBootstrapAuth({
+        authRepository: coldRepoOn,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(coldBootOn.status).toBe('authenticated');
+      expect(coldStorageOn.isRememberMeEnabled()).toBe(true);
+      expect(useAuthStore.getState().status).toBe('authenticated');
+
+      await executeSignOut({
+        authRepository: coldRepoOn,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+
+      const storageOff1 = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const repoOff1 = new LocalPrototypeAuthRepository({ storage: storageOff1 });
+      await executeSignIn({
+        email: 'demo@mangux.app',
+        password: 'password123',
+        rememberMe: false,
+        authRepository: repoOff1,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+
+      useAuthStore.getState().resetAuthStore();
+
+      const coldStorageOff = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const coldRepoOff = new LocalPrototypeAuthRepository({ storage: coldStorageOff });
+      const coldBootOff = await executeBootstrapAuth({
+        authRepository: coldRepoOff,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(coldBootOff.status).toBe('guest');
+      expect(coldStorageOff.isRememberMeEnabled()).toBe(false);
+      expect(useAuthStore.getState().status).toBe('guest');
+    });
+
+    it('bootstraps RememberMeStorageAdapter before calling Supabase getSession on cold start', async () => {
+      const secureStore = createMockSecureStore();
+      const firstStorage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      await firstStorage.setRememberMe(true);
+      await firstStorage.setItem('sb-session', 'persisted');
+
+      const coldStorage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const client = createManguxSupabaseClient({
+        url: 'https://example.supabase.co',
+        publishableKey: 'sb_publishable_test_key',
+        storage: coldStorage,
+      });
+      expect(client).not.toBeNull();
+      if (client === null) {
+        return;
+      }
+
+      let rememberedDuringGetSession = false;
+      const getSessionSpy = jest.spyOn(client.auth, 'getSession').mockImplementation(async () => {
+        rememberedDuringGetSession = coldStorage.isRememberMeEnabled();
+        return {
+          data: {
+            session: {
+              access_token: 'tok-cold-1',
+              refresh_token: 'ref-cold-1',
+              expires_in: 3600,
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              token_type: 'bearer',
+              user: {
+                id: 'supa-user-1',
+                email: 'supa@mangux.app',
+                app_metadata: {},
+                user_metadata: {},
+                aud: 'authenticated',
+                created_at: '2026-11-26T00:00:00.000Z',
+              },
+            },
+          },
+          error: null,
+        };
+      });
+
+      const supaRepo = new SupabaseAuthRepository({ client, storage: coldStorage });
+      const boot = await supaRepo.bootstrap();
+      expect(getSessionSpy).toHaveBeenCalledTimes(1);
+      expect(rememberedDuringGetSession).toBe(true);
+      expect(boot.status).toBe('authenticated');
+      if (boot.status === 'authenticated') {
+        expect(boot.session.userId).toBe('supa-user-1');
+        expect(boot.session.rememberMe).toBe(true);
+      }
+      await supaRepo.stopAutoRefresh();
+    });
   });
 
   describe('Callback parsing, operation types, idempotency, and expired recovery', () => {
@@ -306,6 +431,257 @@ describe('Auth module', () => {
         expect(second.deduplicated).toBe(true);
       }
       expect(verifySpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not permanently cache transient network/timeout callback errors so retries succeed', async () => {
+      const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+      const queryClient = createAppQueryClient();
+      const authRepo = new LocalPrototypeAuthRepository();
+      const deduplicator = new CallbackDeduplicator<AuthActionResult<VerifyCallbackOutcome>>();
+      const callbackUrl = 'mangux://auth/callback?type=signup&token_hash=signup_tok_retry_1';
+
+      authRepo.setNetworkOffline(true);
+      const offlineAttempt = await executeAuthCallback({
+        input: callbackUrl,
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator,
+        queryClient,
+      });
+      expect(offlineAttempt.status).toBe('failed');
+      if (offlineAttempt.status === 'failed') {
+        expect(offlineAttempt.failureReason).toBe('network');
+        expect(offlineAttempt.recoveryAction).toBe('retry');
+        expect(offlineAttempt.error.retryable).toBe(true);
+      }
+
+      authRepo.setNetworkOffline(false);
+      const retryAttempt = await executeAuthCallback({
+        input: callbackUrl,
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator,
+        queryClient,
+      });
+      expect(retryAttempt.status).toBe('verified');
+      if (retryAttempt.status === 'verified') {
+        expect(retryAttempt.deduplicated).toBe(false);
+      }
+    });
+
+    it('caches non-retryable callback failures and differentiates expired, invalid, and replayed states', async () => {
+      const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+      const queryClient = createAppQueryClient();
+      const authRepo = new LocalPrototypeAuthRepository();
+      const verifySpy = jest.spyOn(authRepo, 'verifyCallback');
+      const deduplicator = new CallbackDeduplicator<AuthActionResult<VerifyCallbackOutcome>>();
+
+      const expiredOutcome = await executeAuthCallback({
+        input: 'mangux://auth/callback?type=signup&token_hash=expired_tok_1',
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator,
+        queryClient,
+      });
+      const expiredReplayOutcome = await executeAuthCallback({
+        input: 'mangux://auth/callback?type=signup&token_hash=expired_tok_1',
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator,
+        queryClient,
+      });
+      expect(expiredOutcome.status).toBe('failed');
+      expect(expiredReplayOutcome.status).toBe('failed');
+      if (expiredOutcome.status === 'failed') {
+        expect(expiredOutcome.failureReason).toBe('expired');
+        expect(expiredOutcome.recoveryAction).toBe('requestNewLink');
+      }
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+
+      const invalidOutcome = await executeAuthCallback({
+        input: 'mangux://auth/callback?type=unknown_type&token_hash=abc',
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator,
+        queryClient,
+      });
+      expect(invalidOutcome.status).toBe('invalid');
+      if (invalidOutcome.status === 'invalid') {
+        expect(invalidOutcome.failureReason).toBe('invalid');
+      }
+
+      const freshFirst = await executeAuthCallback({
+        input: 'mangux://auth/callback?type=signup&token_hash=one_time_tok_1',
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator: new CallbackDeduplicator<AuthActionResult<VerifyCallbackOutcome>>(),
+        queryClient,
+      });
+      expect(freshFirst.status).toBe('verified');
+
+      const serverReplayed = await executeAuthCallback({
+        input: 'mangux://auth/callback?type=signup&token_hash=one_time_tok_1',
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        deduplicator: new CallbackDeduplicator<AuthActionResult<VerifyCallbackOutcome>>(),
+        queryClient,
+      });
+      expect(serverReplayed.status).toBe('failed');
+      if (serverReplayed.status === 'failed') {
+        expect(serverReplayed.failureReason).toBe('replayed');
+      }
+    });
+  });
+
+  describe('SupabaseAuthRepository event deduplication and resendVerification', () => {
+    it('deduplicates consecutive identical auth state events across signIn/verifyCallback/signOut and onAuthStateChange', async () => {
+      const secureStore = createMockSecureStore();
+      const storage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const client = createManguxSupabaseClient({
+        url: 'https://example.supabase.co',
+        publishableKey: 'sb_publishable_test_key',
+        storage,
+      });
+      expect(client).not.toBeNull();
+      if (client === null) {
+        return;
+      }
+
+      type AuthChangeCallback = Parameters<typeof client.auth.onAuthStateChange>[0];
+      let capturedOnAuthChange: AuthChangeCallback | null = null;
+      const unsubscribeMock = jest.fn();
+      jest.spyOn(client.auth, 'onAuthStateChange').mockImplementation((callback) => {
+        capturedOnAuthChange = callback;
+        return {
+          data: {
+            subscription: {
+              id: 'sub-1',
+              callback,
+              unsubscribe: unsubscribeMock,
+            },
+          },
+        };
+      });
+
+      const sessionObj: Session = {
+        access_token: 'access-1',
+        refresh_token: 'refresh-1',
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        token_type: 'bearer',
+        user: {
+          id: 'user-dedupe-1',
+          email: 'dedupe@mangux.app',
+          app_metadata: {},
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '2026-11-26T00:00:00.000Z',
+        },
+      };
+
+      jest.spyOn(client.auth, 'signInWithPassword').mockImplementation(async () => {
+        if (capturedOnAuthChange !== null) {
+          capturedOnAuthChange('SIGNED_IN', sessionObj);
+        }
+        return {
+          data: {
+            user: sessionObj.user,
+            session: sessionObj,
+          },
+          error: null,
+        };
+      });
+
+      jest.spyOn(client.auth, 'signOut').mockImplementation(async () => {
+        if (capturedOnAuthChange !== null) {
+          capturedOnAuthChange('SIGNED_OUT', null);
+        }
+        return { error: null };
+      });
+
+      const repo = new SupabaseAuthRepository({ client, storage });
+      const events: string[] = [];
+      const unsubscribe = repo.subscribeAuthChanges((event) => {
+        if (event.kind === 'signedOut') {
+          events.push('signedOut');
+        } else if (event.kind === 'signedIn' || event.kind === 'tokenRefreshed') {
+          events.push(`${event.kind}:${event.session.userId}`);
+        }
+      });
+
+      await repo.signInWithPassword({
+        email: 'dedupe@mangux.app',
+        password: 'password123',
+        rememberMe: false,
+      });
+      if (capturedOnAuthChange !== null) {
+        const invokeCallback: AuthChangeCallback = capturedOnAuthChange;
+        invokeCallback('SIGNED_IN', sessionObj);
+        invokeCallback('TOKEN_REFRESHED', {
+          ...sessionObj,
+          access_token: 'access-2',
+        });
+        invokeCallback('TOKEN_REFRESHED', {
+          ...sessionObj,
+          access_token: 'access-2',
+        });
+      }
+
+      await repo.signOut();
+      if (capturedOnAuthChange !== null) {
+        const invokeCallback: AuthChangeCallback = capturedOnAuthChange;
+        invokeCallback('SIGNED_OUT', null);
+      }
+
+      expect(events).toEqual([
+        'signedIn:user-dedupe-1',
+        'tokenRefreshed:user-dedupe-1',
+        'signedOut',
+      ]);
+
+      unsubscribe();
+      expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('calls client.auth.resend with signup type and emailRedirectTo in resendVerification', async () => {
+      const secureStore = createMockSecureStore();
+      const storage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const client = createManguxSupabaseClient({
+        url: 'https://example.supabase.co',
+        publishableKey: 'sb_publishable_test_key',
+        storage,
+      });
+      expect(client).not.toBeNull();
+      if (client === null) {
+        return;
+      }
+
+      const resendSpy = jest.spyOn(client.auth, 'resend').mockResolvedValue({
+        data: { user: null, session: null, messageId: 'msg-1' },
+        error: null,
+      });
+
+      const repo = new SupabaseAuthRepository({ client, storage });
+      const okResult = await repo.resendVerification(
+        '  verify@mangux.app  ',
+        'https://mangux.app/auth/callback',
+      );
+      expect(okResult).toEqual({ ok: true, data: undefined });
+      expect(resendSpy).toHaveBeenCalledWith({
+        type: 'signup',
+        email: 'verify@mangux.app',
+        options: { emailRedirectTo: 'https://mangux.app/auth/callback' },
+      });
+
+      resendSpy.mockResolvedValueOnce({
+        data: { user: null, session: null },
+        error: new AuthError('network down', 503, 'network'),
+      });
+      const failResult = await repo.resendVerification('verify@mangux.app');
+      expect(failResult.ok).toBe(false);
+      if (!failResult.ok) {
+        expect(failResult.error.kind).toBe('network');
+      }
     });
   });
 

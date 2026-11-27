@@ -17,3 +17,17 @@ Bu matris `research.md` kararlarını ürün yapılandırmasına ve sunucu polit
 1. Bir sağlayıcı `disabled` durumuna alındığında veya `policy_version` artırıldığında yeni canlı istekler derhal durdurulur.
 2. Süresi dolan veya kapatılan kaynak alanları, görsel referansları, keşif rafları ve public profil vitrin girişleri temizlenir.
 3. Kullanıcının kendi ilerlemesi, puanı ve özel notu izinli iç referans (`tombstone`) üzerinden korunur.
+
+## Tier Listeleri ve Şablon Yetenekleri (`provider_policy`)
+
+`allow_public_profile` alanı tier listeleri için otomatik izin vermez. Her sağlayıcı satırı aşağıdaki beş bağımsız bayrağı taşır:
+
+| Kolon | Anlamı | `prototype` | Dış sağlayıcılar | `manual` |
+| --- | --- | --- | --- | --- |
+| `allow_tier_local_ref` | Yerel cihaz panosunda referans saklama | `true` | `false` (onay sonrası açılır) | Sahip kapsamıyla sınırlı |
+| `allow_tier_remote_ref` | Hesap panosunda uzak referans saklama | `true` | `false` (onay sonrası açılır) | Yalnız sahip hesabı |
+| `allow_tier_public_text` | Paylaşılan liste/şablonda yerelleştirilmiş başlık ve tür gösterimi | `true` | `false` | `false` (asla paylaşılmaz) |
+| `allow_tier_public_poster` | Paylaşılan liste/şablonda kapak URL’si gösterimi | `true` | `false` | `false` |
+| `allow_tier_template_clone` | Paylaşılan şablondan kopyalama sırasında eser referansını yeni listeye taşıma | `true` | `false` | `false` |
+
+`purge_provider_content` çalıştığında kapatılan veya süresi dolan eserler `tier_publications` anlık görüntülerinden ve `media_ids` dizininden çıkarılır, yayın sürümü artırılır; kullanıcının özel panolarındaki sıralama iç referans / yer tutucu üzerinden korunur.

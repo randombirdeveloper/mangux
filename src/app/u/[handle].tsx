@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { HeadBar } from '@/components/head-bar';
 import { EmptyState } from '@/components/ui';
 import { PublicProfileScreen } from '@/features/profile';
+import type { TierBoardKind } from '@/features/tier-lists';
 import { useTheme } from '@/theme';
 
 import { parseHandleParam } from '../route-params';
@@ -30,6 +31,16 @@ export default function PublicProfileRoute(): ReactElement {
     }
   }, [router]);
 
+  const handleOpenPublicTierBoard = useCallback(
+    (kind: TierBoardKind, shareId: string) => {
+      router.push({
+        pathname: kind === 'list' ? '/t/[shareId]' : '/templates/[shareId]',
+        params: { shareId },
+      });
+    },
+    [router],
+  );
+
   if (handle === null) {
     return (
       <View style={[styles.container, { backgroundColor: colors.surface }]}>
@@ -53,6 +64,7 @@ export default function PublicProfileRoute(): ReactElement {
     <PublicProfileScreen
       handle={handle}
       onOpenInApp={handleOpenInApp}
+      onOpenPublicTierBoard={handleOpenPublicTierBoard}
       onBack={handleBack}
     />
   );

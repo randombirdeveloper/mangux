@@ -1,15 +1,22 @@
 import { getSupabaseClient, type TypedSupabaseClient } from '@/lib/supabase';
-import { createAppError, publicProfileSummarySchema, type PublicProfileSummary } from '@/types';
+import {
+  createAppError,
+  publicProfileSummarySchema,
+  type PinnedTierBoardSummary,
+  type PublicProfileSummary,
+} from '@/types';
 
 import { normalizeHandle, validateHandle } from './handle-validation';
 import {
   isCandidateEligibleForShowcase,
+  sanitizePinnedTierBoards,
   sanitizePublicProfile,
   type ProfileRepository,
 } from './repository';
 import {
   MAX_BIO_LENGTH,
   MAX_DISPLAY_NAME_LENGTH,
+  MAX_PINNED_TIER_BOARDS,
   MAX_SHOWCASE_ITEMS,
   type OwnerProfileRecord,
   type ProfilePreviewContext,
@@ -38,11 +45,47 @@ export class InMemoryProfileRepository implements ProfileRepository {
   private readonly profilesByUserId = new Map<string, StoredProfileBundle>();
   private readonly userIdByHandle = new Map<string, string>();
   private readonly retiredHandles = new Map<string, string>();
+  private readonly pinnedTierBoardsByUserId = new Map<string, readonly PinnedTierBoardSummary[]>();
+  private readonly pinnedBoardIdsByUserId = new Map<string, readonly string[]>();
+
+  public setPinnedTierBoards(userId: string, boards: readonly PinnedTierBoardSummary[]): void {
+    const sanitized = sanitizePinnedTierBoards(boards);
+    this.pinnedTierBoardsByUserId.set(userId, sanitized);
+    const bundle = this.profilesByUserId.get(userId);
+    if (bundle !== undefined && bundle.publicModel !== null) {
+      this.profilesByUserId.set(userId, {
+        owner: bundle.owner,
+        publicModel: {
+          ...bundle.publicModel,
+          pinnedTierBoards: sanitized,
+        },
+      });
+    }
+  }
+
+  public setPinnedTierBoardIds(userId: string, boardIds: readonly string[]): void {
+    const deduped = Array.from(new Set(boardIds)).slice(0, MAX_PINNED_TIER_BOARDS);
+    this.pinnedBoardIdsByUserId.set(userId, deduped);
+    const bundle = this.profilesByUserId.get(userId);
+    if (bundle !== undefined) {
+      this.profilesByUserId.set(userId, {
+        owner: {
+          ...bundle.owner,
+          pinnedTierBoardIds: deduped,
+        },
+        publicModel: bundle.publicModel,
+      });
+    }
+  }
 
   public async getOwnerProfile(userId: string): Promise<OwnerProfileRecord> {
     const existing = this.profilesByUserId.get(userId);
     if (existing !== undefined) {
-      return existing.owner;
+      return {
+        ...existing.owner,
+        pinnedTierBoardIds:
+          existing.owner.pinnedTierBoardIds ?? this.pinnedBoardIdsByUserId.get(userId) ?? [],
+      };
     }
 
     const defaultHandle = this.allocateDefaultHandle(userId);
@@ -59,6 +102,7 @@ export class InMemoryProfileRepository implements ProfileRepository {
       showStats: true,
       showShowcase: true,
       showcaseMediaIds: [],
+      pinnedTierBoardIds: this.pinnedBoardIdsByUserId.get(userId) ?? [],
       isDeleted: false,
       updatedAt: nowIso,
     };
@@ -81,6 +125,9 @@ export class InMemoryProfileRepository implements ProfileRepository {
       showShowcase: draft.showShowcase,
       showcaseMediaIds: draft.showcaseMediaIds,
       showcaseCandidates: context.showcaseCandidates,
+      ...(context.pinnedTierBoards !== undefined
+        ? { pinnedTierBoards: context.pinnedTierBoards }
+        : {}),
       stats: context.stats,
       attributions: context.attributions,
       updatedAt: context.updatedAt ?? new Date().toISOString(),
@@ -214,6 +261,9 @@ export class InMemoryProfileRepository implements ProfileRepository {
       updatedAt: nowIso,
     };
 
+    const resolvedPinnedTierBoards =
+      context.pinnedTierBoards ?? this.pinnedTierBoardsByUserId.get(userId);
+
     const publicSummary = sanitizePublicProfile({
       handle: updatedOwner.handle,
       displayName: updatedOwner.displayName,
@@ -223,6 +273,9 @@ export class InMemoryProfileRepository implements ProfileRepository {
       showShowcase: updatedOwner.showShowcase,
       showcaseMediaIds: updatedOwner.showcaseMediaIds,
       showcaseCandidates: context.showcaseCandidates,
+      ...(resolvedPinnedTierBoards !== undefined
+        ? { pinnedTierBoards: resolvedPinnedTierBoards }
+        : {}),
       stats: context.stats,
       attributions: context.attributions,
       updatedAt: nowIso,
@@ -347,6 +400,16 @@ export class SupabaseProfileRepository implements ProfileRepository {
         .slice(0, MAX_SHOWCASE_ITEMS)
         .map((row) => row.media_id);
 
+      const { data: pins } = await this.client
+        .from('tier_profile_pins')
+        .select('board_id, position')
+        .eq('owner_id', userId)
+        .order('position', { ascending: true });
+
+      const pinnedTierBoardIds = (pins ?? [])
+        .slice(0, MAX_PINNED_TIER_BOARDS)
+        .map((row) => row.board_id);
+
       return {
         userId: data.id,
         handle: data.handle,
@@ -359,6 +422,7 @@ export class SupabaseProfileRepository implements ProfileRepository {
         showStats: data.show_stats,
         showShowcase: data.show_showcase,
         showcaseMediaIds,
+        pinnedTierBoardIds,
         isDeleted: data.is_deleted,
         updatedAt: data.updated_at,
       };

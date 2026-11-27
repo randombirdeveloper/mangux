@@ -1,10 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { Badge } from '@/components/ui';
-import { formatLocalizedNumber } from '@/i18n';
+import { Badge, ScrimGradient } from '@/components/ui';
+import { formatDurationMinutes, formatLocalizedNumber } from '@/i18n';
 import { useTheme } from '@/theme';
 import type {
   CatalogMediaDetail,
@@ -12,6 +13,8 @@ import type {
   UiLanguage,
   UserMediaEntry,
 } from '@/types';
+import { resolveRuntimePresentation } from './runtime-presentation';
+import { resolveCatalogImageSource } from '@/lib/media/catalog-image-source';
 
 export interface DetailHeroProps {
   readonly item: CatalogMediaDetail | null;
@@ -22,6 +25,7 @@ export interface DetailHeroProps {
   readonly posterFailed: boolean;
   readonly onPosterError: () => void;
   readonly uiLanguage: UiLanguage;
+  readonly noStore?: boolean;
 }
 
 export function DetailHero({
@@ -33,66 +37,143 @@ export function DetailHero({
   posterFailed,
   onPosterError,
   uiLanguage,
+  noStore = false,
 }: DetailHeroProps): ReactElement {
-  const { t } = useTranslation(['common', 'catalog']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
-  const hasPoster = displayPoster !== null && displayPoster.length > 0 && !posterFailed;
+  const { t } = useTranslation(['common', 'catalog', 'library']);
+  const { colors, spacing, typography, reduceMotion } = useTheme();
+  const [backdropFailed, setBackdropFailed] = useState(false);
+
+  useEffect(() => {
+    setBackdropFailed(false);
+  }, [item?.id, item?.backdropUrl]);
+
+  const backdropUrl = item?.backdropUrl ?? null;
+  const canUseBackdrop = backdropUrl !== null && backdropUrl.length > 0 && !backdropFailed;
+  const canUsePoster = displayPoster !== null && displayPoster.length > 0 && !posterFailed;
+  const activeImageUrl = canUseBackdrop ? backdropUrl : canUsePoster ? displayPoster : null;
+
+  const handleImageError = () => {
+    if (canUseBackdrop) {
+      setBackdropFailed(true);
+      return;
+    }
+    onPosterError();
+  };
+
+  const mediaKind = item?.kind ?? entry?.mediaKind ?? displayKind;
+  const runtime = resolveRuntimePresentation({
+    mediaKind,
+    runtimeMinutes:
+      item?.runtimeMinutes ?? (item === null && mediaKind === 'movie' ? entry?.snapshotRuntimeMinutes : null),
+    averageUnitRuntimeMinutes: item?.averageUnitRuntimeMinutes,
+  });
+  const runtimeText =
+    runtime?.kind === 'episode'
+      ? t('catalog:detail.perEpisode', { minutes: runtime.minutes })
+      : runtime?.kind === 'total'
+        ? formatDurationMinutes(runtime.minutes, uiLanguage)
+        : null;
+
+  const releaseStatus =
+    item !== null
+      ? t(`common:releaseStatuses.${item.releaseStatus}`)
+      : entry !== null
+        ? t(`common:releaseStatuses.${entry.snapshotReleaseStatus}`)
+        : null;
+
+  const microParts: string[] = [];
+  if (item !== null && item.titles.original !== displayTitle) {
+    microParts.push(item.titles.original);
+  }
+  if (releaseStatus !== null) {
+    microParts.push(t('catalog:detail.releaseStatusLine', { status: releaseStatus }));
+  }
+  const trackingStatus = entry !== null ? t(`library:statuses.${entry.status}`) : null;
 
   return (
-    <View style={[styles.heroRow, { gap: spacing.md }]}>
+    <View style={[styles.heroContainer, { backgroundColor: '#1B1522' }]}>
+      {activeImageUrl !== null ? (
+        <Image
+          source={resolveCatalogImageSource(activeImageUrl)}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={reduceMotion ? 0 : 200}
+          cachePolicy={noStore ? 'none' : 'memory-disk'}
+          onError={handleImageError}
+          accessibilityLabel={displayTitle}
+        />
+      ) : (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <View style={styles.fallbackWarmGlow} />
+          <View style={styles.fallbackCoolGlow} />
+        </View>
+      )}
+      <ScrimGradient variant="detail" />
+
       <View
         style={[
-          styles.posterBox,
+          styles.heroContent,
           {
-            borderRadius: radii.md,
-            backgroundColor: colors.surfaceOverlay,
-            borderColor: colors.border,
-            borderWidth: highContrast ? 2 : 1,
+            paddingHorizontal: spacing.lg,
+            paddingBottom: 14,
           },
         ]}
       >
-        {hasPoster && displayPoster !== null ? (
-          <Image
-            source={{ uri: displayPoster }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            onError={onPosterError}
-            accessibilityLabel={displayTitle}
-          />
-        ) : (
-          <View
-            accessible
-            accessibilityLabel={t('catalog:card.posterFallbackA11y', {
-              title: displayTitle,
-            })}
-            style={[styles.posterFallback, { padding: spacing.xs }]}
-          >
-            <Text
-              style={{
-                color: colors.text,
-                fontSize: typography.caption.fontSize,
-                fontWeight: '700',
-                textAlign: 'center',
-              }}
-              numberOfLines={3}
-            >
-              {displayTitle}
-            </Text>
-          </View>
-        )}
-      </View>
-
-      <View style={[styles.heroMeta, { gap: spacing.xs }]}>
-        <View style={[styles.badgeRow, { gap: spacing.xs }]}>
+        <View style={styles.metaRow}>
           {displayKind !== null ? (
-            <Badge label={t(`common:mediaKinds.${displayKind}`)} tone="neutral" />
-          ) : null}
-          {item?.isPrototype ? (
-            <Badge label={t('common:badges.prototype')} tone="accent" />
+            <Badge label={t(`common:mediaKinds.${displayKind}`)} tone="softAccent" />
           ) : null}
           {entry?.isManual || item?.isManual ? (
             <Badge label={t('common:badges.manual')} tone="neutral" />
+          ) : null}
+          {item?.releaseYear !== null && item?.releaseYear !== undefined ? (
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+            >
+              {item.releaseYear}
+            </Text>
+          ) : null}
+          {runtimeText !== null ? (
+            <>
+              <Text style={{ color: colors.muted, fontSize: typography.micro.fontSize }}>·</Text>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: typography.micro.fontSize,
+                  lineHeight: typography.micro.lineHeight,
+                }}
+              >
+                {runtimeText}
+              </Text>
+            </>
+          ) : null}
+          {item?.sourceRating !== null && item?.sourceRating !== undefined ? (
+            <>
+              <Text style={{ color: colors.muted, fontSize: typography.micro.fontSize }}>·</Text>
+              <View style={styles.scoreRow}>
+                <Ionicons name="star" size={16} color={colors.warning} />
+                <Text
+                  accessibilityLabel={t('catalog:card.ratingA11y', {
+                    score: item.sourceRating.score,
+                    scale: item.sourceRating.scale,
+                  })}
+                  style={{
+                    color: colors.text,
+                    fontSize: typography.micro.fontSize,
+                    lineHeight: typography.micro.lineHeight,
+                    fontWeight: '700',
+                  }}
+                >
+                  {formatLocalizedNumber(item.sourceRating.score, uiLanguage, {
+                    maximumFractionDigits: 1,
+                  })}
+                </Text>
+              </View>
+            </>
           ) : null}
         </View>
 
@@ -100,78 +181,42 @@ export function DetailHero({
           accessibilityRole="header"
           style={{
             color: colors.text,
-            fontSize: typography.title.fontSize,
-            lineHeight: typography.title.lineHeight,
-            fontWeight: typography.title.fontWeight,
+            fontSize: typography.headline.fontSize,
+            lineHeight: typography.headline.lineHeight,
+            fontWeight: typography.headline.fontWeight,
+            letterSpacing: -1.4,
+            marginTop: 7,
           }}
+          numberOfLines={3}
         >
           {displayTitle}
         </Text>
 
-        {item !== null && item.titles.original !== displayTitle ? (
+        {microParts.length > 0 ? (
           <Text
             style={{
               color: colors.muted,
-              fontSize: typography.caption.fontSize,
-              lineHeight: typography.caption.lineHeight,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
+              marginTop: 5,
             }}
+            numberOfLines={1}
           >
-            {item.titles.original}
+            {microParts.join(' · ')}
           </Text>
         ) : null}
-
-        <View style={[styles.badgeRow, { gap: spacing.xs }]}>
-          {item?.releaseYear !== null && item?.releaseYear !== undefined ? (
-            <Badge label={String(item.releaseYear)} tone="neutral" />
-          ) : null}
-          {item !== null ? (
-            <Badge
-              label={t(`common:releaseStatuses.${item.releaseStatus}`)}
-              tone="neutral"
-            />
-          ) : entry !== null ? (
-            <Badge
-              label={t(`common:releaseStatuses.${entry.snapshotReleaseStatus}`)}
-              tone="neutral"
-            />
-          ) : null}
-        </View>
-
-        {item?.sourceRating !== null && item?.sourceRating !== undefined ? (
-          <View style={{ gap: 2 }}>
-            <Text
-              style={{
-                color: colors.accentText,
-                fontSize: typography.bodyStrong.fontSize,
-                fontWeight: typography.bodyStrong.fontWeight,
-              }}
-            >
-              ★{' '}
-              {t('common:units.scoreOutOf', {
-                score: formatLocalizedNumber(item.sourceRating.score, uiLanguage, {
-                  maximumFractionDigits: 1,
-                }),
-                scale: formatLocalizedNumber(item.sourceRating.scale, uiLanguage, {
-                  maximumFractionDigits: 0,
-                }),
-              })}
-            </Text>
-            <Text
-              style={{
-                color: colors.muted,
-                fontSize: typography.caption.fontSize,
-              }}
-            >
-              {t('catalog:detail.sourceScore', {
-                provider: item.sourceRating.provider.toUpperCase(),
-              })}
-              {item.sourceRating.voteCount !== null
-                ? ` · ${t('catalog:detail.sourceVotes', {
-                    count: item.sourceRating.voteCount,
-                  })}`
-                : ''}
-            </Text>
-          </View>
+        {trackingStatus !== null ? (
+          <Text
+            style={{
+              color: colors.accentText,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
+              marginTop: 4,
+            }}
+            numberOfLines={1}
+          >
+            {t('catalog:detail.trackingStatusLine', { status: trackingStatus })}
+          </Text>
         ) : null}
       </View>
     </View>
@@ -179,26 +224,45 @@ export function DetailHero({
 }
 
 const styles = StyleSheet.create({
-  heroRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  posterBox: {
-    width: 112,
-    height: 164,
+  heroContainer: {
+    width: '100%',
+    height: 268,
+    position: 'relative',
     overflow: 'hidden',
+    justifyContent: 'flex-end',
   },
-  posterFallback: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+  fallbackWarmGlow: {
+    position: 'absolute',
+    right: -30,
+    top: -20,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: '#A14E3A',
+    opacity: 0.42,
   },
-  heroMeta: {
-    flex: 1,
+  fallbackCoolGlow: {
+    position: 'absolute',
+    left: -40,
+    bottom: -30,
+    width: 260,
+    height: 220,
+    borderRadius: 130,
+    backgroundColor: '#1E4251',
+    opacity: 0.55,
   },
-  badgeRow: {
+  heroContent: {
+    width: '100%',
+  },
+  metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 7,
+  },
+  scoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
 });

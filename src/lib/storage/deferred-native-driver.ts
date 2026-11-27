@@ -102,7 +102,7 @@ export class DeferredNativeSqliteDriver implements SqliteDriver {
     return driver.getAll(sql, params);
   }
 
-  async withTransaction<T>(task: () => Promise<T>): Promise<T> {
+  async withTransaction<T>(task: (tx: SqliteDriver) => Promise<T>): Promise<T> {
     const driver = await this.resolveDriver();
     return driver.withTransaction(task);
   }

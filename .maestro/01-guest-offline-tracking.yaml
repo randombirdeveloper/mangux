@@ -1,4 +1,4 @@
-appId: app.mangux.mobile
+appId: ${APP_ID}
 name: Guest Offline Prototype Tracking and Persistence
 tags:
   - guest

@@ -1,34 +1,89 @@
 import { createContext, createElement, useContext, type ReactNode } from 'react';
-import { appConfig, isRemoteCatalogConfigured } from '@/lib/config';
-import type { AppError } from '@/types';
+import { getAppConfig, type AppConfig } from '@/lib/config';
+import { createAppError, type AppError } from '@/types';
 import { createPrototypeCatalogRepository } from './prototype-catalog-repository';
 import {
-  createFallbackCatalogRepository,
-  createRemoteCatalogRepository,
-} from './remote-catalog-repository';
-import type { CatalogRepository } from './repository';
+  createLiveProviderCapabilities,
+  type CatalogMode,
+  type ProviderAttribution,
+  type ProviderCapabilityDescriptor,
+} from './provider-registry';
+import { createRemoteCatalogRepository } from './remote-catalog-repository';
+import {
+  CatalogRepositoryError,
+  type CatalogPageResponse,
+  type CatalogRepository,
+  type DiscoverRequest,
+  type HomeShelvesRequest,
+  type HomeShelvesResponse,
+  type MediaDetailResponse,
+  type MediaDetailsRequest,
+  type SearchRequest,
+} from './repository';
+
+export class MisconfiguredCatalogRepository implements CatalogRepository {
+  readonly mode: CatalogMode = 'remote';
+
+  private createUnavailableError(): CatalogRepositoryError {
+    return new CatalogRepositoryError(
+      createAppError({
+        kind: 'network',
+        messageKey: 'errors.catalogUnavailable',
+        retryable: true,
+      }),
+    );
+  }
+
+  async getHomeShelves(_request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
+    throw this.createUnavailableError();
+  }
+
+  async getDiscoverPage(_request: DiscoverRequest): Promise<CatalogPageResponse> {
+    throw this.createUnavailableError();
+  }
+
+  async search(_request: SearchRequest): Promise<CatalogPageResponse> {
+    throw this.createUnavailableError();
+  }
+
+  async getMediaDetails(_request: MediaDetailsRequest): Promise<MediaDetailResponse> {
+    throw this.createUnavailableError();
+  }
+
+  getProviderCapabilities(): readonly ProviderCapabilityDescriptor[] {
+    return [];
+  }
+
+  getAttributions(): readonly ProviderAttribution[] {
+    return [];
+  }
+}
+
+export function resolveCatalogRepositoryForConfig(config: AppConfig): CatalogRepository {
+  if (config.catalogMode === 'remote' && config.catalogApiUrl !== null) {
+    return createRemoteCatalogRepository({
+      baseUrl: config.catalogApiUrl,
+      apiKey: config.supabasePublishableKey ?? undefined,
+      capabilities: createLiveProviderCapabilities({
+        tmdbMode: config.tmdbMode ?? 'disabled',
+      }),
+    });
+  }
+  if (config.appEnv === 'development' && config.catalogMode === 'prototype') {
+    return createPrototypeCatalogRepository();
+  }
+  return new MisconfiguredCatalogRepository();
+}
 
 let defaultCatalogRepository: CatalogRepository | null = null;
 
-export function setDefaultCatalogRepository(repository: CatalogRepository): void {
+export function setDefaultCatalogRepository(repository: CatalogRepository | null): void {
   defaultCatalogRepository = repository;
 }
 
 export function getDefaultCatalogRepository(): CatalogRepository {
   if (defaultCatalogRepository === null) {
-    const prototypeRepo = createPrototypeCatalogRepository();
-    if (isRemoteCatalogConfigured(appConfig) && appConfig.catalogApiUrl !== null) {
-      const remoteRepo = createRemoteCatalogRepository({
-        baseUrl: appConfig.catalogApiUrl,
-        apiKey: appConfig.supabasePublishableKey ?? undefined,
-      });
-      defaultCatalogRepository = createFallbackCatalogRepository({
-        primary: remoteRepo,
-        fallback: prototypeRepo,
-      });
-    } else {
-      defaultCatalogRepository = prototypeRepo;
-    }
+    defaultCatalogRepository = resolveCatalogRepositoryForConfig(getAppConfig());
   }
   return defaultCatalogRepository;
 }
@@ -67,11 +122,18 @@ export type ErrorKey =
   | 'unsupportedOperation'
   | 'storage'
   | 'saveFailed'
+  | 'catalogUnavailable'
   | 'unknown';
 
 export function resolveAppErrorTranslation(
   error: AppError,
 ): { readonly key: ErrorKey; readonly seconds?: number } {
+  if (
+    error.messageKey === 'errors.catalogUnavailable' ||
+    error.messageKey === 'errors:catalogUnavailable'
+  ) {
+    return { key: 'catalogUnavailable' };
+  }
   switch (error.kind) {
     case 'network':
       return { key: 'network' };

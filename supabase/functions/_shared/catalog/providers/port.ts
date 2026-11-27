@@ -5,8 +5,8 @@ import type {
   CatalogProviderId,
   CatalogResult,
   DiscoverSort,
-} from '../types';
-import type { ProviderPolicy } from '../policy';
+} from '../types.ts';
+import type { ProviderPolicy } from '../policy.ts';
 
 export interface ProviderSearchParams {
   readonly query: string;

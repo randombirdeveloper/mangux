@@ -33,10 +33,13 @@ export type OutboxPushResult =
   | {
       readonly status: 'authError';
       readonly error: AppError;
+    }
+  | {
+      readonly status: 'accountDeleted';
     };
 
 export interface OutboxSyncAdapter {
-  pushAction(item: OutboxItem): Promise<OutboxPushResult>;
+  pushAction(item: OutboxItem, signal?: AbortSignal): Promise<OutboxPushResult>;
 }
 
 export interface FlushOutboxOptions {
@@ -51,11 +54,54 @@ export interface FlushOutboxResult {
   readonly idempotentReplayCount: number;
   readonly conflictCount: number;
   readonly failedCount: number;
-  readonly stoppedReason: 'completed' | 'networkError' | 'authError' | 'guestScope' | 'aborted';
+  readonly stoppedReason:
+    | 'completed'
+    | 'networkError'
+    | 'authError'
+    | 'accountDeleted'
+    | 'guestScope'
+    | 'aborted';
 }
 
 function isSignalAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
+}
+
+function unitKey(mediaId: string, runId: string, unitId: string): string {
+  return `${mediaId}::${runId}::${unitId}`;
+}
+
+function collectPendingUnitKeys(
+  pendingItems: readonly OutboxItem[],
+  excludeActionId: string,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const pending of pendingItems) {
+    if (pending.actionId === excludeActionId) {
+      continue;
+    }
+    if (pending.eventType !== 'complete_unit' && pending.eventType !== 'complete_movie') {
+      continue;
+    }
+    try {
+      const raw: unknown = JSON.parse(pending.payloadJson);
+      if (typeof raw !== 'object' || raw === null) {
+        continue;
+      }
+      const runId = 'runId' in raw && typeof raw.runId === 'string' ? raw.runId : null;
+      if (runId === null) {
+        continue;
+      }
+      if (pending.eventType === 'complete_movie') {
+        keys.add(unitKey(pending.mediaId, runId, 'movie'));
+      } else if ('unitId' in raw && typeof raw.unitId === 'string') {
+        keys.add(unitKey(pending.mediaId, runId, raw.unitId));
+      }
+    } catch {
+      continue;
+    }
+  }
+  return keys;
 }
 
 export async function flushOutbox(
@@ -109,8 +155,19 @@ export async function flushOutbox(
 
     let pushResult: OutboxPushResult;
     try {
-      pushResult = await adapter.pushAction(item);
+      pushResult = await adapter.pushAction(item, options.signal);
     } catch {
+      if (isSignalAborted(options.signal)) {
+        return {
+          scopeId,
+          processedCount,
+          acceptedCount,
+          idempotentReplayCount,
+          conflictCount,
+          failedCount,
+          stoppedReason: 'aborted',
+        };
+      }
       await repo.incrementOutboxAttempt(scopeId, item.actionId, 'errors.networkUnavailable');
       return {
         scopeId,
@@ -123,7 +180,10 @@ export async function flushOutbox(
       };
     }
 
-    if (isSignalAborted(options.signal)) {
+    if (
+      isSignalAborted(options.signal) ||
+      (pushResult.status === 'retryableError' && pushResult.error.kind === 'aborted')
+    ) {
       return {
         scopeId,
         processedCount,
@@ -136,6 +196,18 @@ export async function flushOutbox(
     }
 
     processedCount += 1;
+
+    if (pushResult.status === 'accountDeleted') {
+      return {
+        scopeId,
+        processedCount,
+        acceptedCount,
+        idempotentReplayCount,
+        conflictCount,
+        failedCount,
+        stoppedReason: 'accountDeleted',
+      };
+    }
 
     if (pushResult.status === 'accepted') {
       await repo.markOutboxSynced(
@@ -174,17 +246,53 @@ export async function flushOutbox(
             : [];
 
       if (resolvedConflicts.length === 0 && detected !== null && localEntry !== null) {
+        const serverActiveKeys = new Set(
+          pushResult.serverUnits
+            .filter((unit) => unit.undoneAt === null)
+            .map((unit) => unitKey(unit.mediaId, unit.runId, unit.unitId)),
+        );
+        const currentPending = await repo.listOutbox(scopeId, 'pending');
+        const alreadyPendingUnitKeys = collectPendingUnitKeys(currentPending, item.actionId);
+        const missingActiveLocalUnits = localUnits.filter(
+          (unit) =>
+            unit.undoneAt === null &&
+            !serverActiveKeys.has(unitKey(unit.mediaId, unit.runId, unit.unitId)) &&
+            !alreadyPendingUnitKeys.has(unitKey(unit.mediaId, unit.runId, unit.unitId)),
+        );
+
+        const mergedChapterProgress =
+          localEntry.chapterProgress.mode === 'units' &&
+          pushResult.serverEntry.chapterProgress.mode === 'units'
+            ? {
+                mode: 'units' as const,
+                completedUnitIds: Array.from(
+                  new Set([
+                    ...pushResult.serverEntry.chapterProgress.completedUnitIds,
+                    ...localEntry.chapterProgress.completedUnitIds,
+                  ]),
+                ).sort(),
+                volumeCount: Math.max(
+                  localEntry.chapterProgress.volumeCount,
+                  pushResult.serverEntry.chapterProgress.volumeCount,
+                ),
+              }
+            : pushResult.serverEntry.chapterProgress;
+
         await repo.applyRemoteSnapshot(
           scopeId,
           [
             {
               ...pushResult.serverEntry,
               scopeId,
+              chapterProgress: mergedChapterProgress,
               revision: pushResult.serverRevision,
             },
           ],
           detected.mergedUnits,
         );
+        if (missingActiveLocalUnits.length > 0) {
+          await repo.requeueMissingUnitCompletions(scopeId, item.mediaId, missingActiveLocalUnits);
+        }
         await repo.markOutboxSynced(scopeId, item.actionId, pushResult.serverRevision);
         acceptedCount += 1;
         continue;

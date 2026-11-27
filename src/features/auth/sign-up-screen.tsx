@@ -1,11 +1,22 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState, type ReactElement } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeadBar } from '@/components/head-bar';
-import { Button, EmptyState, ErrorBanner, TextInput } from '@/components/ui';
+import { BrandMark, Button, ErrorBanner, SymbolBlock, TextInput } from '@/components/ui';
 import { useTheme } from '@/theme';
 
+import { AuthBanner } from './sign-in-screen';
 import { useAuth } from './use-auth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -27,7 +38,8 @@ export function SignUpScreen({
   onBack,
 }: SignUpScreenProps): ReactElement {
   const { t } = useTranslation(['auth', 'common', 'errors']);
-  const { colors, spacing, typography } = useTheme();
+  const { colors, typography, highContrast } = useTheme();
+  const insets = useSafeAreaInsets();
   const {
     lastAuthError,
     signUp,
@@ -128,10 +140,12 @@ export function SignUpScreen({
             : t('errors:unknown')
       : null;
 
+  const backAction = onNavigateSignIn ?? onBack;
+
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
       <HeadBar
-        title={t('auth:signUp.title')}
+        title={t('auth:headerLabel')}
         showBack={onBack !== undefined}
         {...(onBack !== undefined ? { onBack } : {})}
       />
@@ -142,43 +156,131 @@ export function SignUpScreen({
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { padding: spacing.md, gap: spacing.md },
+            { paddingHorizontal: 20, paddingTop: 5, paddingBottom: 28, gap: 14 },
           ]}
           keyboardShouldPersistTaps="handled"
         >
           {verificationEmail !== null ? (
-            <EmptyState
-              title={t('auth:signUp.verificationSentTitle')}
-              description={t('auth:signUp.verificationSentBody', { email: verificationEmail })}
-              primaryAction={{
-                label: t('auth:callback.requestNewLink'),
-                onPress: () => {
-                  if (!resending) {
-                    void handleResend();
-                  }
-                },
-              }}
-              {...(onNavigateSignIn !== undefined
-                ? {
-                    secondaryAction: {
-                      label: t('auth:callback.backToSignIn'),
-                      onPress: onNavigateSignIn,
-                    },
-                  }
-                : {})}
-              testID="sign-up-verification-sent"
-            />
-          ) : (
-            <>
+            <View style={styles.noticeCenter} testID="sign-up-verification-sent">
+              <BrandMark size="lg" iconName="mail-open-outline" />
+              <Text
+                style={{
+                  color: colors.accentText,
+                  fontSize: 10,
+                  lineHeight: 14,
+                  fontWeight: '700',
+                  letterSpacing: 1.5,
+                  textTransform: 'uppercase',
+                }}
+              >
+                {t('auth:emailSent.signUpEyebrow')}
+              </Text>
+              <Text
+                accessibilityRole="header"
+                style={{
+                  color: colors.text,
+                  fontSize: typography.headline.fontSize,
+                  lineHeight: typography.headline.lineHeight,
+                  fontWeight: '700',
+                  letterSpacing: -1.3,
+                }}
+              >
+                {t('auth:emailSent.title')}
+              </Text>
               <Text
                 style={{
                   color: colors.muted,
-                  fontSize: typography.body.fontSize,
-                  lineHeight: typography.body.lineHeight,
+                  fontSize: typography.caption.fontSize,
+                  lineHeight: typography.caption.lineHeight,
                 }}
               >
-                {t('auth:signUp.subtitle')}
+                {t('auth:emailSent.signUpBody')}
               </Text>
+
+              <View
+                style={[
+                  styles.emailCard,
+                  {
+                    backgroundColor: colors.surfaceRaised,
+                    borderColor: highContrast ? colors.border : colors.borderSubtle,
+                    borderWidth: highContrast ? 2 : 1,
+                  },
+                ]}
+              >
+                <SymbolBlock iconName="mail-outline" />
+                <View style={styles.emailCardMeta}>
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.bodyStrong.fontSize,
+                      fontWeight: '700',
+                    }}
+                    numberOfLines={1}
+                  >
+                    {verificationEmail}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                  >
+                    {t('auth:emailSent.inboxHint')}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  if (!resending) {
+                    void handleResend();
+                  }
+                }}
+                disabled={resending}
+                hitSlop={6}
+                accessibilityRole="button"
+                style={[styles.resendRow, { opacity: resending ? 0.55 : 1 }]}
+              >
+                <Text
+                  style={{
+                    color: colors.accentText,
+                    fontSize: typography.micro.fontSize,
+                    fontWeight: '700',
+                  }}
+                >
+                  {t('auth:emailSent.resendLink')}
+                </Text>
+                <Ionicons name="refresh" size={16} color={colors.accentText} />
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <AuthBanner />
+
+              <View style={styles.leadBlock}>
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    color: colors.text,
+                    fontSize: typography.headline.fontSize,
+                    lineHeight: typography.headline.lineHeight,
+                    fontWeight: '700',
+                    letterSpacing: -1.3,
+                  }}
+                >
+                  {t('auth:signUp.title')}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.muted,
+                    fontSize: typography.caption.fontSize,
+                    lineHeight: typography.caption.lineHeight,
+                  }}
+                >
+                  {t('auth:signUp.subtitle')}
+                </Text>
+              </View>
 
               {errorBannerText !== null ? (
                 <ErrorBanner
@@ -189,107 +291,146 @@ export function SignUpScreen({
                 />
               ) : null}
 
-              <TextInput
-                label={t('auth:signUp.emailLabel')}
-                value={emailInput}
-                onChangeText={(text) => {
-                  setEmailInput(text);
-                  if (emailError !== null) {
-                    setEmailError(null);
-                  }
-                }}
-                placeholder={t('auth:signUp.emailPlaceholder')}
-                error={emailError}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                returnKeyType="next"
-                testID="sign-up-email-input"
-              />
+              <View style={styles.formBlock}>
+                <TextInput
+                  label={t('auth:signUp.emailLabel')}
+                  value={emailInput}
+                  onChangeText={(text) => {
+                    setEmailInput(text);
+                    if (emailError !== null) {
+                      setEmailError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.emailPlaceholder')}
+                  error={emailError}
+                  rightSlot={<Ionicons name="mail-outline" size={20} color={colors.muted} />}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  returnKeyType="next"
+                  testID="sign-up-email-input"
+                />
 
-              <TextInput
-                label={t('auth:signUp.passwordLabel')}
-                value={passwordInput}
-                onChangeText={(text) => {
-                  setPasswordInput(text);
-                  if (passwordError !== null) {
-                    setPasswordError(null);
-                  }
-                }}
-                placeholder={t('auth:signUp.passwordPlaceholder')}
-                error={passwordError}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="next"
-                testID="sign-up-password-input"
-              />
+                <TextInput
+                  label={t('auth:signUp.passwordLabel')}
+                  value={passwordInput}
+                  onChangeText={(text) => {
+                    setPasswordInput(text);
+                    if (passwordError !== null) {
+                      setPasswordError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.passwordPlaceholder')}
+                  error={passwordError}
+                  secureTextEntry
+                  showPasswordToggle
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  testID="sign-up-password-input"
+                />
 
-              <TextInput
-                label={t('auth:signUp.confirmPasswordLabel')}
-                value={confirmPasswordInput}
-                onChangeText={(text) => {
-                  setConfirmPasswordInput(text);
-                  if (confirmError !== null) {
-                    setConfirmError(null);
-                  }
-                }}
-                placeholder={t('auth:signUp.confirmPasswordPlaceholder')}
-                error={confirmError}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  void handleSubmit();
-                }}
-                testID="sign-up-confirm-password-input"
-              />
+                <TextInput
+                  label={t('auth:signUp.confirmPasswordLabel')}
+                  value={confirmPasswordInput}
+                  onChangeText={(text) => {
+                    setConfirmPasswordInput(text);
+                    if (confirmError !== null) {
+                      setConfirmError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.confirmPasswordPlaceholder')}
+                  error={confirmError}
+                  secureTextEntry
+                  showPasswordToggle
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleSubmit();
+                  }}
+                  testID="sign-up-confirm-password-input"
+                />
 
-              <Button
-                label={t('auth:signUp.submit')}
-                onPress={() => {
-                  void handleSubmit();
-                }}
-                loading={submitting}
-                fullWidth
-                testID="sign-up-submit"
-              />
+                <Button
+                  label={t('auth:signUp.submit')}
+                  onPress={() => {
+                    void handleSubmit();
+                  }}
+                  variant="primary"
+                  leftSlot={<Ionicons name="arrow-forward" size={19} color={colors.onAccent} />}
+                  loading={submitting}
+                  fullWidth
+                  testID="sign-up-submit"
+                />
+              </View>
 
-              {onNavigateSignIn !== undefined ? (
-                <View style={[styles.switchRow, { gap: spacing.xs }]}>
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: typography.body.fontSize,
-                      lineHeight: typography.body.lineHeight,
-                    }}
-                  >
-                    {t('auth:signUp.hasAccount')}
-                  </Text>
-                  <Button
-                    label={t('auth:signUp.goToSignIn')}
-                    onPress={onNavigateSignIn}
-                    variant="ghost"
-                    size="sm"
-                    testID="sign-up-go-to-sign-in"
-                  />
-                </View>
-              ) : null}
+              <View style={styles.footerBlock}>
+                {onNavigateSignIn !== undefined ? (
+                  <View style={styles.switchRow}>
+                    <Text
+                      style={{
+                        color: colors.muted,
+                        fontSize: typography.micro.fontSize,
+                      }}
+                    >
+                      {t('auth:signUp.hasAccount')}
+                    </Text>
+                    <Pressable
+                      onPress={onNavigateSignIn}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      testID="sign-up-go-to-sign-in"
+                      style={styles.inlineLinkHit}
+                    >
+                      <Text
+                        style={{
+                          color: colors.accentText,
+                          fontSize: typography.micro.fontSize,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {t('auth:signUp.signInLink')}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
 
-              <Button
-                label={t('auth:signIn.continueAsGuest')}
-                onPress={() => {
-                  void handleGuestContinue();
-                }}
-                variant="outline"
-                fullWidth
-                testID="sign-up-continue-guest"
-              />
+                <Button
+                  label={t('auth:signIn.guestContinue')}
+                  onPress={() => {
+                    void handleGuestContinue();
+                  }}
+                  variant="secondary"
+                  fullWidth
+                  testID="sign-up-continue-guest"
+                />
+              </View>
             </>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {verificationEmail !== null && backAction !== undefined ? (
+        <View
+          style={[
+            styles.dock,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.borderSubtle,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
+          ]}
+        >
+          <Button
+            label={t('common:actions.backToSignIn')}
+            onPress={backAction}
+            variant="primary"
+            leftSlot={<Ionicons name="arrow-back" size={19} color={colors.onAccent} />}
+            fullWidth
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -304,10 +445,56 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
   },
+  leadBlock: {
+    gap: 6,
+  },
+  formBlock: {
+    gap: 12,
+  },
+  inlineLinkHit: {
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  footerBlock: {
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     flexWrap: 'wrap',
+    gap: 5,
+  },
+  noticeCenter: {
+    marginTop: 36,
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  emailCard: {
+    width: '100%',
+    borderRadius: 15,
+    padding: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  emailCardMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  resendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+  },
+  dock: {
+    borderTopWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
 });

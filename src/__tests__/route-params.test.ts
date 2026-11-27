@@ -64,16 +64,22 @@ import {
   handleParamSchema,
   libraryParamsSchema,
   mediaIdParamSchema,
+  newTierBoardParamsSchema,
   parseAuthCallbackRouteParams,
   parseDiscoverRouteParams,
   parseHandleParam,
   parseLibraryRouteParams,
   parseMediaIdParam,
+  parseNewTierBoardRouteParams,
   parseResetPasswordRouteParams,
   parseReturnToParam,
+  parseShareIdParam,
+  parseTierBoardIdParam,
+  parseUuidParam,
   resolveSafeReturnHref,
   returnToParamSchema,
-} from './route-params';
+  uuidParamSchema,
+} from '../app/route-params';
 
 describe('firstParam', () => {
   it('returns string values as-is', () => {
@@ -164,25 +170,29 @@ describe('discoverParamsSchema and parseDiscoverRouteParams', () => {
 });
 
 describe('libraryParamsSchema and parseLibraryRouteParams', () => {
-  it('validates manual add trigger and prefilled title', () => {
+  it('validates manual add trigger, prefilled title, and manualNonce', () => {
     const parsedSchema = libraryParamsSchema.safeParse({
       openManualAdd: '1',
       manualTitle: '  Vagabond  ',
+      manualNonce: 'nonce-1',
     });
     expect(parsedSchema.success).toBe(true);
     if (parsedSchema.success) {
       expect(parsedSchema.data.openManualAdd).toBe(true);
       expect(parsedSchema.data.manualTitle).toBe('Vagabond');
+      expect(parsedSchema.data.manualNonce).toBe('nonce-1');
     }
 
     expect(
       parseLibraryRouteParams({
         openManualAdd: ['true', 'false'],
         manualTitle: '  Solo Leveling  ',
+        manualNonce: '  1700000000-2  ',
       }),
     ).toEqual({
       openManualAdd: true,
       manualTitle: 'Solo Leveling',
+      manualNonce: '1700000000-2',
     });
   });
 
@@ -191,6 +201,7 @@ describe('libraryParamsSchema and parseLibraryRouteParams', () => {
       parseLibraryRouteParams({
         openManualAdd: 'maybe',
         manualTitle: '   ',
+        manualNonce: '\u0000bad',
       }),
     ).toEqual({
       openManualAdd: false,
@@ -287,5 +298,82 @@ describe('parseResetPasswordRouteParams and buildAuthCallbackRedirectUrl', () =>
     expect(buildAuthCallbackRedirectUrl('https://evil.example')).toBe(
       'https://mangux.app/auth/callback',
     );
+  });
+});
+
+describe('tier list UUID and route param parsers', () => {
+  const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+  const validUpperUuid = '550E8400-E29B-41D4-A716-446655440000';
+
+  it('validates strict UUID params for board IDs and share IDs', () => {
+    expect(uuidParamSchema.safeParse(validUuid).success).toBe(true);
+    expect(parseUuidParam([`  ${validUpperUuid}  `, 'ignored'])).toBe(validUpperUuid);
+    expect(parseTierBoardIdParam(validUuid)).toBe(validUuid);
+    expect(parseShareIdParam(validUuid)).toBe(validUuid);
+
+    expect(parseUuidParam(undefined)).toBeNull();
+    expect(parseUuidParam('')).toBeNull();
+    expect(parseUuidParam('not-a-uuid')).toBeNull();
+    expect(parseUuidParam(`${validUuid}-extra`)).toBeNull();
+    expect(parseTierBoardIdParam('../550e8400-e29b-41d4-a716-446655440000')).toBeNull();
+    expect(parseShareIdParam('proto-movie-istanbul-100')).toBeNull();
+  });
+
+  it('parses new tier board route params and drops invalid fields gracefully', () => {
+    expect(
+      newTierBoardParamsSchema.safeParse({
+        kind: 'template',
+        fromBoardId: validUuid,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      parseNewTierBoardRouteParams({
+        kind: ['template', 'list'],
+        fromBoardId: `  ${validUuid} `,
+      }),
+    ).toEqual({
+      kind: 'template',
+      fromBoardId: validUuid,
+    });
+
+    expect(
+      parseNewTierBoardRouteParams({
+        kind: 'invalid-kind',
+        fromBoardId: 'not-a-uuid',
+      }),
+    ).toEqual({});
+  });
+
+  it('resolves safe return hrefs for tier list and template routes while rejecting malformed segments', () => {
+    expect(resolveSafeReturnHref('/tier-lists')).toBe('/tier-lists');
+    expect(resolveSafeReturnHref('/tier-lists/new?kind=template')).toBe('/tier-lists/new');
+    expect(resolveSafeReturnHref(`/tier-lists/${validUuid}`)).toEqual({
+      pathname: '/tier-lists/[id]',
+      params: { id: validUuid },
+    });
+    expect(resolveSafeReturnHref(`/tier-lists/${validUuid}/edit`)).toEqual({
+      pathname: '/tier-lists/[id]/edit',
+      params: { id: validUuid },
+    });
+    expect(resolveSafeReturnHref(`/tier-templates/${validUuid}/edit`)).toEqual({
+      pathname: '/tier-templates/[id]/edit',
+      params: { id: validUuid },
+    });
+    expect(resolveSafeReturnHref(`/t/${validUuid}`)).toEqual({
+      pathname: '/t/[shareId]',
+      params: { shareId: validUuid },
+    });
+    expect(resolveSafeReturnHref(`/templates/${validUuid}`)).toEqual({
+      pathname: '/templates/[shareId]',
+      params: { shareId: validUuid },
+    });
+
+    expect(resolveSafeReturnHref('/tier-lists/not-a-uuid')).toBe('/');
+    expect(resolveSafeReturnHref(`/tier-lists/${validUuid}/extra`)).toBe('/');
+    expect(resolveSafeReturnHref(`/tier-templates/${validUuid}`)).toBe('/');
+    expect(resolveSafeReturnHref('/t/not-a-uuid')).toBe('/');
+    expect(resolveSafeReturnHref('/templates/not-a-uuid')).toBe('/');
+    expect(resolveSafeReturnHref(`/t/${validUuid}/nested`)).toBe('/');
   });
 });

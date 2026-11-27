@@ -4,14 +4,18 @@ import {
   createAppError,
   type AppError,
   type CatalogMediaItem,
+  type DiscoverSort,
+  type PrimaryMediaKind,
 } from '@/types';
 import {
   deduplicateCatalogItems,
   sanitizeCatalogMediaDetail,
   shouldStripProviderFields,
+  type ContentLanguage,
 } from './normalizer';
 import {
   DEFAULT_LIVE_PROVIDER_CAPABILITIES,
+  getEnabledDiscoveryCategories,
   getProviderAttributions,
   type CatalogMode,
   type ProviderAttribution,
@@ -23,6 +27,7 @@ import {
   catalogPageResponseSchema,
   extractAppError,
   homeShelfSchema,
+  isAbortError,
   mediaDetailResponseSchema,
   type CatalogFreshness,
   type CatalogPageResponse,
@@ -47,6 +52,107 @@ export interface RemoteCatalogRepositoryConfig {
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const NO_STORE_PATTERN = /\bno-store\b/i;
+const HOME_MIN_SHELF_ITEMS = 6;
+const HOME_MAX_SHELF_ITEMS = 12;
+const HOME_MIN_FEATURED_ITEMS = 3;
+const HOME_MAX_FEATURED_ITEMS = 5;
+
+const REMOTE_CATEGORY_TITLE_KEYS: Readonly<Record<PrimaryMediaKind, string>> = {
+  movie: 'catalog.shelves.movies',
+  series: 'catalog.shelves.series',
+  anime: 'catalog.shelves.anime',
+  manga: 'catalog.shelves.manga',
+  manhwa: 'catalog.shelves.manhwa',
+};
+
+interface SupplementalHomeSlot {
+  readonly shelfId: string;
+  readonly titleKey: string;
+  readonly category: PrimaryMediaKind | null;
+  readonly discoverCategory: PrimaryMediaKind | 'all';
+  readonly sort: DiscoverSort;
+  readonly timeWindow: 'day' | 'week' | 'season' | 'all' | null;
+}
+
+function buildSupplementalHomeSlots(
+  enabledCategories: readonly PrimaryMediaKind[],
+): readonly SupplementalHomeSlot[] {
+  return [
+    {
+      shelfId: 'trending',
+      titleKey: 'catalog.shelves.trending',
+      category: null,
+      discoverCategory: 'all',
+      sort: 'trending',
+      timeWindow: 'week',
+    },
+    ...enabledCategories.map(
+      (category): SupplementalHomeSlot => ({
+        shelfId: `discover:${category}:popular`,
+        titleKey: REMOTE_CATEGORY_TITLE_KEYS[category],
+        category,
+        discoverCategory: category,
+        sort: 'popular',
+        timeWindow: null,
+      }),
+    ),
+    {
+      shelfId: 'top-rated',
+      titleKey: 'catalog.shelves.topRated',
+      category: null,
+      discoverCategory: 'all',
+      sort: 'topRated',
+      timeWindow: 'all',
+    },
+  ];
+}
+
+function findMatchingRemoteShelfIndex(
+  shelves: readonly HomeShelf[],
+  slot: Pick<SupplementalHomeSlot, 'shelfId' | 'category' | 'sort'>,
+): number {
+  return shelves.findIndex(
+    (shelf) =>
+      shelf.id === slot.shelfId ||
+      (shelf.category === slot.category && shelf.sort === slot.sort),
+  );
+}
+
+function getRemoteHomeShelfOrder(shelf: HomeShelf): number {
+  if (shelf.id === 'trending' || (shelf.category === null && shelf.sort === 'trending')) {
+    return 0;
+  }
+  if (shelf.id === 'popular' || (shelf.category === null && shelf.sort === 'popular')) {
+    return 1;
+  }
+  switch (shelf.category) {
+    case 'movie':
+      return 2;
+    case 'series':
+      return 3;
+    case 'anime':
+      return 4;
+    case 'manga':
+      return 5;
+    case 'manhwa':
+      return 6;
+    case null:
+      if (shelf.id === 'top-rated' || shelf.sort === 'topRated') {
+        return 7;
+      }
+      return 8;
+  }
+}
+
+function createAbortedRepositoryError(): CatalogRepositoryError {
+  return new CatalogRepositoryError(
+    createAppError({
+      kind: 'aborted',
+      messageKey: 'errors.requestAborted',
+      retryable: false,
+    }),
+  );
+}
 
 const rawHomeEnvelopeSchema = z.object({
   featured: z.array(z.unknown()).default([]),
@@ -60,12 +166,69 @@ const rawShelfIdProbeSchema = z.object({
   id: z.string().min(1),
 });
 
-const remoteErrorBodySchema = z.object({
+const nestedErrorDetailSchema = z.object({
+  kind: z.string().optional(),
+  field: z.string().nullable().optional(),
+  message: z.string().optional(),
   code: z.string().optional(),
+  provider: z.string().optional(),
+  operation: z.string().optional(),
+});
+
+const remoteErrorBodySchema = z.object({
+  error: nestedErrorDetailSchema.optional(),
+  code: z.string().optional(),
+  kind: z.string().optional(),
+  message: z.string().optional(),
   provider: z.string().optional(),
   operation: z.string().optional(),
   field: z.string().nullable().optional(),
 });
+
+interface ParsedRemoteErrorInfo {
+  readonly kind: string | undefined;
+  readonly code: string | undefined;
+  readonly field: string | null;
+  readonly message: string | undefined;
+  readonly provider: string | undefined;
+  readonly operation: string | undefined;
+}
+
+class StaleCursorConflictError extends CatalogRepositoryError {}
+
+function extractRemoteErrorInfo(rawBody: unknown): ParsedRemoteErrorInfo | null {
+  const parsed = remoteErrorBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return null;
+  }
+  const body = parsed.data;
+  return {
+    kind: body.error?.kind ?? body.kind,
+    code: body.code ?? body.error?.code,
+    field: body.error?.field ?? body.field ?? null,
+    message: body.error?.message ?? body.message,
+    provider: body.error?.provider ?? body.provider,
+    operation: body.error?.operation ?? body.operation,
+  };
+}
+
+function isStaleCursorSnapshot(info: ParsedRemoteErrorInfo | null): boolean {
+  if (info === null) {
+    return false;
+  }
+  const normalizedCode = (info.code ?? '').trim().toLowerCase();
+  const normalizedMessage = (info.message ?? '').trim().toLowerCase();
+  return normalizedCode === 'stale_cursor_snapshot' || normalizedMessage === 'stale_cursor_snapshot';
+}
+
+function appendLocaleQueryParams(query: URLSearchParams, contentLanguage: ContentLanguage): void {
+  if (contentLanguage === 'original') {
+    query.set('locale', 'en');
+    query.set('titlePreference', 'original');
+    return;
+  }
+  query.set('locale', contentLanguage);
+}
 
 export function parseRetryAfterHeader(headerValue: string | null, now: Date = new Date()): number | null {
   if (headerValue === null) {
@@ -123,6 +286,13 @@ function createValidationError(field: string | null): CatalogRepositoryError {
   );
 }
 
+function invokeGlobalFetch(
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+): ReturnType<typeof fetch> {
+  return globalThis.fetch(input, init);
+}
+
 export class RemoteCatalogRepository implements CatalogRepository {
   readonly mode: CatalogMode = 'remote';
   private readonly baseUrl: string;
@@ -136,7 +306,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
     this.baseUrl = normalizeBaseUrl(config.baseUrl);
     this.apiKey = config.apiKey;
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.fetchImpl = config.fetchImpl ?? fetch;
+    this.fetchImpl = config.fetchImpl ?? invokeGlobalFetch;
     this.capabilities = config.capabilities ?? DEFAULT_LIVE_PROVIDER_CAPABILITIES;
     this.now = config.now ?? (() => new Date());
   }
@@ -170,7 +340,9 @@ export class RemoteCatalogRepository implements CatalogRepository {
       Accept: 'application/json',
     };
     if (this.apiKey !== undefined && this.apiKey.trim().length > 0) {
-      headers.apikey = this.apiKey;
+      const trimmedKey = this.apiKey.trim();
+      headers.apikey = trimmedKey;
+      headers.Authorization = `Bearer ${trimmedKey}`;
     }
 
     const controller = new AbortController();
@@ -190,7 +362,8 @@ export class RemoteCatalogRepository implements CatalogRepository {
 
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
+      const fetchFn = this.fetchImpl;
+      response = await fetchFn(url, {
         method: 'GET',
         headers,
         signal: controller.signal,
@@ -284,14 +457,28 @@ export class RemoteCatalogRepository implements CatalogRepository {
     } catch {
       rawErrorBody = null;
     }
-    const parsedErrorBody = remoteErrorBodySchema.safeParse(rawErrorBody);
+    const errorInfo = extractRemoteErrorInfo(rawErrorBody);
+
+    if (response.status === 409) {
+      const conflictError = createAppError({
+        kind: 'conflict',
+        messageKey: 'errors.conflict',
+        field: errorInfo?.field ?? 'cursor',
+        serverRevision: 0,
+        retryable: false,
+      });
+      if (isStaleCursorSnapshot(errorInfo)) {
+        throw new StaleCursorConflictError(conflictError, 'stale_cursor_snapshot');
+      }
+      throw new CatalogRepositoryError(conflictError);
+    }
 
     if (response.status === 400 || response.status === 422) {
       throw new CatalogRepositoryError(
         createAppError({
           kind: 'validation',
           messageKey: 'errors.validationFailed',
-          field: parsedErrorBody.success ? (parsedErrorBody.data.field ?? null) : null,
+          field: errorInfo?.field ?? null,
           retryable: false,
         }),
       );
@@ -299,15 +486,15 @@ export class RemoteCatalogRepository implements CatalogRepository {
 
     if (
       response.status === 503 &&
-      parsedErrorBody.success &&
-      parsedErrorBody.data.code === 'provider_disabled' &&
-      parsedErrorBody.data.provider !== undefined
+      errorInfo !== null &&
+      (errorInfo.code === 'provider_disabled' || errorInfo.kind === 'providerDisabled') &&
+      errorInfo.provider !== undefined
     ) {
       throw new CatalogRepositoryError(
         createAppError({
           kind: 'providerDisabled',
           messageKey: 'errors.providerDisabled',
-          provider: parsedErrorBody.data.provider,
+          provider: errorInfo.provider,
           retryable: false,
         }),
       );
@@ -315,16 +502,16 @@ export class RemoteCatalogRepository implements CatalogRepository {
 
     if (
       response.status === 501 &&
-      parsedErrorBody.success &&
-      parsedErrorBody.data.provider !== undefined &&
-      parsedErrorBody.data.operation !== undefined
+      errorInfo !== null &&
+      errorInfo.provider !== undefined &&
+      errorInfo.operation !== undefined
     ) {
       throw new CatalogRepositoryError(
         createAppError({
           kind: 'unsupportedOperation',
           messageKey: 'errors.unsupportedOperation',
-          provider: parsedErrorBody.data.provider,
-          operation: parsedErrorBody.data.operation,
+          provider: errorInfo.provider,
+          operation: errorInfo.operation,
           retryable: false,
         }),
       );
@@ -358,7 +545,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
 
   async getHomeShelves(request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
     const query = new URLSearchParams();
-    query.set('contentLanguage', request.contentLanguage);
+    appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
 
     const { data, noStore } = await this.requestJson('/v1/home', query, request.signal);
@@ -398,20 +585,129 @@ export class RemoteCatalogRepository implements CatalogRepository {
       });
     }
 
+    let featured = this.filterActiveItems(validFeatured);
+    let shelves = validShelves;
+    let freshness = applyNoStoreToFreshness(envelope.data.freshness, noStore);
+
+    const enabledCategories = getEnabledDiscoveryCategories(this.capabilities);
+    if (enabledCategories.length > 0) {
+      const candidateSlots = buildSupplementalHomeSlots(enabledCategories);
+      const missingOrSparseSlots = candidateSlots.filter((slot) => {
+        const existingIndex = findMatchingRemoteShelfIndex(shelves, slot);
+        if (existingIndex === -1) {
+          return true;
+        }
+        const existingShelf = shelves[existingIndex];
+        return existingShelf === undefined || existingShelf.items.length < HOME_MIN_SHELF_ITEMS;
+      });
+
+      if (missingOrSparseSlots.length > 0) {
+        if (request.signal?.aborted) {
+          throw createAbortedRepositoryError();
+        }
+
+        const settled = await Promise.allSettled(
+          missingOrSparseSlots.map((slot) =>
+            this.getDiscoverPage({
+              category: slot.discoverCategory,
+              genre: null,
+              year: null,
+              sort: slot.sort,
+              cursor: null,
+              pageSize: HOME_MAX_SHELF_ITEMS,
+              contentLanguage: request.contentLanguage,
+              region: request.region,
+              signal: request.signal,
+            }),
+          ),
+        );
+
+        if (request.signal?.aborted) {
+          throw createAbortedRepositoryError();
+        }
+
+        const mergedShelves: HomeShelf[] = [...shelves];
+        for (let index = 0; index < missingOrSparseSlots.length; index += 1) {
+          const slot = missingOrSparseSlots[index];
+          const outcome = settled[index];
+          if (slot === undefined || outcome === undefined) {
+            continue;
+          }
+          if (outcome.status === 'rejected') {
+            if (isAbortError(outcome.reason)) {
+              throw outcome.reason;
+            }
+            continue;
+          }
+          if (outcome.value.freshness.noStore) {
+            freshness = applyNoStoreToFreshness(freshness, true);
+          }
+
+          const existingIndex = findMatchingRemoteShelfIndex(mergedShelves, slot);
+          const existingShelf = existingIndex !== -1 ? mergedShelves[existingIndex] : undefined;
+          const mergedItems = this.filterActiveItems([
+            ...(existingShelf?.items ?? []),
+            ...outcome.value.items,
+          ]).slice(0, HOME_MAX_SHELF_ITEMS);
+          const firstItem = mergedItems[0];
+          if (firstItem === undefined) {
+            continue;
+          }
+
+          if (existingShelf !== undefined) {
+            mergedShelves[existingIndex] = {
+              ...existingShelf,
+              items: mergedItems,
+              partial: existingShelf.partial || outcome.value.partial,
+            };
+          } else {
+            mergedShelves.push({
+              id: slot.shelfId,
+              titleKey: slot.titleKey,
+              category: slot.category,
+              sort: slot.sort,
+              items: mergedItems,
+              partial: outcome.value.partial,
+              provider: firstItem.provider,
+              timeWindow: slot.timeWindow,
+            });
+          }
+        }
+
+        shelves = mergedShelves;
+      }
+
+      shelves = [...shelves].sort(
+        (left, right) => getRemoteHomeShelfOrder(left) - getRemoteHomeShelfOrder(right),
+      );
+
+      if (featured.length < HOME_MIN_FEATURED_ITEMS && shelves.length > 0) {
+        const shelfItems = shelves.flatMap((shelf) => shelf.items);
+        const withBackdrop = shelfItems.filter((item) => item.backdropUrl !== null);
+        const withoutBackdrop = shelfItems.filter((item) => item.backdropUrl === null);
+        featured = this.filterActiveItems([...featured, ...withBackdrop, ...withoutBackdrop]).slice(
+          0,
+          HOME_MAX_FEATURED_ITEMS,
+        );
+      }
+    }
+
     return {
-      featured: this.filterActiveItems(validFeatured),
-      shelves: validShelves,
+      featured,
+      shelves,
       partial: partial || failedShelfIds.length > 0,
       failedShelfIds,
-      freshness: applyNoStoreToFreshness(envelope.data.freshness, noStore),
+      freshness,
     };
   }
 
-  async getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
+  private async fetchDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
     const query = new URLSearchParams();
-    query.set('category', request.category);
+    if (request.category !== 'all') {
+      query.set('kind', request.category);
+    }
     query.set('sort', request.sort);
-    query.set('contentLanguage', request.contentLanguage);
+    appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
     if (request.genre !== null && request.genre.trim().length > 0) {
       query.set('genre', request.genre);
@@ -423,7 +719,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
       query.set('cursor', request.cursor);
     }
     if (request.pageSize !== undefined) {
-      query.set('pageSize', String(request.pageSize));
+      query.set('limit', String(request.pageSize));
     }
 
     const { data, noStore } = await this.requestJson('/v1/discover', query, request.signal);
@@ -439,17 +735,33 @@ export class RemoteCatalogRepository implements CatalogRepository {
     };
   }
 
-  async search(request: SearchRequest): Promise<CatalogPageResponse> {
+  async getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
+    try {
+      return await this.fetchDiscoverPage(request);
+    } catch (error) {
+      if (request.cursor !== null && error instanceof StaleCursorConflictError) {
+        return this.fetchDiscoverPage({
+          ...request,
+          cursor: null,
+        });
+      }
+      throw error;
+    }
+  }
+
+  private async fetchSearchPage(request: SearchRequest): Promise<CatalogPageResponse> {
     const query = new URLSearchParams();
     query.set('q', request.query);
-    query.set('category', request.category);
-    query.set('contentLanguage', request.contentLanguage);
+    if (request.category !== 'all') {
+      query.set('kind', request.category);
+    }
+    appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
     if (request.cursor !== null) {
       query.set('cursor', request.cursor);
     }
     if (request.pageSize !== undefined) {
-      query.set('pageSize', String(request.pageSize));
+      query.set('limit', String(request.pageSize));
     }
 
     const { data, noStore } = await this.requestJson('/v1/search', query, request.signal);
@@ -465,9 +777,23 @@ export class RemoteCatalogRepository implements CatalogRepository {
     };
   }
 
+  async search(request: SearchRequest): Promise<CatalogPageResponse> {
+    try {
+      return await this.fetchSearchPage(request);
+    } catch (error) {
+      if (request.cursor !== null && error instanceof StaleCursorConflictError) {
+        return this.fetchSearchPage({
+          ...request,
+          cursor: null,
+        });
+      }
+      throw error;
+    }
+  }
+
   async getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse> {
     const query = new URLSearchParams();
-    query.set('contentLanguage', request.contentLanguage);
+    appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
 
     const encodedId = encodeURIComponent(request.mediaId);

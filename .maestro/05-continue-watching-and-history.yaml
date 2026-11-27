@@ -1,0 +1,44 @@
+appId: ${APP_ID}
+name: Continue Watching One-Tap Progress, Undo, and History
+tags:
+  - continue-watching
+  - progress
+  - history
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-search
+- tapOn: Catalog search input
+- inputText: Galata
+- tapOn: Submit
+- assertVisible: Galata Şifreleri
+- tapOn: Galata Şifreleri
+- tapOn: Add to list
+- assertVisible: "+1"
+- tapOn: "+1"
+- assertVisible: "1 / ?"
+- tapOn: Go back
+- tapOn:
+    id: bottom-tab-home
+- assertVisible: Continue tracking
+- assertVisible: Galata Şifreleri
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-card-proto-series-galata
+- assertVisible: "1 / ?"
+- tapOn:
+    id: library-edit-proto-series-galata
+- assertVisible:
+    id: tracking-editor-sheet
+- tapOn: Close sheet
+- stopApp
+- launchApp:
+    clearState: false
+- assertVisible:
+    id: main-bottom-bar
+- assertVisible: Continue tracking
+- assertVisible: Galata Şifreleri

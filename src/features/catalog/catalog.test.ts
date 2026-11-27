@@ -1,4 +1,17 @@
-import { catalogMediaDetailSchema, type CatalogMediaDetail, type PrimaryMediaKind } from '@/types';
+import {
+  catalogMediaDetailSchema,
+  createAppError,
+  type CatalogMediaDetail,
+  type CatalogMediaItem,
+  type PrimaryMediaKind,
+} from '@/types';
+import type { AppConfig } from '@/lib/config';
+import {
+  MisconfiguredCatalogRepository,
+  resolveAppErrorTranslation,
+  resolveCatalogRepositoryForConfig,
+} from './catalog-context';
+import { RemoteCatalogRepository } from './remote-catalog-repository';
 import {
   PROTOTYPE_CATALOG_DETAILS,
   PROTOTYPE_CATALOG_ITEMS,
@@ -151,8 +164,18 @@ describe('PrototypeCatalogRepository', () => {
     expect(response.partial).toBe(true);
     expect(response.failedShelfIds).toEqual(['trending', 'category-manga']);
     expect(response.shelves.some((shelf) => shelf.id === 'popular')).toBe(true);
+    expect(response.shelves.some((shelf) => shelf.id === 'top-rated')).toBe(true);
     expect(response.shelves.some((shelf) => shelf.id === 'category-movie')).toBe(true);
     expect(response.shelves.some((shelf) => shelf.id === 'trending')).toBe(false);
+
+    const popularIdx = response.shelves.findIndex((shelf) => shelf.id === 'popular');
+    const topRatedIdx = response.shelves.findIndex((shelf) => shelf.id === 'top-rated');
+    expect(topRatedIdx).toBe(popularIdx + 1);
+    const topRatedShelf = response.shelves[topRatedIdx];
+    expect(topRatedShelf?.titleKey).toBe('catalog.shelves.topRated');
+    expect(topRatedShelf?.sort).toBe('topRated');
+    expect(topRatedShelf?.category).toBeNull();
+    expect(topRatedShelf?.timeWindow).toBe('all');
 
     for (const shelf of response.shelves) {
       const ids = shelf.items.map((item) => item.id);
@@ -315,6 +338,317 @@ describe('RemoteCatalogRepository and FallbackCatalogRepository', () => {
     expect(response.freshness.expiresAt).toBeNull();
   });
 
+  test('hydrates sparse remote home shelves via /v1/discover, deduplicates items, backfills backdrop featured items, and propagates noStore', async () => {
+    const baseItem = PROTOTYPE_CATALOG_ITEMS[0];
+    expect(baseItem).toBeDefined();
+    if (baseItem === undefined) {
+      return;
+    }
+
+    const makeRemoteItem = (
+      id: string,
+      kind: 'movie' | 'series',
+      backdropUrl: string | null,
+    ): CatalogMediaItem => ({
+      ...baseItem,
+      id,
+      kind,
+      trackingFormat: kind === 'movie' ? 'movie' : 'episode',
+      provider: 'tmdb',
+      isPrototype: false,
+      backdropUrl,
+      titles: { tr: `Başlık ${id}`, en: `Title ${id}`, original: `Title ${id}` },
+    });
+
+    const movie1 = makeRemoteItem('tmdb:movie:1', 'movie', null);
+    const movie2 = makeRemoteItem('tmdb:movie:2', 'movie', 'https://image.tmdb.org/t/p/w780/m2.jpg');
+    const movie3 = makeRemoteItem('tmdb:movie:3', 'movie', 'https://image.tmdb.org/t/p/w780/m3.jpg');
+    const movie4 = makeRemoteItem('tmdb:movie:4', 'movie', null);
+    const series1 = makeRemoteItem('tmdb:tv:1', 'series', 'https://image.tmdb.org/t/p/w780/s1.jpg');
+    const series2 = makeRemoteItem('tmdb:tv:2', 'series', 'https://image.tmdb.org/t/p/w780/s2.jpg');
+    const top1 = makeRemoteItem('tmdb:movie:99', 'movie', 'https://image.tmdb.org/t/p/w780/top1.jpg');
+
+    const requestedUrls: string[] = [];
+    const fetchMock: typeof fetch = async (input) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(urlStr);
+      const url = new URL(urlStr);
+
+      if (url.pathname === '/v1/home') {
+        return createMockResponse({
+          status: 200,
+          body: {
+            featured: [movie1],
+            shelves: [
+              {
+                id: 'index:movie:popular',
+                titleKey: 'catalog.shelves.movies',
+                category: 'movie',
+                sort: 'popular',
+                items: [movie1, movie2],
+                partial: false,
+                provider: 'tmdb',
+                timeWindow: null,
+              },
+            ],
+            partial: false,
+            failedShelfIds: [],
+            freshness: {
+              source: 'index',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      }
+
+      const sort = url.searchParams.get('sort');
+      const kind = url.searchParams.get('kind');
+      if (url.pathname === '/v1/discover' && sort === 'trending' && kind === null) {
+        return createMockResponse({
+          status: 200,
+          body: {
+            items: [movie2, series1],
+            nextCursor: null,
+            totalEstimate: 2,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'live',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      }
+      if (url.pathname === '/v1/discover' && kind === 'movie' && sort === 'popular') {
+        return createMockResponse({
+          status: 200,
+          body: {
+            items: [movie2, movie3, movie4],
+            nextCursor: null,
+            totalEstimate: 3,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'live',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      }
+      if (url.pathname === '/v1/discover' && kind === 'series' && sort === 'popular') {
+        return createMockResponse({
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+          body: {
+            items: [series1, series2],
+            nextCursor: null,
+            totalEstimate: 2,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'live',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: null,
+              stale: false,
+              noStore: true,
+            },
+          },
+        });
+      }
+      if (url.pathname === '/v1/discover' && sort === 'topRated' && kind === null) {
+        return createMockResponse({
+          status: 200,
+          body: {
+            items: [top1],
+            nextCursor: null,
+            totalEstimate: 1,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'live',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      }
+      return createMockResponse({ status: 404, body: { code: 'not_found' } });
+    };
+
+    const repo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      capabilities: createLiveProviderCapabilities({ tmdbMode: 'index' }),
+      fetchImpl: fetchMock,
+    });
+
+    const response = await repo.getHomeShelves({ contentLanguage: 'tr', region: 'TR' });
+
+    expect(requestedUrls.some((entry) => entry.includes('/v1/discover'))).toBe(true);
+    expect(response.shelves.map((shelf) => shelf.id)).toEqual([
+      'trending',
+      'index:movie:popular',
+      'discover:series:popular',
+      'top-rated',
+    ]);
+    const movieShelf = response.shelves.find((shelf) => shelf.id === 'index:movie:popular');
+    expect(movieShelf?.items.map((item) => item.id)).toEqual([
+      'tmdb:movie:1',
+      'tmdb:movie:2',
+      'tmdb:movie:3',
+      'tmdb:movie:4',
+    ]);
+    expect(response.featured).toHaveLength(5);
+    expect(response.featured[0]?.id).toBe('tmdb:movie:1');
+    expect(
+      response.featured.slice(1).every((item) => item.backdropUrl !== null),
+    ).toBe(true);
+    expect(response.freshness.noStore).toBe(true);
+    expect(response.freshness.expiresAt).toBeNull();
+  });
+
+  test('skips supplemental /v1/discover when remote home is already populated and tolerates partial discover failures', async () => {
+    const baseItem = PROTOTYPE_CATALOG_ITEMS[0];
+    expect(baseItem).toBeDefined();
+    if (baseItem === undefined) {
+      return;
+    }
+
+    const buildSix = (prefix: string, kind: 'movie' | 'series'): CatalogMediaItem[] =>
+      Array.from({ length: 6 }, (_, index): CatalogMediaItem => ({
+        ...baseItem,
+        id: `${prefix}:${index + 1}`,
+        kind,
+        trackingFormat: kind === 'movie' ? 'movie' : 'episode',
+        provider: 'tmdb',
+        isPrototype: false,
+      }));
+
+    const fullRequests: string[] = [];
+    const fullRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      capabilities: createLiveProviderCapabilities({ tmdbMode: 'index' }),
+      fetchImpl: async (input) => {
+        const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        fullRequests.push(urlStr);
+        return createMockResponse({
+          status: 200,
+          body: {
+            featured: buildSix('feat', 'movie').slice(0, 3),
+            shelves: [
+              {
+                id: 'trending',
+                titleKey: 'catalog.shelves.trending',
+                category: null,
+                sort: 'trending',
+                items: buildSix('tr', 'movie'),
+                partial: false,
+                provider: 'tmdb',
+                timeWindow: 'week',
+              },
+              {
+                id: 'index:movie:popular',
+                titleKey: 'catalog.shelves.movies',
+                category: 'movie',
+                sort: 'popular',
+                items: buildSix('mv', 'movie'),
+                partial: false,
+                provider: 'tmdb',
+                timeWindow: null,
+              },
+              {
+                id: 'index:series:popular',
+                titleKey: 'catalog.shelves.series',
+                category: 'series',
+                sort: 'popular',
+                items: buildSix('tv', 'series'),
+                partial: false,
+                provider: 'tmdb',
+                timeWindow: null,
+              },
+              {
+                id: 'top-rated',
+                titleKey: 'catalog.shelves.topRated',
+                category: null,
+                sort: 'topRated',
+                items: buildSix('top', 'movie'),
+                partial: false,
+                provider: 'tmdb',
+                timeWindow: 'all',
+              },
+            ],
+            partial: false,
+            failedShelfIds: [],
+            freshness: {
+              source: 'index',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      },
+    });
+
+    const fullHome = await fullRepo.getHomeShelves({ contentLanguage: 'en', region: 'US' });
+    expect(fullRequests).toHaveLength(1);
+    expect(fullHome.shelves).toHaveLength(4);
+
+    const degradedRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      capabilities: createLiveProviderCapabilities({ tmdbMode: 'index' }),
+      fetchImpl: async (input) => {
+        const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (urlStr.includes('/v1/home')) {
+          return createMockResponse({
+            status: 200,
+            body: {
+              featured: [],
+              shelves: [
+                {
+                  id: 'index:movie:popular',
+                  titleKey: 'catalog.shelves.movies',
+                  category: 'movie',
+                  sort: 'popular',
+                  items: [baseItem],
+                  partial: false,
+                  provider: 'tmdb',
+                  timeWindow: null,
+                },
+              ],
+              partial: false,
+              failedShelfIds: [],
+              freshness: {
+                source: 'index',
+                fetchedAt: '2026-11-25T10:00:00.000Z',
+                expiresAt: '2026-11-25T11:00:00.000Z',
+                stale: false,
+                noStore: false,
+              },
+            },
+          });
+        }
+        return createMockResponse({ status: 500, body: { code: 'upstream_error' } });
+      },
+    });
+
+    const degradedHome = await degradedRepo.getHomeShelves({ contentLanguage: 'en', region: 'US' });
+    expect(degradedHome.shelves).toHaveLength(1);
+    expect(degradedHome.shelves[0]?.id).toBe('index:movie:popular');
+    expect(degradedHome.featured).toHaveLength(1);
+  });
+
   test('maps 429 Retry-After, timeout, and provider_disabled responses to typed AppError', async () => {
     const now = new Date('2026-11-25T12:00:00.000Z');
     expect(parseRetryAfterHeader('30', now)).toBe(30);
@@ -408,6 +742,326 @@ describe('RemoteCatalogRepository and FallbackCatalogRepository', () => {
       expect(extractAppError(error).kind).toBe('aborted');
     }
   });
+
+  test('sends canonical Edge v1 params, Authorization Bearer header, and apikey header', async () => {
+    const sampleItem = PROTOTYPE_CATALOG_ITEMS[0];
+    expect(sampleItem).toBeDefined();
+    if (sampleItem === undefined) {
+      return;
+    }
+
+    const capturedRequests: Array<{ url: string; headers: Headers }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      capturedRequests.push({
+        url,
+        headers: new Headers(init?.headers),
+      });
+      if (url.includes('/v1/home')) {
+        return createMockResponse({
+          status: 200,
+          body: {
+            featured: [],
+            shelves: [],
+            partial: false,
+            failedShelfIds: [],
+            freshness: {
+              source: 'live',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      }
+      return createMockResponse({
+        status: 200,
+        body: {
+          items: [sampleItem],
+          nextCursor: null,
+          totalEstimate: 1,
+          partial: false,
+          failedProviders: [],
+          freshness: {
+            source: 'live',
+            fetchedAt: '2026-11-25T10:00:00.000Z',
+            expiresAt: '2026-11-25T11:00:00.000Z',
+            stale: false,
+            noStore: false,
+          },
+        },
+      });
+    };
+
+    const repo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      apiKey: 'sb_publishable_test_key',
+      fetchImpl: fetchMock,
+    });
+
+    await repo.getDiscoverPage({
+      category: 'all',
+      genre: null,
+      year: null,
+      sort: 'popular',
+      cursor: null,
+      pageSize: 24,
+      contentLanguage: 'original',
+      region: 'TR',
+    });
+
+    await repo.search({
+      query: 'Galata',
+      category: 'series',
+      cursor: null,
+      pageSize: 15,
+      contentLanguage: 'tr',
+      region: 'TR',
+    });
+
+    await repo.getHomeShelves({
+      contentLanguage: 'en',
+      region: 'US',
+    });
+
+    expect(capturedRequests).toHaveLength(3);
+
+    const discoverUrl = new URL(capturedRequests[0]?.url ?? '');
+    expect(discoverUrl.pathname).toBe('/v1/discover');
+    expect(discoverUrl.searchParams.get('locale')).toBe('en');
+    expect(discoverUrl.searchParams.get('titlePreference')).toBe('original');
+    expect(discoverUrl.searchParams.has('kind')).toBe(false);
+    expect(discoverUrl.searchParams.has('category')).toBe(false);
+    expect(discoverUrl.searchParams.get('limit')).toBe('24');
+    expect(discoverUrl.searchParams.has('pageSize')).toBe(false);
+    expect(capturedRequests[0]?.headers.get('apikey')).toBe('sb_publishable_test_key');
+    expect(capturedRequests[0]?.headers.get('authorization')).toBe('Bearer sb_publishable_test_key');
+
+    const searchUrl = new URL(capturedRequests[1]?.url ?? '');
+    expect(searchUrl.pathname).toBe('/v1/search');
+    expect(searchUrl.searchParams.get('kind')).toBe('series');
+    expect(searchUrl.searchParams.get('locale')).toBe('tr');
+    expect(searchUrl.searchParams.has('titlePreference')).toBe(false);
+    expect(searchUrl.searchParams.get('limit')).toBe('15');
+
+    const homeUrl = new URL(capturedRequests[2]?.url ?? '');
+    expect(homeUrl.pathname).toBe('/v1/home');
+    expect(homeUrl.searchParams.get('locale')).toBe('en');
+    expect(homeUrl.searchParams.get('region')).toBe('US');
+  });
+
+  test('parses both nested and flat remote error payloads', async () => {
+    const nestedValidationRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      fetchImpl: async () =>
+        createMockResponse({
+          status: 400,
+          body: {
+            error: {
+              kind: 'validation',
+              field: 'q',
+              message: 'INVALID_SEARCH_QUERY',
+            },
+            code: 'invalid_query',
+          },
+        }),
+    });
+
+    await expect(
+      nestedValidationRepo.search({
+        query: 'x',
+        category: 'all',
+        cursor: null,
+        contentLanguage: 'tr',
+        region: 'TR',
+      }),
+    ).rejects.toMatchObject({
+      appError: { kind: 'validation', field: 'q', retryable: false },
+    });
+
+    const flatUnsupportedRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      fetchImpl: async () =>
+        createMockResponse({
+          status: 501,
+          body: {
+            code: 'unsupported_operation',
+            provider: 'anilist',
+            operation: 'live_search',
+            field: null,
+          },
+        }),
+    });
+
+    await expect(
+      flatUnsupportedRepo.search({
+        query: 'x',
+        category: 'anime',
+        cursor: null,
+        contentLanguage: 'en',
+        region: 'US',
+      }),
+    ).rejects.toMatchObject({
+      appError: {
+        kind: 'unsupportedOperation',
+        provider: 'anilist',
+        operation: 'live_search',
+        retryable: false,
+      },
+    });
+  });
+
+  test('retries once with cursor=null on 409 stale_cursor_snapshot and returns conflict if it persists', async () => {
+    const sampleItem = PROTOTYPE_CATALOG_ITEMS[0];
+    expect(sampleItem).toBeDefined();
+    if (sampleItem === undefined) {
+      return;
+    }
+
+    const discoverCursors: Array<string | null> = [];
+    const discoverRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      fetchImpl: async (input) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+        const cursor = url.searchParams.get('cursor');
+        discoverCursors.push(cursor);
+        if (cursor !== null) {
+          return createMockResponse({
+            status: 409,
+            body: { error: { kind: 'validation', message: 'STALE_CURSOR_SNAPSHOT' } },
+          });
+        }
+        return createMockResponse({
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+          body: {
+            items: [sampleItem],
+            nextCursor: 'next-1',
+            totalEstimate: 10,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'index',
+              fetchedAt: '2026-11-25T10:00:00.000Z',
+              expiresAt: '2026-11-25T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      },
+    });
+
+    const recovered = await discoverRepo.getDiscoverPage({
+      category: 'movie',
+      genre: null,
+      year: null,
+      sort: 'popular',
+      cursor: 'stale-cursor-1',
+      contentLanguage: 'tr',
+      region: 'TR',
+    });
+
+    expect(discoverCursors).toEqual(['stale-cursor-1', null]);
+    expect(recovered.items).toHaveLength(1);
+    expect(recovered.freshness.noStore).toBe(true);
+    expect(recovered.freshness.expiresAt).toBeNull();
+
+    let searchAttempts = 0;
+    const persistentConflictRepo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      fetchImpl: async () => {
+        searchAttempts += 1;
+        return createMockResponse({
+          status: 409,
+          body: { code: 'stale_cursor_snapshot', field: 'cursor' },
+        });
+      },
+    });
+
+    await expect(
+      persistentConflictRepo.search({
+        query: 'Galata',
+        category: 'all',
+        cursor: 'stale-cursor-2',
+        contentLanguage: 'tr',
+        region: 'TR',
+      }),
+    ).rejects.toMatchObject({
+      appError: { kind: 'conflict', field: 'cursor', retryable: false },
+    });
+    expect(searchAttempts).toBe(2);
+  });
+
+  test('resolves MisconfiguredCatalogRepository in staging/production when remote URL missing or prototype set', async () => {
+    const baseConfig: AppConfig = {
+      appEnv: 'development',
+      catalogMode: 'prototype',
+      appScheme: 'mangux-dev',
+      supabaseUrl: null,
+      supabasePublishableKey: null,
+      catalogApiUrl: null,
+      publicProfileBaseUrl: 'https://mangux.app',
+      accountDeletionUrl: 'https://mangux.app/delete-account',
+    };
+
+    const devProto = resolveCatalogRepositoryForConfig(baseConfig);
+    expect(devProto.mode).toBe('prototype');
+
+    const prodRemote = resolveCatalogRepositoryForConfig({
+      ...baseConfig,
+      appEnv: 'production',
+      catalogMode: 'remote',
+      tmdbMode: 'index',
+      catalogApiUrl: 'https://catalog.mangux.app',
+    });
+    expect(prodRemote.mode).toBe('remote');
+    expect(prodRemote).not.toBeInstanceOf(MisconfiguredCatalogRepository);
+    const prodAvailability = new Map(
+      getCategoryAvailability(prodRemote.getProviderCapabilities()).map((entry) => [
+        entry.category,
+        entry,
+      ]),
+    );
+    expect(prodAvailability.get('movie')?.liveDiscoveryEnabled).toBe(true);
+    expect(prodAvailability.get('series')?.liveDiscoveryEnabled).toBe(true);
+    expect(prodAvailability.get('anime')?.liveDiscoveryEnabled).toBe(false);
+    expect(prodRemote.getAttributions()).toContainEqual(TMDB_ATTRIBUTION);
+
+    const misconfiguredCases: readonly AppConfig[] = [
+      { ...baseConfig, appEnv: 'staging', catalogMode: 'prototype', catalogApiUrl: null },
+      { ...baseConfig, appEnv: 'production', catalogMode: 'prototype', catalogApiUrl: null },
+      { ...baseConfig, appEnv: 'staging', catalogMode: 'remote', catalogApiUrl: null },
+      { ...baseConfig, appEnv: 'production', catalogMode: 'remote', catalogApiUrl: null },
+    ];
+
+    for (const cfg of misconfiguredCases) {
+      const repo = resolveCatalogRepositoryForConfig(cfg);
+      expect(repo).toBeInstanceOf(MisconfiguredCatalogRepository);
+      await expect(
+        repo.getHomeShelves({ contentLanguage: 'tr', region: 'TR' }),
+      ).rejects.toMatchObject({
+        appError: {
+          kind: 'network',
+          messageKey: 'errors.catalogUnavailable',
+          retryable: true,
+        },
+      });
+    }
+
+    const unavailableError = createAppError({
+      kind: 'network',
+      messageKey: 'errors.catalogUnavailable',
+      retryable: true,
+    });
+    expect(resolveAppErrorTranslation(unavailableError)).toEqual({ key: 'catalogUnavailable' });
+    expect(
+      resolveAppErrorTranslation(
+        createAppError({ kind: 'network', messageKey: 'errors.networkUnavailable', retryable: true }),
+      ),
+    ).toEqual({ key: 'network' });
+  });
 });
 
 describe('provider registry and query key scoping', () => {
@@ -467,5 +1121,47 @@ describe('provider registry and query key scoping', () => {
       region: 'TR',
     });
     expect(detailKeyA).not.toEqual(detailKeyB);
+  });
+
+  test('invokes fetchImpl without binding this to the repository instance', async () => {
+    async function strictReceiverFetch(
+      this: unknown,
+      _input: Parameters<typeof fetch>[0],
+      _init?: Parameters<typeof fetch>[1],
+    ): Promise<Response> {
+      if (this instanceof RemoteCatalogRepository || this !== undefined) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return createMockResponse({
+        status: 200,
+        body: {
+          featured: [],
+          shelves: [],
+          partial: false,
+          failedShelfIds: [],
+          freshness: {
+            source: 'live',
+            fetchedAt: '2026-11-25T10:00:00.000Z',
+            expiresAt: '2026-11-25T11:00:00.000Z',
+            stale: false,
+            noStore: false,
+          },
+        },
+      });
+    }
+
+    const repo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      apiKey: 'sb_publishable_test_key',
+      fetchImpl: strictReceiverFetch,
+    });
+
+    const home = await repo.getHomeShelves({
+      contentLanguage: 'tr',
+      region: 'TR',
+    });
+
+    expect(home.freshness.source).toBe('live');
+    expect(home.shelves).toEqual([]);
   });
 });

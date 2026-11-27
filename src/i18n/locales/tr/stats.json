@@ -15,5 +15,17 @@
   "pendingChangesNotice_other": "Özet, senkronizasyon bekleyen {{count}} yerel değişikliği içeriyor.",
   "unknownRuntimeNote": "Süresi bilinmeyen bölüm ve filmler adede eklenir ancak toplam dakikayı artırmaz.",
   "readingTimeNote": "Chapter sayıları ayrı tutulur ve dakikaya çevrilmez.",
-  "viewFullStats": "Ayrıntılı istatistikler"
+  "viewFullStats": "Ayrıntılı istatistikler",
+  "totalWatchEyebrow": "Toplam izleme süresi",
+  "coverageLine": "Süre bilgisi kapsamı %{{percent}} · {{estimated}} tahmini",
+  "completedSection": "Tamamlananlar",
+  "byKindSection": "Türe göre takip",
+  "averageScoreSection": "Ortalama puan",
+  "ratingCount": "{{count}} değerlendirme",
+  "moviesLabel": "Film",
+  "episodesLabel": "Dizi / anime bölümü",
+  "chaptersLabel": "Manga / manhwa bölümü",
+  "volumesLabel": "Cilt",
+  "hoursShort": "sa",
+  "minutesShort": "dk"
 }

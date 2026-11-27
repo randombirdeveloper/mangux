@@ -9,21 +9,27 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_APP_ENV": "development",
-        "EXPO_PUBLIC_CATALOG_MODE": "prototype"
+        "EXPO_PUBLIC_CATALOG_MODE": "prototype",
+        "EXPO_PUBLIC_APP_SCHEME": "mangux-dev",
+        "EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL": "https://staging.mangux.app"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_APP_ENV": "staging",
-        "EXPO_PUBLIC_CATALOG_MODE": "remote"
+        "EXPO_PUBLIC_CATALOG_MODE": "remote",
+        "EXPO_PUBLIC_APP_SCHEME": "mangux-staging",
+        "EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL": "https://staging.mangux.app"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_CATALOG_MODE": "remote"
+        "EXPO_PUBLIC_CATALOG_MODE": "remote",
+        "EXPO_PUBLIC_APP_SCHEME": "mangux",
+        "EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL": "https://mangux.app"
       }
     }
   },

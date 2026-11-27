@@ -1,4 +1,11 @@
-import { useCallback, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -12,19 +19,43 @@ import { useTranslation } from 'react-i18next';
 import { HeadBar } from '@/components/head-bar';
 import { MediaCard } from '@/components/media-card';
 import { MediaCarousel, type MediaCarouselItem } from '@/components/media-carousel';
-import { Badge, Button, EmptyState, ErrorBanner, Skeleton } from '@/components/ui';
-import { useLibrary } from '@/features/library';
+import {
+  ActionCard,
+  Chip,
+  ChipRow,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  SectionHeader,
+  Skeleton,
+  Toast,
+  useResponsiveLayout,
+  type IoniconName,
+} from '@/components/ui';
+import {
+  TrackingEditorSheet,
+  computeEntryProgressPercent,
+  formatEntryProgressText,
+} from '@/features/library';
+import { useContinueTracking } from '@/features/library/use-library';
+import {
+  resolveQuickProgressDescriptor,
+  useProgressSummaryTranslator,
+  useTrackProgress,
+  type QuickProgressActionDescriptor,
+} from '@/features/library/use-track-progress';
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
 import type {
-  CatalogMediaItem,
+  CatalogMediaDetail,
   DiscoverSort,
   PrimaryMediaKind,
-  UnitProgressRecord,
   UserMediaEntry,
 } from '@/types';
 import { resolveAppErrorTranslation, useCatalogRepository } from './catalog-context';
+import { HomeShelfSection } from './home-shelf-section';
 import { deduplicateCatalogItems, resolveMediaOverview, resolveMediaTitle } from './normalizer';
+import { getEnabledDiscoveryCategories } from './provider-registry';
 import type { CatalogRepository, HomeShelf } from './repository';
 import { useHomeShelves } from './use-home-shelves';
 
@@ -38,67 +69,40 @@ export interface HomeScreenProps {
   readonly onOpenMedia: (mediaId: string) => void;
   readonly onOpenDiscover: (params: HomeDiscoverNavigationParams) => void;
   readonly onOpenSearch: () => void;
+  readonly onOpenLibrary?: () => void;
   readonly repository?: CatalogRepository | undefined;
 }
 
-const SHELF_CARD_WIDTH = 148;
-const SKELETON_CARD_KEYS: readonly string[] = ['sk-1', 'sk-2', 'sk-3'];
+const CONTINUE_LIMIT = 12;
+const MAX_CONTINUE_DETAIL_CACHE = 30;
 const SKELETON_SHELF_KEYS: readonly string[] = ['shelf-sk-1', 'shelf-sk-2'];
+const CHEVRON_FORWARD_ICON: IoniconName = 'chevron-forward';
+const CATEGORY_CHIP_ICONS: Readonly<Record<PrimaryMediaKind, IoniconName>> = {
+  movie: 'film-outline',
+  series: 'tv-outline',
+  anime: 'sparkles-outline',
+  manga: 'book-outline',
+  manhwa: 'layers-outline',
+};
 
-function formatEntryProgressLabel(
-  entry: UserMediaEntry,
-  unitProgress: readonly UnitProgressRecord[],
-  t: ReturnType<typeof useTranslation<['common', 'catalog', 'library', 'errors']>>['t'],
-): string {
-  const activeRunCompletedCount = new Set(
-    unitProgress
-      .filter(
-        (record) =>
-          record.mediaId === entry.mediaId &&
-          record.runId === entry.activeRunId &&
-          record.undoneAt === null,
-      )
-      .map((record) => record.unitId),
-  ).size;
-
-  if (entry.trackingFormat === 'movie') {
-    return activeRunCompletedCount > 0
-      ? t('library:progress.movieWatched', { count: entry.runCount })
-      : t('library:progress.movieUnwatched');
-  }
-
-  if (entry.trackingFormat === 'chapter') {
-    if (entry.chapterProgress.mode === 'label') {
-      return t('library:progress.chapterLabel', { label: entry.chapterProgress.lastLabel });
-    }
-    const completedChapters =
-      entry.chapterProgress.mode === 'counter'
-        ? entry.chapterProgress.chapterCount
-        : entry.chapterProgress.completedUnitIds.length;
-    if (entry.snapshotTotalUnits !== null) {
-      return t('library:progress.unitOfTotal', {
-        completed: completedChapters,
-        total: entry.snapshotTotalUnits,
-      });
-    }
-    return t('library:progress.unitUnknownTotal', { completed: completedChapters });
-  }
-
-  if (entry.snapshotTotalUnits !== null) {
-    return t('library:progress.unitOfTotal', {
-      completed: activeRunCompletedCount,
-      total: entry.snapshotTotalUnits,
-    });
-  }
-  return t('library:progress.unitUnknownTotal', { completed: activeRunCompletedCount });
+interface ToastState {
+  readonly visible: boolean;
+  readonly message: string;
+  readonly actionId: string | null;
 }
 
 function resolveShelfTitle(
   shelf: HomeShelf,
-  t: ReturnType<typeof useTranslation<['common', 'catalog', 'library', 'errors']>>['t'],
+  t: ReturnType<typeof useTranslation<['common', 'catalog', 'library', 'errors', 'settings']>>['t'],
 ): string {
-  if (shelf.id === 'trending') {
+  if (shelf.id === 'trending' || (shelf.sort === 'trending' && shelf.category === null)) {
     return t('catalog:home.trending');
+  }
+  if (shelf.id === 'top-rated' || (shelf.sort === 'topRated' && shelf.category === null)) {
+    return t('catalog:home.topRated');
+  }
+  if (shelf.sort === 'releaseDate' && shelf.category === null) {
+    return t('catalog:home.newReleases');
   }
   if (shelf.id === 'popular') {
     return t('catalog:home.popular');
@@ -115,16 +119,19 @@ export function HomeScreen({
   onOpenMedia,
   onOpenDiscover,
   onOpenSearch,
+  onOpenLibrary,
   repository: repositoryProp,
 }: HomeScreenProps): ReactElement {
-  const { t } = useTranslation(['common', 'catalog', 'library', 'errors']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { t } = useTranslation(['common', 'catalog', 'library', 'errors', 'settings']);
+  const { colors, radii, spacing, typography } = useTheme();
+  const layout = useResponsiveLayout();
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
   const uiLanguage = useLanguagePreferencesStore((state) => state.uiLanguage);
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
+  const enabledCategories = getEnabledDiscoveryCategories(repository.getProviderCapabilities());
 
   const {
     featured,
@@ -132,6 +139,7 @@ export function HomeScreen({
     partial,
     failedShelfIds,
     freshness,
+    isNoStore,
     isLoading,
     isFetching,
     isError,
@@ -143,7 +151,125 @@ export function HomeScreen({
     region: discoveryRegion,
   });
 
-  const library = useLibrary(scopeId, { status: 'inProgress' });
+  const continueTracking = useContinueTracking(scopeId, CONTINUE_LIMIT);
+  const {
+    completeMovie,
+    completeUnit,
+    incrementProgress,
+    updateStatus,
+    undoAction,
+    isMediaInFlight,
+    isMutating,
+  } = useTrackProgress(scopeId);
+
+  const [continueDetails, setContinueDetails] = useState<
+    Readonly<Record<string, CatalogMediaDetail>>
+  >({});
+  const detailCacheRef = useRef<Map<string, CatalogMediaDetail>>(new Map());
+  const inFlightDetailIdsRef = useRef<Set<string>>(new Set());
+  const failedDetailIdsRef = useRef<Set<string>>(new Set());
+  const noStoreDetailIdsRef = useRef<Set<string>>(new Set());
+
+  const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
+  const [completionPromptMediaId, setCompletionPromptMediaId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<ToastState>({
+    visible: false,
+    message: '',
+    actionId: null,
+  });
+
+  useEffect(() => {
+    return () => {
+      for (const noStoreId of noStoreDetailIdsRef.current) {
+        detailCacheRef.current.delete(noStoreId);
+      }
+      noStoreDetailIdsRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    detailCacheRef.current.clear();
+    inFlightDetailIdsRef.current.clear();
+    failedDetailIdsRef.current.clear();
+    noStoreDetailIdsRef.current.clear();
+    setContinueDetails({});
+  }, [repository, contentLanguage, discoveryRegion]);
+
+  useEffect(() => {
+    let active = true;
+    const neededIds = continueTracking.entries
+      .filter(
+        (entry) =>
+          !entry.isManual &&
+          entry.trackingFormat !== 'movie' &&
+          !(entry.trackingFormat === 'chapter' && entry.chapterProgress.mode === 'label') &&
+          !detailCacheRef.current.has(entry.mediaId) &&
+          !inFlightDetailIdsRef.current.has(entry.mediaId) &&
+          !failedDetailIdsRef.current.has(entry.mediaId),
+      )
+      .slice(0, CONTINUE_LIMIT)
+      .map((entry) => entry.mediaId);
+
+    if (neededIds.length === 0) {
+      return;
+    }
+
+    for (const id of neededIds) {
+      inFlightDetailIdsRef.current.add(id);
+    }
+
+    const fetchDetails = async (): Promise<void> => {
+      await Promise.allSettled(
+        neededIds.map(async (id) => {
+          try {
+            const response = await repository.getMediaDetails({
+              mediaId: id,
+              contentLanguage,
+              region: discoveryRegion,
+            });
+            if (response.freshness.noStore) {
+              noStoreDetailIdsRef.current.add(id);
+            }
+            if (detailCacheRef.current.size >= MAX_CONTINUE_DETAIL_CACHE) {
+              const oldestKey = detailCacheRef.current.keys().next().value;
+              if (oldestKey !== undefined) {
+                detailCacheRef.current.delete(oldestKey);
+              }
+            }
+            detailCacheRef.current.set(id, response.item);
+          } catch {
+            failedDetailIdsRef.current.add(id);
+          } finally {
+            inFlightDetailIdsRef.current.delete(id);
+          }
+        }),
+      );
+
+      if (!active) {
+        return;
+      }
+      const nextRecord: Record<string, CatalogMediaDetail> = {};
+      for (const [id, detail] of detailCacheRef.current.entries()) {
+        nextRecord[id] = detail;
+      }
+      setContinueDetails(nextRecord);
+    };
+
+    void fetchDetails();
+
+    return () => {
+      active = false;
+    };
+  }, [continueTracking.entries, contentLanguage, discoveryRegion, repository]);
+
+  const editingEntry = useMemo(
+    () =>
+      editingMediaId !== null
+        ? continueTracking.entries.find((entry) => entry.mediaId === editingMediaId) ?? null
+        : null,
+    [continueTracking.entries, editingMediaId],
+  );
 
   const isPrototypeActive =
     repository.mode === 'prototype' ||
@@ -152,20 +278,33 @@ export function HomeScreen({
     shelves.some((shelf) => shelf.items.some((item) => item.isPrototype));
 
   const carouselItems: readonly MediaCarouselItem[] = deduplicateCatalogItems(featured).map(
-    (item) => ({
-      id: item.id,
-      title: resolveMediaTitle(item.titles, contentLanguage),
-      subtitle: resolveMediaOverview(item.overview, contentLanguage, uiLanguage),
-      kind: item.kind,
-      imageUrl: item.backdropUrl ?? item.posterUrl,
-      isPrototype: item.isPrototype,
-      sourceRating: item.sourceRating,
-    }),
+    (item) => {
+      const overview = resolveMediaOverview(item.overview, contentLanguage, uiLanguage);
+      const primaryGenre = item.genres[0];
+      const subtitle =
+        primaryGenre !== undefined && primaryGenre.length > 0 ? primaryGenre : overview;
+      return {
+        id: item.id,
+        title: resolveMediaTitle(item.titles, contentLanguage),
+        subtitle,
+        overview,
+        genres: item.genres.slice(0, 3),
+        posterUrl: item.posterUrl,
+        kind: item.kind,
+        imageUrl: item.backdropUrl ?? item.posterUrl,
+        releaseYear: item.releaseYear,
+        badgeLabel: t('catalog:home.featuredBadge'),
+        isPrototype: item.isPrototype,
+        sourceRating: item.sourceRating,
+      };
+    },
   );
 
+  const continueCardWidth = layout.resumeCardWidth;
+
   const handleRefresh = useCallback(() => {
-    void Promise.all([refetch(), library.refresh()]);
-  }, [library, refetch]);
+    void Promise.all([refetch(), continueTracking.refresh()]);
+  }, [continueTracking, refetch]);
 
   const handleSelectCarousel = useCallback(
     (item: MediaCarouselItem) => {
@@ -174,9 +313,203 @@ export function HomeScreen({
     [onOpenMedia],
   );
 
+  const formatQuickActionLabel = useCallback(
+    (descriptor: QuickProgressActionDescriptor): string => {
+      switch (descriptor.kind) {
+        case 'completeMovie':
+          return t('catalog:home.continueMarkWatched', { defaultValue: 'Mark watched' });
+        case 'completeEpisode':
+          if (descriptor.seasonNumber !== null) {
+            return t('catalog:home.continueMarkEpisode', {
+              season: descriptor.seasonNumber,
+              episode: descriptor.episodeLabel,
+              defaultValue: `Mark S${descriptor.seasonNumber} E${descriptor.episodeLabel}`,
+            });
+          }
+          return t('catalog:home.continueMarkEpisodeNoSeason', {
+            episode: descriptor.episodeLabel,
+            defaultValue: `Mark Ep. ${descriptor.episodeLabel}`,
+          });
+        case 'completeChapter':
+          return t('catalog:home.continueMarkChapter', {
+            chapter: descriptor.chapterLabel,
+            defaultValue: `Mark Ch. ${descriptor.chapterLabel}`,
+          });
+        case 'openEditor':
+          return t('catalog:home.continueOpenEditor', { defaultValue: 'Edit progress' });
+      }
+    },
+    [t],
+  );
+
+  const handleUndoToast = useCallback(async () => {
+    const actionId = toastState.actionId;
+    if (actionId === null) {
+      return;
+    }
+    try {
+      const result = await undoAction({ actionId });
+      if (result.outcome === 'undone') {
+        setToastState({
+          visible: true,
+          message: t('catalog:home.progressUndoneToast', {
+            defaultValue: 'Progress undone',
+          }),
+          actionId: null,
+        });
+        return;
+      }
+      setToastState((prev) => ({ ...prev, visible: false, actionId: null }));
+      setActionError(
+        result.outcome === 'conflict' ? t('errors:conflict') : t('errors:notFound'),
+      );
+    } catch {
+      setToastState((prev) => ({ ...prev, visible: false, actionId: null }));
+      setActionError(t('errors:saveFailed'));
+    }
+  }, [t, toastState.actionId, undoAction]);
+
+  const handleContinueQuickAction = useCallback(
+    async (entry: UserMediaEntry) => {
+      setActionError(null);
+      const detail = continueDetails[entry.mediaId] ?? null;
+      const units = detail?.units ?? [];
+      const descriptor = resolveQuickProgressDescriptor({
+        entry,
+        units,
+        seasons: detail?.seasons,
+        unitProgress: continueTracking.unitProgress,
+      });
+      const actionLabel = formatQuickActionLabel(descriptor);
+
+      if (descriptor.target.kind === 'openEditor') {
+        setEditingMediaId(entry.mediaId);
+        return;
+      }
+
+      try {
+        if (descriptor.target.kind === 'completeMovie') {
+          const movieResult = await completeMovie({
+            mediaId: entry.mediaId,
+            runtimeMinutes: entry.snapshotRuntimeMinutes,
+            confirmResume: false,
+          });
+          if (movieResult === null) {
+            return;
+          }
+          if (movieResult.outcome === 'requiresResumeConfirmation') {
+            setEditingMediaId(entry.mediaId);
+            return;
+          }
+          setToastState({
+            visible: true,
+            message: t('catalog:home.progressMarkedToast', {
+              title: entry.snapshotTitle,
+              action: actionLabel,
+              defaultValue: `${entry.snapshotTitle}: ${actionLabel}`,
+            }),
+            actionId: movieResult.event.actionId,
+          });
+          return;
+        }
+
+        if (
+          (descriptor.target.kind === 'completeEpisode' &&
+            (units.length > 0 || entry.isManual)) ||
+          descriptor.target.kind === 'completeChapterUnit'
+        ) {
+          const unitResult = await completeUnit({
+            mediaId: entry.mediaId,
+            unit: descriptor.target.unit,
+            allUnits: units,
+            ...(detail?.seasons !== undefined ? { seasons: detail.seasons } : {}),
+            confirmResume: false,
+          });
+          if (unitResult === null) {
+            return;
+          }
+          if (unitResult.outcome === 'requiresResumeConfirmation') {
+            setEditingMediaId(entry.mediaId);
+            return;
+          }
+          setToastState({
+            visible: true,
+            message: t('catalog:home.progressMarkedToast', {
+              title: entry.snapshotTitle,
+              action: actionLabel,
+              defaultValue: `${entry.snapshotTitle}: ${actionLabel}`,
+            }),
+            actionId: unitResult.event.actionId,
+          });
+          if (unitResult.suggestCompletion) {
+            setCompletionPromptMediaId(entry.mediaId);
+          }
+          return;
+        }
+
+        const incResult = await incrementProgress({
+          mediaId: entry.mediaId,
+          units,
+          confirmResume: false,
+        });
+        if (incResult === null) {
+          return;
+        }
+        if (
+          incResult.outcome === 'requiresResumeConfirmation' ||
+          incResult.outcome === 'openEditor' ||
+          incResult.outcome === 'noEligibleUnit'
+        ) {
+          setEditingMediaId(entry.mediaId);
+          return;
+        }
+        setToastState({
+          visible: true,
+          message: t('catalog:home.progressMarkedToast', {
+            title: entry.snapshotTitle,
+            action: actionLabel,
+            defaultValue: `${entry.snapshotTitle}: ${actionLabel}`,
+          }),
+          actionId: incResult.event.actionId,
+        });
+        if (incResult.suggestCompletion) {
+          setCompletionPromptMediaId(entry.mediaId);
+        }
+      } catch {
+        setActionError(t('errors:saveFailed'));
+      }
+    },
+    [
+      completeMovie,
+      completeUnit,
+      continueDetails,
+      continueTracking.unitProgress,
+      formatQuickActionLabel,
+      incrementProgress,
+      t,
+    ],
+  );
+
+  const progressTranslator = useProgressSummaryTranslator();
+
   const renderContinueCard = useCallback(
     ({ item }: ListRenderItemInfo<UserMediaEntry>) => {
-      const progressText = formatEntryProgressLabel(item, library.unitProgress, t);
+      const progressText = formatEntryProgressText({
+        entry: item,
+        unitProgress: continueTracking.unitProgress,
+        t: progressTranslator,
+      });
+      const progressPercent = computeEntryProgressPercent(item, continueTracking.unitProgress);
+      const detail = continueDetails[item.mediaId] ?? null;
+      const descriptor = resolveQuickProgressDescriptor({
+        entry: item,
+        units: detail?.units ?? [],
+        seasons: detail?.seasons,
+        unitProgress: continueTracking.unitProgress,
+      });
+      const quickActionLabel = formatQuickActionLabel(descriptor);
+      const inFlight = isMediaInFlight(item.mediaId);
+
       return (
         <MediaCard
           id={item.mediaId}
@@ -184,35 +517,35 @@ export function HomeScreen({
           kind={item.mediaKind}
           posterUrl={item.snapshotPosterUrl}
           isManual={item.isManual}
+          layout="resume"
+          actionStyle="icon"
           progressText={progressText}
-          statusLabel={t(`library:statuses.${item.status}`)}
-          width={SHELF_CARD_WIDTH}
+          progressPercent={progressPercent}
+          quickActionLabel={quickActionLabel}
+          quickActionAccessibilityLabel={`${quickActionLabel}: ${item.snapshotTitle}`}
+          quickActionDisabled={inFlight}
+          quickActionLoading={inFlight}
+          noStoreImage={isNoStore}
+          onQuickAction={() => {
+            void handleContinueQuickAction(item);
+          }}
+          style={{ width: continueCardWidth }}
           onPress={() => onOpenMedia(item.mediaId)}
+          testID={`home-continue-card-${item.mediaId}`}
         />
       );
     },
-    [library.unitProgress, onOpenMedia, t],
-  );
-
-  const renderShelfCard = useCallback(
-    ({ item }: ListRenderItemInfo<CatalogMediaItem>) => {
-      const title = resolveMediaTitle(item.titles, contentLanguage);
-      return (
-        <MediaCard
-          id={item.id}
-          title={title}
-          kind={item.kind}
-          posterUrl={item.posterUrl}
-          releaseYear={item.releaseYear}
-          isPrototype={item.isPrototype}
-          isManual={item.isManual}
-          sourceRating={item.sourceRating}
-          width={SHELF_CARD_WIDTH}
-          onPress={() => onOpenMedia(item.id)}
-        />
-      );
-    },
-    [contentLanguage, onOpenMedia],
+    [
+      continueCardWidth,
+      continueDetails,
+      continueTracking.unitProgress,
+      formatQuickActionLabel,
+      handleContinueQuickAction,
+      isMediaInFlight,
+      isNoStore,
+      onOpenMedia,
+      progressTranslator,
+    ],
   );
 
   const renderShelf = useCallback(
@@ -223,66 +556,62 @@ export function HomeScreen({
       }
       const shelfTitle = resolveShelfTitle(shelf, t);
       const discoverCategory: PrimaryMediaKind | 'all' = shelf.category ?? 'all';
+      const isTrendingShelf =
+        shelf.id === 'trending' || (shelf.sort === 'trending' && shelf.category === null);
 
       return (
-        <View style={{ gap: spacing.sm }}>
-          <View style={[styles.shelfHeader, { paddingHorizontal: spacing.md }]}>
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: colors.text,
-                fontSize: typography.subtitle.fontSize,
-                lineHeight: typography.subtitle.lineHeight,
-                fontWeight: typography.subtitle.fontWeight,
-                flex: 1,
-              }}
-              numberOfLines={1}
-            >
-              {shelfTitle}
-            </Text>
-            <Button
-              label={t('common:actions.seeAll')}
-              variant="ghost"
-              size="sm"
-              onPress={() =>
-                onOpenDiscover({
-                  category: discoverCategory,
-                  sort: shelf.sort,
-                })
-              }
-            />
-          </View>
-          <FlatList
-            data={uniqueItems}
-            keyExtractor={(media) => media.id}
-            renderItem={renderShelfCard}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              paddingHorizontal: spacing.md,
-              gap: spacing.sm,
-            }}
+        <View style={[styles.centeredContent, { maxWidth: layout.maxContentWidth }]}>
+          <HomeShelfSection
+            title={shelfTitle}
+            items={uniqueItems}
+            contentLanguage={contentLanguage}
+            cardWidth={layout.shelfCardWidth}
+            horizontalInset={layout.horizontalInset}
+            contentWidth={layout.contentWidth}
+            isWide={layout.isWide}
+            isTrending={isTrendingShelf}
+            isNoStore={isNoStore}
+            onOpenMedia={onOpenMedia}
+            onSeeAll={() =>
+              onOpenDiscover({
+                category: discoverCategory,
+                sort: shelf.sort,
+              })
+            }
           />
         </View>
       );
     },
     [
-      colors.text,
+      contentLanguage,
+      isNoStore,
+      layout.contentWidth,
+      layout.horizontalInset,
+      layout.isWide,
+      layout.maxContentWidth,
+      layout.shelfCardWidth,
       onOpenDiscover,
-      renderShelfCard,
-      spacing.md,
-      spacing.sm,
+      onOpenMedia,
       t,
-      typography.subtitle.fontSize,
-      typography.subtitle.fontWeight,
-      typography.subtitle.lineHeight,
     ],
   );
 
+  const isServiceUnavailable = appError?.messageKey === 'errors.catalogUnavailable';
+  const resolvedErrorTitle = isServiceUnavailable
+    ? t('catalog:home.serviceUnavailableTitle', {
+        defaultValue: 'Catalog service unavailable',
+      })
+    : undefined;
   const resolvedErrorMessage =
     appError !== null
       ? (() => {
           const descriptor = resolveAppErrorTranslation(appError);
+          if (descriptor.key === 'catalogUnavailable') {
+            return t('catalog:home.serviceUnavailableBody', {
+              defaultValue:
+                'Live catalog service could not be reached. Your personal list remains available.',
+            });
+          }
           if (descriptor.key === 'rateLimitedWithRetry' && descriptor.seconds !== undefined) {
             return t('errors:rateLimitedWithRetry', { seconds: descriptor.seconds });
           }
@@ -290,39 +619,45 @@ export function HomeScreen({
         })()
       : null;
 
+  const heroHeight =
+    continueTracking.entries.length > 0 ? layout.compactHeroHeight : layout.heroHeight;
+  const skeletonCardCount = Math.min(
+    7,
+    Math.max(
+      3,
+      Math.floor((layout.contentWidth - layout.horizontalInset * 2) / (layout.shelfCardWidth + 12)),
+    ),
+  );
+  const skeletonCardHeight = Math.round(layout.shelfCardWidth * 1.5) + 44;
+
   const listHeader = (
-    <View style={{ gap: spacing.lg, paddingTop: spacing.md }}>
-      {isPrototypeActive ? (
-        <View
-          style={[
-            styles.prototypeBanner,
-            {
-              marginHorizontal: spacing.md,
-              padding: spacing.sm,
-              borderRadius: radii.md,
-              backgroundColor: colors.surfaceRaised,
-              borderColor: colors.border,
-              borderWidth: highContrast ? 2 : 1,
-              gap: spacing.xs,
-            },
-          ]}
-        >
-          <Badge label={t('common:badges.prototype')} tone="accent" />
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: typography.caption.fontSize,
-              lineHeight: typography.caption.lineHeight,
-              flex: 1,
-            }}
-          >
-            {t('catalog:home.prototypeBanner')}
-          </Text>
-        </View>
-      ) : null}
+    <View
+      style={[
+        styles.centeredContent,
+        { maxWidth: layout.maxContentWidth, gap: spacing.lg, paddingTop: 6 },
+      ]}
+    >
+      <View style={{ paddingHorizontal: layout.horizontalInset }} testID="home-category-browse">
+        <ChipRow accessibilityLabel={t('catalog:home.categoryBrowseLabel')}>
+          <Chip
+            label={t('common:mediaKinds.all')}
+            iconName="compass-outline"
+            selected
+            onPress={() => onOpenDiscover({ category: 'all', sort: 'popular' })}
+          />
+          {enabledCategories.map((category) => (
+            <Chip
+              key={category}
+              label={t(`common:mediaKinds.${category}`)}
+              iconName={CATEGORY_CHIP_ICONS[category]}
+              onPress={() => onOpenDiscover({ category, sort: 'popular' })}
+            />
+          ))}
+        </ChipRow>
+      </View>
 
       {partial && failedShelfIds.length > 0 ? (
-        <View style={{ paddingHorizontal: spacing.md }}>
+        <View style={{ paddingHorizontal: layout.horizontalInset }}>
           <ErrorBanner
             tone="warning"
             message={t('common:states.partialNotice')}
@@ -331,61 +666,109 @@ export function HomeScreen({
         </View>
       ) : null}
 
-      {isLoading && carouselItems.length === 0 ? (
-        <View style={{ paddingHorizontal: spacing.md, gap: spacing.sm }}>
-          <Skeleton width="40%" height={22} />
-          <Skeleton width="100%" height={200} radius={radii.xl} />
-        </View>
-      ) : carouselItems.length > 0 ? (
-        <View style={{ gap: spacing.sm }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              lineHeight: typography.subtitle.lineHeight,
-              fontWeight: typography.subtitle.fontWeight,
-              paddingHorizontal: spacing.md,
-            }}
-          >
-            {t('catalog:home.featuredTitle')}
-          </Text>
-          <MediaCarousel items={carouselItems} onSelectItem={handleSelectCarousel} />
+      {actionError !== null ? (
+        <View style={{ paddingHorizontal: layout.horizontalInset }}>
+          <ErrorBanner
+            tone="danger"
+            message={actionError}
+            onDismiss={() => setActionError(null)}
+          />
         </View>
       ) : null}
 
-      {library.entries.length > 0 ? (
-        <View style={{ gap: spacing.sm }}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.subtitle.fontSize,
-              lineHeight: typography.subtitle.lineHeight,
-              fontWeight: typography.subtitle.fontWeight,
-              paddingHorizontal: spacing.md,
-            }}
-          >
-            {t('catalog:home.continueTracking')}
-          </Text>
+      {continueTracking.entries.length > 0 ? (
+        <View style={{ gap: 11 }} testID="home-continue-shelf">
+          <SectionHeader
+            title={t('catalog:home.continueTracking')}
+            {...(onOpenLibrary !== undefined
+              ? {
+                  actionLabel: t('catalog:home.listLink'),
+                  onAction: onOpenLibrary,
+                  actionIconName: CHEVRON_FORWARD_ICON,
+                }
+              : {})}
+            style={{ paddingHorizontal: layout.horizontalInset }}
+          />
           <FlatList
-            data={library.entries}
+            data={continueTracking.entries}
             keyExtractor={(entry) => entry.id}
             renderItem={renderContinueCard}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{
-              paddingHorizontal: spacing.md,
-              gap: spacing.sm,
+              paddingHorizontal: layout.horizontalInset,
+              gap: layout.isWide ? 14 : 10,
             }}
           />
         </View>
       ) : null}
 
+      {isLoading && carouselItems.length === 0 ? (
+        <View style={{ paddingHorizontal: layout.horizontalInset }}>
+          <Skeleton width="100%" height={heroHeight} radius={radii.lg} />
+        </View>
+      ) : carouselItems.length > 0 ? (
+        <MediaCarousel
+          items={carouselItems}
+          onSelectItem={handleSelectCarousel}
+          inspectLabel={t('catalog:home.inspectAction')}
+          secondaryActionLabel={t('catalog:home.exploreCatalogAction')}
+          onSecondaryAction={() => onOpenDiscover({ category: 'all', sort: 'trending' })}
+          containerWidth={layout.contentWidth}
+          horizontalInset={layout.horizontalInset}
+          height={heroHeight}
+          noStore={isNoStore}
+          compact={continueTracking.entries.length > 0}
+        />
+      ) : null}
+
+      {continueTracking.entries.length === 0 ? (
+        <View
+          style={{ paddingHorizontal: layout.horizontalInset, gap: 11 }}
+          testID="home-start-tracking"
+        >
+          <SectionHeader title={t('catalog:home.startTrackingTitle')} />
+          <View
+            style={{
+              flexDirection: layout.quickLaunchColumns > 1 ? 'row' : 'column',
+              gap: spacing.sm,
+            }}
+          >
+            <ActionCard
+              iconName="compass-outline"
+              tone="accent"
+              title={t('catalog:home.startTrackingDiscoverTitle')}
+              description={t('catalog:home.startTrackingDiscoverBody')}
+              onPress={() => onOpenDiscover({ category: 'all', sort: 'popular' })}
+              {...(layout.quickLaunchColumns > 1 ? { style: styles.quickLaunchCard } : {})}
+            />
+            <ActionCard
+              iconName="search-outline"
+              tone="neutral"
+              title={t('catalog:home.startTrackingSearchTitle')}
+              description={t('catalog:home.startTrackingSearchBody')}
+              onPress={onOpenSearch}
+              {...(layout.quickLaunchColumns > 1 ? { style: styles.quickLaunchCard } : {})}
+            />
+            {onOpenLibrary !== undefined ? (
+              <ActionCard
+                iconName="bookmarks-outline"
+                tone="neutral"
+                title={t('catalog:home.startTrackingLibraryTitle')}
+                description={t('catalog:home.startTrackingLibraryBody')}
+                onPress={onOpenLibrary}
+                {...(layout.quickLaunchColumns > 1 ? { style: styles.quickLaunchCard } : {})}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {isError && shelves.length === 0 && resolvedErrorMessage !== null ? (
-        <View style={{ paddingHorizontal: spacing.md }}>
+        <View style={{ paddingHorizontal: layout.horizontalInset }}>
           <ErrorBanner
             tone="danger"
+            {...(resolvedErrorTitle !== undefined ? { title: resolvedErrorTitle } : {})}
             message={resolvedErrorMessage}
             onRetry={() => void refetch()}
           />
@@ -393,17 +776,17 @@ export function HomeScreen({
       ) : null}
 
       {isLoading && shelves.length === 0 ? (
-        <View style={{ gap: spacing.lg, paddingHorizontal: spacing.md }}>
+        <View style={{ gap: spacing.lg, paddingHorizontal: layout.horizontalInset }}>
           {SKELETON_SHELF_KEYS.map((shelfKey) => (
-            <View key={shelfKey} style={{ gap: spacing.sm }}>
+            <View key={shelfKey} style={{ gap: 11 }}>
               <Skeleton width="45%" height={20} />
-              <View style={[styles.skeletonRow, { gap: spacing.sm }]}>
-                {SKELETON_CARD_KEYS.map((cardKey) => (
+              <View style={[styles.skeletonRow, { gap: layout.isWide ? 14 : 10 }]}>
+                {Array.from({ length: skeletonCardCount }, (_, cardIndex) => (
                   <Skeleton
-                    key={cardKey}
-                    width={SHELF_CARD_WIDTH}
-                    height={230}
-                    radius={radii.lg}
+                    key={`${shelfKey}-${cardIndex}`}
+                    width={layout.shelfCardWidth}
+                    height={skeletonCardHeight}
+                    radius={radii.md}
                   />
                 ))}
               </View>
@@ -416,7 +799,16 @@ export function HomeScreen({
 
   const listEmpty =
     !isLoading && !isError && carouselItems.length === 0 && shelves.length === 0 ? (
-      <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.lg }}>
+      <View
+        style={[
+          styles.centeredContent,
+          {
+            maxWidth: layout.maxContentWidth,
+            paddingHorizontal: layout.horizontalInset,
+            paddingTop: spacing.lg,
+          },
+        ]}
+      >
         <EmptyState
           title={t('common:states.empty')}
           primaryAction={{
@@ -427,10 +819,35 @@ export function HomeScreen({
       </View>
     ) : null;
 
+  const listFooter = isPrototypeActive ? (
+    <View
+      style={[
+        styles.centeredContent,
+        {
+          maxWidth: layout.maxContentWidth,
+          paddingHorizontal: layout.horizontalInset,
+          gap: 6,
+        },
+      ]}
+    >
+      <SectionHeader title={t('settings:creditsSection')} />
+      <Text
+        style={{
+          color: colors.muted,
+          fontSize: typography.micro.fontSize,
+          lineHeight: typography.micro.lineHeight,
+        }}
+      >
+        {t('catalog:home.catalogFootnote')}
+      </Text>
+    </View>
+  ) : null;
+
   return (
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
       <HeadBar
         title={t('common:appName')}
+        showWordmark
         showSearchAction
         onSearchPress={onOpenSearch}
       />
@@ -440,6 +857,7 @@ export function HomeScreen({
         renderItem={renderShelf}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}
+        ListFooterComponent={listFooter}
         contentContainerStyle={{
           gap: spacing.lg,
           paddingBottom: spacing.xxl,
@@ -452,6 +870,52 @@ export function HomeScreen({
           />
         }
       />
+
+      <TrackingEditorSheet
+        visible={editingEntry !== null}
+        scopeId={scopeId}
+        entry={editingEntry}
+        catalogDetail={editingEntry !== null ? (continueDetails[editingEntry.mediaId] ?? null) : null}
+        onClose={() => setEditingMediaId(null)}
+      />
+
+      <Dialog
+        visible={completionPromptMediaId !== null}
+        title={t('library:editor.completionSuggestionTitle')}
+        description={t('library:editor.completionSuggestionBody')}
+        onClose={() => setCompletionPromptMediaId(null)}
+        primaryAction={{
+          label: t('library:actions.markCompleted'),
+          loading: isMutating,
+          onPress: () => {
+            if (completionPromptMediaId !== null) {
+              const targetMediaId = completionPromptMediaId;
+              setCompletionPromptMediaId(null);
+              void updateStatus({ mediaId: targetMediaId, status: 'completed' });
+            }
+          },
+        }}
+        secondaryAction={{
+          label: t('library:actions.keepCurrentStatus'),
+          onPress: () => setCompletionPromptMediaId(null),
+        }}
+        testID="home-completion-dialog"
+      />
+
+      <Toast
+        visible={toastState.visible}
+        message={toastState.message}
+        {...(toastState.actionId !== null
+          ? {
+              actionLabel: t('library:actions.undo', { defaultValue: 'Undo' }),
+              onAction: () => {
+                void handleUndoToast();
+              },
+            }
+          : {})}
+        onDismiss={() => setToastState((prev) => ({ ...prev, visible: false, actionId: null }))}
+        testID="home-progress-toast"
+      />
     </View>
   );
 }
@@ -460,14 +924,12 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  prototypeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  centeredContent: {
+    width: '100%',
+    alignSelf: 'center',
   },
-  shelfHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  quickLaunchCard: {
+    flex: 1,
   },
   skeletonRow: {
     flexDirection: 'row',

@@ -28,7 +28,7 @@ export function ConflictResolutionModal({
   onClose,
 }: ConflictResolutionModalProps): ReactElement {
   const { t } = useTranslation(['library', 'common', 'errors']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast } = useTheme();
   const [submittingChoice, setSubmittingChoice] = useState<ConflictResolutionChoice | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -90,7 +90,11 @@ export function ConflictResolutionModal({
       }
     }
 
-    if (typeof rawValue === 'string' || typeof rawValue === 'number' || typeof rawValue === 'boolean') {
+    if (
+      typeof rawValue === 'string' ||
+      typeof rawValue === 'number' ||
+      typeof rawValue === 'boolean'
+    ) {
       return String(rawValue);
     }
 
@@ -117,13 +121,13 @@ export function ConflictResolutionModal({
       onClose={onClose}
       testID="conflict-resolution-modal"
       footer={
-        <View style={[styles.footerRow, { gap: spacing.sm }]}>
+        <View style={[styles.footerRow, { gap: spacing.xs }]}>
           <Button
             label={t('library:conflict.keepLocal')}
             onPress={() => {
               void handleChoose('keepLocal');
             }}
-            variant="outline"
+            variant="secondary"
             loading={submittingChoice === 'keepLocal'}
             disabled={submittingChoice !== null}
             style={styles.footerButton}
@@ -144,31 +148,46 @@ export function ConflictResolutionModal({
       }
     >
       {conflict !== null ? (
-        <View style={{ gap: spacing.md }}>
-          <View style={styles.headerMeta}>
+        <View style={{ gap: 12 }}>
+          <View
+            style={[
+              styles.headerCard,
+              {
+                backgroundColor: colors.surfaceRaised,
+                borderColor: highContrast ? colors.border : colors.borderSubtle,
+                borderWidth: highContrast ? 2 : 1,
+              },
+            ]}
+          >
+            <View style={styles.headerMeta}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: typography.bodyStrong.fontSize,
+                  lineHeight: typography.bodyStrong.lineHeight,
+                  fontWeight: '700',
+                  flex: 1,
+                }}
+                numberOfLines={2}
+              >
+                {conflict.serverEntry.snapshotTitle}
+              </Text>
+              <Badge
+                label={t('common:states.conflict')}
+                tone="danger"
+                iconName="alert-circle-outline"
+              />
+            </View>
             <Text
               style={{
-                color: colors.text,
-                fontSize: typography.bodyStrong.fontSize,
-                lineHeight: typography.bodyStrong.lineHeight,
-                fontWeight: typography.bodyStrong.fontWeight,
-                flex: 1,
+                color: colors.muted,
+                fontSize: typography.caption.fontSize,
+                lineHeight: typography.caption.lineHeight,
               }}
             >
-              {conflict.serverEntry.snapshotTitle}
+              {t('library:conflict.description')}
             </Text>
-            <Badge label={t('common:states.conflict')} tone="danger" />
           </View>
-
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: typography.body.fontSize,
-              lineHeight: typography.body.lineHeight,
-            }}
-          >
-            {t('library:conflict.description')}
-          </Text>
 
           {errorMessage !== null ? (
             <ErrorBanner
@@ -178,7 +197,7 @@ export function ConflictResolutionModal({
             />
           ) : null}
 
-          <View style={{ gap: spacing.sm }}>
+          <View style={{ gap: 10 }}>
             {conflict.conflicts.map((item, index) => {
               const key = `${item.field}-${item.runId ?? 'all'}-${item.unitId ?? index}`;
               const localFormatted = formatFieldValue(item.field, item.localValue);
@@ -190,43 +209,60 @@ export function ConflictResolutionModal({
                     styles.conflictCard,
                     {
                       backgroundColor: colors.surfaceRaised,
-                      borderColor: colors.border,
+                      borderColor: highContrast ? colors.border : colors.borderSubtle,
                       borderWidth: highContrast ? 2 : 1,
-                      borderRadius: radii.md,
-                      padding: spacing.md,
-                      gap: spacing.xs,
                     },
                   ]}
                 >
                   <Text
                     style={{
                       color: colors.text,
-                      fontSize: typography.bodyStrong.fontSize,
-                      lineHeight: typography.bodyStrong.lineHeight,
-                      fontWeight: typography.bodyStrong.fontWeight,
+                      fontSize: typography.caption.fontSize + 1,
+                      lineHeight: typography.caption.lineHeight,
+                      fontWeight: '700',
                     }}
                   >
                     {formatFieldTitle(item)}
                   </Text>
-                  <Text
-                    style={{
-                      color: colors.text,
-                      fontSize: typography.body.fontSize,
-                      lineHeight: typography.body.lineHeight,
-                    }}
+                  <View
+                    style={[
+                      styles.valuePill,
+                      {
+                        backgroundColor: colors.surfaceOverlay,
+                        borderColor: colors.borderSubtle,
+                      },
+                    ]}
                   >
-                    {t('library:conflict.localValue', { value: localFormatted })}
-                  </Text>
-                  <Text
-                    style={{
-                      color: colors.accentText,
-                      fontSize: typography.bodyStrong.fontSize,
-                      lineHeight: typography.bodyStrong.lineHeight,
-                      fontWeight: typography.bodyStrong.fontWeight,
-                    }}
+                    <Text
+                      style={{
+                        color: colors.text,
+                        fontSize: typography.caption.fontSize,
+                        lineHeight: typography.caption.lineHeight,
+                      }}
+                    >
+                      {t('library:conflict.localValue', { value: localFormatted })}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.valuePill,
+                      {
+                        backgroundColor: colors.accentSoft,
+                        borderColor: colors.accentSoftBorder,
+                      },
+                    ]}
                   >
-                    {t('library:conflict.serverValue', { value: serverFormatted })}
-                  </Text>
+                    <Text
+                      style={{
+                        color: colors.accentText,
+                        fontSize: typography.caption.fontSize,
+                        lineHeight: typography.caption.lineHeight,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {t('library:conflict.serverValue', { value: serverFormatted })}
+                    </Text>
+                  </View>
                 </View>
               );
             })}
@@ -238,6 +274,11 @@ export function ConflictResolutionModal({
 }
 
 const styles = StyleSheet.create({
+  headerCard: {
+    borderRadius: 15,
+    padding: 13,
+    gap: 8,
+  },
   headerMeta: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -246,6 +287,15 @@ const styles = StyleSheet.create({
   },
   conflictCard: {
     width: '100%',
+    borderRadius: 15,
+    padding: 13,
+    gap: 8,
+  },
+  valuePill: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   footerRow: {
     flexDirection: 'row',

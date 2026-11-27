@@ -9,9 +9,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { useTheme } from '@/theme';
+import { isPressableHovered, useTheme } from '@/theme';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+export type ButtonVariant =
+  | 'primary'
+  | 'secondary'
+  | 'outline'
+  | 'ghost'
+  | 'danger'
+  | 'hero';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps {
@@ -30,8 +36,6 @@ export interface ButtonProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const MIN_TOUCH_TARGET = 44;
-
 export function Button({
   label,
   onPress,
@@ -47,7 +51,7 @@ export function Button({
   testID,
   style,
 }: ButtonProps): ReactElement {
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast, reduceMotion } = useTheme();
   const isDisabled = disabled || loading;
 
   const backgroundColor =
@@ -56,77 +60,121 @@ export function Button({
       : variant === 'secondary'
         ? colors.surfaceRaised
         : variant === 'danger'
-          ? colors.danger
-          : 'transparent';
+          ? colors.dangerSoft
+          : variant === 'hero'
+            ? colors.heroActionBg
+            : 'transparent';
 
   const textColor =
     variant === 'primary'
       ? colors.onAccent
       : variant === 'danger'
-        ? colors.surface
-        : variant === 'ghost'
-          ? colors.accentText
-          : colors.text;
+        ? highContrast
+          ? colors.danger
+          : colors.accentText
+        : variant === 'hero'
+          ? colors.heroActionText
+          : variant === 'ghost'
+            ? colors.accentText
+            : colors.text;
 
   const borderColor =
-    variant === 'outline'
-      ? colors.border
-      : variant === 'secondary'
+    variant === 'outline' || variant === 'secondary'
+      ? highContrast
         ? colors.border
-        : variant === 'primary' && highContrast
-          ? colors.focus
-          : 'transparent';
+        : colors.borderSubtle
+      : variant === 'danger'
+        ? highContrast
+          ? colors.danger
+          : colors.dangerSoftBorder
+        : variant === 'hero'
+          ? colors.heroActionBg
+          : variant === 'primary' && highContrast
+            ? colors.focus
+            : 'transparent';
 
   const borderWidth =
-    variant === 'outline' || variant === 'secondary' || (variant === 'primary' && highContrast)
+    variant === 'outline' ||
+    variant === 'secondary' ||
+    variant === 'danger' ||
+    variant === 'hero' ||
+    (variant === 'primary' && highContrast)
       ? highContrast
         ? 2
         : 1
       : 0;
 
   const paddingHorizontal =
-    size === 'sm' ? spacing.sm : size === 'lg' ? spacing.xl : spacing.md;
+    size === 'sm' ? 11 : size === 'lg' ? spacing.xl : 15;
   const paddingVertical =
-    size === 'sm' ? spacing.xs : size === 'lg' ? spacing.md : spacing.sm;
+    size === 'sm' ? spacing.xs : size === 'lg' ? spacing.md : spacing.xs;
+  const minHeight =
+    variant === 'hero'
+      ? 42
+      : size === 'sm'
+        ? 36
+        : size === 'lg'
+          ? 50
+          : 46;
+  const borderRadius = size === 'sm' ? 10 : 13;
 
-  const fontSpec = size === 'sm' ? typography.label : typography.bodyStrong;
+  const fontSpec = size === 'sm' ? typography.micro : typography.caption;
+  const fontWeight = size === 'sm' ? '600' : '700';
 
   return (
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
+      hitSlop={size === 'sm' ? { top: 4, bottom: 4 } : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       testID={testID}
-      style={({ pressed }) => [
-        styles.base,
-        {
-          backgroundColor,
-          borderColor,
-          borderWidth,
-          borderRadius: radii.md,
-          paddingHorizontal,
-          paddingVertical,
-          minHeight: MIN_TOUCH_TARGET,
-          opacity: isDisabled ? 0.5 : pressed ? 0.85 : 1,
-          alignSelf: fullWidth ? 'stretch' : 'auto',
-        },
-        style,
-      ]}
+      style={(state) => {
+        const hovered = !isDisabled && isPressableHovered(state);
+        const resolvedBackground =
+          hovered && (variant === 'secondary' || variant === 'outline' || variant === 'ghost')
+            ? variant === 'secondary'
+              ? colors.surfaceOverlay
+              : colors.surfaceHover
+            : backgroundColor;
+        const resolvedBorderColor =
+          hovered && (variant === 'outline' || variant === 'secondary')
+            ? colors.borderHover
+            : borderColor;
+
+        return [
+          styles.base,
+          {
+            backgroundColor: resolvedBackground,
+            borderColor: resolvedBorderColor,
+            borderWidth,
+            borderRadius,
+            paddingHorizontal,
+            paddingVertical,
+            minHeight,
+            opacity: isDisabled ? 0.5 : state.pressed ? 0.84 : hovered ? 0.94 : 1,
+            transform: reduceMotion
+              ? undefined
+              : [{ scale: state.pressed ? 0.98 : hovered ? 1.015 : 1 }],
+            alignSelf: fullWidth ? 'stretch' : 'auto',
+          },
+          style,
+        ];
+      }}
     >
       {loading ? (
         <ActivityIndicator size="small" color={textColor} />
       ) : (
-        <View style={[styles.content, { gap: spacing.xs }]}>
+        <View style={[styles.content, { gap: 7 }]}>
           {leftSlot !== undefined ? <View>{leftSlot}</View> : null}
           <Text
             style={{
               color: textColor,
               fontSize: fontSpec.fontSize,
               lineHeight: fontSpec.lineHeight,
-              fontWeight: fontSpec.fontWeight,
+              fontWeight,
               textAlign: 'center',
             }}
             numberOfLines={2}

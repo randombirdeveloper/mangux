@@ -13,6 +13,7 @@ import {
   LIGHT_SURFACE_HEX,
   resolveReduceMotion,
   resolveTheme,
+  TIER_COLOR_KEYS,
 } from './tokens';
 
 const DARK_SURFACES: readonly DarkSurface[] = ['black', 'graphite'];
@@ -33,6 +34,7 @@ describe('theme tokens and WCAG contrast', () => {
     expect(DEFAULT_THEME.surfaceKey).toBe('black');
     expect(DEFAULT_THEME.accentKey).toBe('red');
     expect(DEFAULT_THEME.colors.surface).toBe('#0B0B0F');
+    expect(DEFAULT_THEME.colors.borderSubtle).toBe('#2B2A34');
     expect(DARK_SURFACE_HEX.black).toBe('#0B0B0F');
     expect(DARK_SURFACE_HEX.graphite).toBe('#20232B');
     expect(LIGHT_SURFACE_HEX.cloud).toBe('#EEF3F8');
@@ -133,6 +135,12 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.accentText, colors.surfaceRaised)).toBeGreaterThanOrEqual(
             WCAG_NORMAL_TEXT_RATIO,
           );
+          expect(contrastRatio(colors.accentText, colors.accentSoft)).toBeGreaterThanOrEqual(
+            WCAG_NORMAL_TEXT_RATIO,
+          );
+          expect(contrastRatio(colors.danger, colors.dangerSoft)).toBeGreaterThanOrEqual(
+            WCAG_UI_COMPONENT_RATIO,
+          );
           expect(contrastRatio(colors.muted, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
@@ -154,6 +162,13 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.warning, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
+          for (const key of TIER_COLOR_KEYS) {
+            const swatch = theme.tierColors[key];
+            expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
+            expect(contrastRatio(swatch.border, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+          }
         }
       }
     }
@@ -186,6 +201,12 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.accentText, colors.surfaceRaised)).toBeGreaterThanOrEqual(
             WCAG_NORMAL_TEXT_RATIO,
           );
+          expect(contrastRatio(colors.accentText, colors.accentSoft)).toBeGreaterThanOrEqual(
+            WCAG_NORMAL_TEXT_RATIO,
+          );
+          expect(contrastRatio(colors.danger, colors.dangerSoft)).toBeGreaterThanOrEqual(
+            WCAG_UI_COMPONENT_RATIO,
+          );
           expect(contrastRatio(colors.muted, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
@@ -207,6 +228,13 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.warning, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
+          for (const key of TIER_COLOR_KEYS) {
+            const swatch = theme.tierColors[key];
+            expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
+            expect(contrastRatio(swatch.border, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+          }
         }
       }
     }

@@ -179,6 +179,12 @@ export const chapterProgressModeSchema = z.discriminatedUnion('mode', [
 ]);
 export type ChapterProgressMode = z.infer<typeof chapterProgressModeSchema>;
 
+export const episodeProgressSchema = z.object({
+  seasonNumber: z.number().int().nonnegative().nullable(),
+  episodeNumber: z.number().nonnegative(),
+});
+export type EpisodeProgress = z.infer<typeof episodeProgressSchema>;
+
 export const syncStateSchema = z.enum(['local', 'synced', 'pending', 'conflict']);
 export type SyncState = z.infer<typeof syncStateSchema>;
 
@@ -196,8 +202,10 @@ export const userMediaEntrySchema = z.object({
   activeRunId: z.string().min(1),
   runCount: z.number().int().positive(),
   chapterProgress: chapterProgressModeSchema,
+  episodeProgress: episodeProgressSchema.nullable().optional(),
   revision: z.number().int().nonnegative(),
   updatedAt: z.string(),
+  lastProgressAt: z.string().nullable().optional(),
   syncState: syncStateSchema,
   isManual: z.boolean(),
   snapshotTitle: z.string().min(1),
@@ -230,6 +238,8 @@ export const trackingEventTypeSchema = z.enum([
   'undo_movie',
   'complete_unit',
   'undo_unit',
+  'set_episode_progress',
+  'set_chapter_units',
   'set_counter',
   'set_label',
   'set_score',
@@ -238,6 +248,7 @@ export const trackingEventTypeSchema = z.enum([
   'set_showcase',
   'start_rewatch',
   'delete_entry',
+  'resolve_conflict',
 ]);
 export type TrackingEventType = z.infer<typeof trackingEventTypeSchema>;
 
@@ -285,6 +296,15 @@ export const discoverSortSchema = z.enum([
 ]);
 export type DiscoverSort = z.infer<typeof discoverSortSchema>;
 
+export const pinnedTierBoardSummarySchema = z.object({
+  shareId: z.string().min(1),
+  kind: z.enum(['list', 'template']),
+  title: z.string().min(1),
+  version: z.number().int().positive(),
+  position: z.number().int().min(0).max(2),
+});
+export type PinnedTierBoardSummary = z.infer<typeof pinnedTierBoardSummarySchema>;
+
 export const publicProfileSummarySchema = z.object({
   handle: z.string().min(3).max(32),
   displayName: z.string().min(1).max(64),
@@ -303,6 +323,7 @@ export const publicProfileSummarySchema = z.object({
       }),
     )
     .max(6),
+  pinnedTierBoards: z.array(pinnedTierBoardSummarySchema).max(3).optional(),
   stats: z
     .object({
       totalWatchMinutes: z.number().nonnegative(),

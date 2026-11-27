@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions, pg_temp;
 
-select plan(67);
+select plan(122);
 
 create temp table pg_temp.rpc_results (
   step_key text primary key,
@@ -270,10 +270,10 @@ insert into public.tracking_events (
 );
 
 insert into public.account_export_requests (user_id, status)
-values ('11111111-1111-4111-8111-111111111111', 'pending');
+values ('11111111-1111-4111-8111-111111111111', 'expired');
 
 insert into public.account_deletion_requests (user_id, status, confirmation_token_hash)
-values ('11111111-1111-4111-8111-111111111111', 'pending', 'fixture-token-hash');
+values ('11111111-1111-4111-8111-111111111111', 'failed', 'fixture-token-hash');
 
 -- 1. Anon & cross-user RLS isolation
 set local role anon;
@@ -551,6 +551,245 @@ select is(
   'both concurrently completed units are recorded in user_unit_progress'
 );
 
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'set_ep_progress_1',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555555'::uuid,
+    'hash-ep-prog-1',
+    0,
+    jsonb_build_object(
+      'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+      'eventType', 'set_episode_progress',
+      'mediaKind', 'anime',
+      'trackingFormat', 'episode',
+      'snapshotTitle', 'Public Fixture Series',
+      'nextEpisodeProgress', jsonb_build_object('seasonNumber', 2, 'episodeNumber', 5),
+      'completedUnitPayloads', jsonb_build_array(
+        jsonb_build_object('unitId', 's2e4', 'unitType', 'episode', 'runtimeMinutes', 24, 'runtimeIsEstimate', false),
+        jsonb_build_object('unitId', 's2e5', 'unitType', 'episode', 'runtimeMinutes', 24, 'runtimeIsEstimate', false)
+      ),
+      'undoneUnitIds', jsonb_build_array()
+    )
+  )
+);
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'set_ep_progress_1'),
+  'applied',
+  'apply_tracking_action set_episode_progress applies forward progress'
+);
+
+select ok(
+  (
+    select um.episode_season_number = 2
+      and um.episode_number = 5
+      and um.status = 'inProgress'
+      and (
+        select count(*) from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+          and uup.undone_at is null
+      ) = 2
+    from public.user_media um
+    where um.user_id = '11111111-1111-4111-8111-111111111111'
+      and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+  ),
+  'set_episode_progress persists episode position, promotes planned to inProgress, and upserts episode units'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'set_ep_progress_2',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555556'::uuid,
+    'hash-ep-prog-2',
+    1,
+    jsonb_build_object(
+      'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+      'eventType', 'set_episode_progress',
+      'nextEpisodeProgress', jsonb_build_object('seasonNumber', 2, 'episodeNumber', 4),
+      'completedUnitPayloads', jsonb_build_array(),
+      'undoneUnitIds', jsonb_build_array('s2e5')
+    )
+  )
+);
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'set_ep_progress_2'),
+  'applied',
+  'apply_tracking_action set_episode_progress applies downward range adjustment'
+);
+
+select ok(
+  (
+    select um.episode_season_number = 2
+      and um.episode_number = 4
+      and (
+        select count(*) from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+          and uup.undone_at is null
+      ) = 1
+      and exists (
+        select 1 from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+          and uup.unit_id = 's2e5'
+          and uup.undone_at is not null
+      )
+    from public.user_media um
+    where um.user_id = '11111111-1111-4111-8111-111111111111'
+      and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+  ),
+  'set_episode_progress downward adjustment updates episode position and marks undoneUnitIds'
+);
+
+select ok(
+  (
+    select (res ->> 'status') = 'conflict'
+      and (res -> 'authoritativeState' ->> 'episodeSeasonNumber')::integer = 2
+      and (res -> 'authoritativeState' ->> 'episodeNumber')::numeric = 4
+    from (
+      select public.apply_tracking_action(
+        '55555555-5555-4555-8555-555555555557'::uuid,
+        'hash-ep-conflict',
+        0,
+        jsonb_build_object(
+          'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+          'eventType', 'status_change',
+          'status', 'completed'
+        )
+      ) as res
+    ) s
+  ),
+  'apply_tracking_action conflict authoritativeState includes episodeSeasonNumber and episodeNumber'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'set_ch_units_1',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555558'::uuid,
+    'hash-ch-units-1',
+    0,
+    jsonb_build_object(
+      'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
+      'eventType', 'set_chapter_units',
+      'mediaKind', 'manga',
+      'trackingFormat', 'chapter',
+      'snapshotTitle', 'Manual Fixture Manga',
+      'nextChapterProgress', jsonb_build_object('mode', 'units', 'volumeCount', 3),
+      'completedUnits', jsonb_build_array('ch-1', 'ch-2', 'ch-3'),
+      'undoneUnitIds', jsonb_build_array()
+    )
+  )
+);
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'set_ch_units_1'),
+  'applied',
+  'apply_tracking_action set_chapter_units applies forward chapter range'
+);
+
+select ok(
+  (
+    select um.chapter_progress_mode = 'units'
+      and um.volume_count = 3
+      and um.status = 'inProgress'
+      and (
+        select count(*) from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4'
+          and uup.unit_type = 'chapter'
+          and uup.undone_at is null
+      ) = 3
+    from public.user_media um
+    where um.user_id = '11111111-1111-4111-8111-111111111111'
+      and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4'
+  ),
+  'set_chapter_units sets units mode, updates volume_count, promotes planned to inProgress, and inserts chapter units'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'set_ch_units_2',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555559'::uuid,
+    'hash-ch-units-2',
+    1,
+    jsonb_build_object(
+      'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
+      'eventType', 'set_chapter_units',
+      'nextChapterProgress', jsonb_build_object('mode', 'units', 'volumeCount', 2),
+      'completedUnits', jsonb_build_array(),
+      'undoneUnitIds', jsonb_build_array('ch-3')
+    )
+  )
+);
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'set_ch_units_2'),
+  'applied',
+  'apply_tracking_action set_chapter_units applies downward chapter range'
+);
+
+select ok(
+  (
+    select um.volume_count = 2
+      and (
+        select count(*) from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4'
+          and uup.unit_type = 'chapter'
+          and uup.undone_at is null
+      ) = 2
+      and exists (
+        select 1 from public.user_unit_progress uup
+        where uup.user_id = '11111111-1111-4111-8111-111111111111'
+          and uup.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4'
+          and uup.unit_id = 'ch-3'
+          and uup.undone_at is not null
+      )
+    from public.user_media um
+    where um.user_id = '11111111-1111-4111-8111-111111111111'
+      and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4'
+  ),
+  'set_chapter_units downward adjustment updates volume_count and marks undoneUnitIds'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'start_rewatch_ep_1',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-55555555555a'::uuid,
+    'hash-rewatch-ep',
+    2,
+    jsonb_build_object(
+      'mediaId', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+      'eventType', 'start_rewatch',
+      'nextRunId', '77777777-7777-4777-8777-777777777779'
+    )
+  )
+);
+
+select ok(
+  (
+    select (
+      select payload ->> 'status' from pg_temp.rpc_results where step_key = 'start_rewatch_ep_1'
+    ) = 'applied'
+      and exists (
+        select 1 from public.user_media um
+        where um.user_id = '11111111-1111-4111-8111-111111111111'
+          and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+          and um.episode_season_number is null
+          and um.episode_number is null
+          and um.run_count = 2
+      )
+  ),
+  'start_rewatch resets episode_season_number and episode_number to null'
+);
+
 -- 3. merge_guest_batch
 insert into pg_temp.rpc_results (step_key, payload)
 values (
@@ -565,6 +804,8 @@ values (
           'trackingFormat', 'episode',
           'status', 'inProgress',
           'activeRunId', '77777777-7777-4777-8777-777777777771',
+          'episodeSeasonNumber', 1,
+          'episodeNumber', 3,
           'snapshotTitle', 'Merge Batch Series'
         )
       ),
@@ -600,6 +841,16 @@ select is(
   'merge_guest_batch atomically inserts user_media'
 );
 
+select ok(
+  (
+    select um.episode_season_number = 1 and um.episode_number = 3
+    from public.user_media um
+    where um.user_id = '11111111-1111-4111-8111-111111111111'
+      and um.media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7'
+  ),
+  'merge_guest_batch persists episode_season_number and episode_number'
+);
+
 select is(
   (select count(*) from public.user_unit_progress where user_id = '11111111-1111-4111-8111-111111111111' and media_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7'),
   1::bigint,
@@ -619,6 +870,8 @@ values (
           'trackingFormat', 'episode',
           'status', 'inProgress',
           'activeRunId', '77777777-7777-4777-8777-777777777771',
+          'episodeSeasonNumber', 1,
+          'episodeNumber', 3,
           'snapshotTitle', 'Merge Batch Series'
         )
       ),
@@ -1071,6 +1324,664 @@ select is(
   (select count(*) from public.user_unit_progress where user_id = '22222222-2222-4222-8222-222222222222' and media_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'),
   1::bigint,
   'purge_provider_content preserves user_unit_progress'
+);
+
+-- 7. P0 RLS hardening, stats projection, localized public profile, and lifecycle RPCs
+reset role;
+
+update public.provider_policy
+set kill_switch = false,
+    default_mode = 'index',
+    allow_public_profile = true,
+    policy_version = 2
+where provider = 'tmdb';
+
+insert into public.media (
+  id,
+  kind,
+  tracking_format,
+  original_title,
+  titles,
+  provider,
+  is_manual,
+  is_tombstoned,
+  policy_version,
+  expires_at
+) values
+  (
+    'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+    'movie',
+    'movie',
+    'Original Highlight Title',
+    '{"tr":"Turkce Baslik","en":"English Title"}'::jsonb,
+    'tmdb',
+    false,
+    false,
+    2,
+    now() + interval '1 day'
+  ),
+  (
+    'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+    'movie',
+    'movie',
+    'Stale Policy Highlight',
+    '{"en":"Stale Policy Highlight"}'::jsonb,
+    'tmdb',
+    false,
+    false,
+    1,
+    now() + interval '1 day'
+  );
+
+set local role anon;
+set local request.jwt.claim.role = 'anon';
+set local request.jwt.claims = '{"role":"anon"}';
+
+select throws_ok($$select count(*) from public.deletion_status_records$$, '42501', null, 'anon cannot select deletion_status_records');
+select throws_ok($$select count(*) from public.account_deletion_ledger$$, '42501', null, 'anon cannot select account_deletion_ledger');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+set local request.jwt.claim.role = 'authenticated';
+set local request.jwt.claims = '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+
+select throws_ok(
+  $$insert into public.user_stats (user_id) values ('22222222-2222-4222-8222-222222222222')$$,
+  '42501',
+  null,
+  'authenticated cannot insert user_stats directly'
+);
+select throws_ok(
+  $$insert into public.account_export_requests (user_id) values ('22222222-2222-4222-8222-222222222222')$$,
+  '42501',
+  null,
+  'authenticated cannot insert account_export_requests directly'
+);
+select throws_ok(
+  $$insert into public.account_deletion_requests (user_id, confirmation_token_hash) values ('22222222-2222-4222-8222-222222222222', 'x')$$,
+  '42501',
+  null,
+  'authenticated cannot insert account_deletion_requests directly'
+);
+select throws_ok($$select count(*) from public.deletion_status_records$$, '42501', null, 'authenticated cannot select deletion_status_records');
+select throws_ok($$select count(*) from public.account_deletion_ledger$$, '42501', null, 'authenticated cannot select account_deletion_ledger');
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'manual_add_b',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555561'::uuid,
+    'hash-manual-b-1',
+    0,
+    jsonb_build_object(
+      'mediaId', 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+      'eventType', 'add',
+      'mediaKind', 'manga',
+      'trackingFormat', 'chapter',
+      'status', 'inProgress',
+      'isManual', true,
+      'snapshotTitle', 'User B Manual Manga'
+    )
+  )
+);
+
+select is(
+  (select count(*) from public.media where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1' and is_manual = true and owner_user_id = '22222222-2222-4222-8222-222222222222'),
+  1::bigint,
+  'apply_tracking_action with isManual auto-creates owner manual media'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'resolve_conflict_b',
+  public.apply_tracking_action(
+    '55555555-5555-4555-8555-555555555562'::uuid,
+    'hash-resolve-b-1',
+    1,
+    jsonb_build_object(
+      'mediaId', 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+      'eventType', 'resolve_conflict',
+      'status', 'completed',
+      'score', 90,
+      'privateNote', 'Resolved note',
+      'isFavorite', true,
+      'showInShowcase', true,
+      'chapterProgressMode', 'counter',
+      'chapterCounter', 42,
+      'volumeCount', 5
+    )
+  )
+);
+
+select ok(
+  (
+    select status = 'completed'
+      and score = 90
+      and private_note = 'Resolved note'
+      and is_favorite = true
+      and chapter_progress_mode = 'counter'
+      and chapter_counter = 42
+      and volume_count = 5
+      and revision = 2
+    from public.user_media
+    where user_id = '22222222-2222-4222-8222-222222222222'
+      and media_id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+  ),
+  'apply_tracking_action resolve_conflict updates resolved fields and increments revision'
+);
+
+select ok(
+  (
+    select chapters_read = 42 and volumes_read = 5 and average_score_out_of_ten = 8.75
+    from public.user_stats
+    where user_id = '22222222-2222-4222-8222-222222222222'
+  ),
+  'recompute_user_stats updates authoritative user_stats row'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'merge_batch_b',
+  public.merge_guest_batch(
+    '66666666-6666-4666-8666-666666666662'::uuid,
+    jsonb_build_object(
+      'manualMedia', jsonb_build_array(
+        jsonb_build_object(
+          'id', 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2',
+          'kind', 'anime',
+          'trackingFormat', 'episode',
+          'title', 'Guest Manual Anime'
+        )
+      ),
+      'entries', jsonb_build_array(
+        jsonb_build_object(
+          'mediaId', 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2',
+          'mediaKind', 'anime',
+          'trackingFormat', 'episode',
+          'status', 'inProgress',
+          'isManual', true,
+          'snapshotTitle', 'Guest Manual Anime',
+          'activeRunId', '77777777-7777-4777-8777-777777777772',
+          'resolution', 'keep_guest'
+        ),
+        jsonb_build_object(
+          'mediaId', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+          'mediaKind', 'movie',
+          'trackingFormat', 'movie',
+          'status', 'completed',
+          'score', 95,
+          'privateNote', 'Merged guest movie note',
+          'isFavorite', true,
+          'activeRunId', '99999999-9999-4999-8999-999999999991',
+          'resolution', 'keep_guest'
+        )
+      ),
+      'unitProgress', jsonb_build_array(
+        jsonb_build_object(
+          'mediaId', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+          'unitId', 'movie-run-1',
+          'runId', '99999999-9999-4999-8999-999999999991',
+          'unitType', 'movie',
+          'undoneAt', '2026-11-26T12:00:00Z',
+          'actionId', '88888888-8888-4888-8888-888888888882'
+        )
+      )
+    )
+  )
+);
+
+select ok(
+  (
+    select exists (
+      select 1 from public.media
+      where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2' and is_manual = true
+    ) and exists (
+      select 1 from public.user_media
+      where user_id = '22222222-2222-4222-8222-222222222222'
+        and media_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+        and score = 95
+        and private_note = 'Merged guest movie note'
+    ) and exists (
+      select 1 from public.user_unit_progress
+      where user_id = '22222222-2222-4222-8222-222222222222'
+        and media_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+        and unit_id = 'movie-run-1'
+        and undone_at is not null
+    )
+  ),
+  'merge_guest_batch with manualMedia and keep_guest updates all fields and unit undone_at'
+);
+
+select throws_ok(
+  $$select public.update_public_profile('User B', 'user_gamma', null, 'public', true, true, array['cccccccc-cccc-4ccc-8ccc-ccccccccccc2']::uuid[])$$,
+  'P0001',
+  'HIGHLIGHT_MEDIA_NOT_PUBLIC_ELIGIBLE',
+  'update_public_profile rejects stale policy_version highlight media'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'profile_dedup_b',
+  public.update_public_profile(
+    'User Gamma',
+    'user_gamma',
+    'Public bio',
+    'public',
+    true,
+    true,
+    array['cccccccc-cccc-4ccc-8ccc-ccccccccccc1', 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8']::uuid[]
+  )
+);
+
+select is(
+  (select (payload ->> 'highlightCount')::integer from pg_temp.rpc_results where step_key = 'profile_dedup_b'),
+  2,
+  'update_public_profile deduplicates highlight media ids preserving order'
+);
+
+select is(
+  (select public.get_public_profile_by_handle('user_gamma', 'tr') -> 'showcaseItems' -> 0 ->> 'title'),
+  'Turkce Baslik',
+  'get_public_profile_by_handle resolves localized tr title'
+);
+
+select is(
+  (select public.get_public_profile_by_handle('user_gamma', 'en') -> 'showcaseItems' -> 0 ->> 'title'),
+  'English Title',
+  'get_public_profile_by_handle resolves localized en title'
+);
+
+select ok(
+  (
+    select (meta ->> 'isDeleted')::boolean = false
+      and (meta ->> 'entryCount')::integer >= 3
+      and (meta ->> 'maxRevision')::integer >= 2
+    from (select public.get_account_sync_snapshot_meta() as meta) s
+  ),
+  'get_account_sync_snapshot_meta returns active sync metadata'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('export_b_1', public.request_account_export());
+
+select is(
+  (select (payload ->> 'reused')::boolean from pg_temp.rpc_results where step_key = 'export_b_1'),
+  false,
+  'request_account_export first call returns reused = false'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('export_b_2', public.request_account_export());
+
+select ok(
+  (
+    select (p2.payload ->> 'reused')::boolean = true
+      and (p2.payload ->> 'requestId') = (p1.payload ->> 'requestId')
+    from pg_temp.rpc_results p1, pg_temp.rpc_results p2
+    where p1.step_key = 'export_b_1' and p2.step_key = 'export_b_2'
+  ),
+  'request_account_export second active call returns reused = true with same requestId'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('delete_b_1', public.request_account_deletion('DELETE'));
+
+reset role;
+
+select is(
+  (select count(*) from public.retired_handles where normalized_handle = 'user_gamma'),
+  1::bigint,
+  'request_account_deletion retires user handle immediately'
+);
+
+set local role authenticated;
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('delete_b_2', public.request_account_deletion('DELETE'));
+
+select is(
+  (select (payload ->> 'reused')::boolean from pg_temp.rpc_results where step_key = 'delete_b_2'),
+  true,
+  'request_account_deletion second active call returns reused = true'
+);
+
+set local role anon;
+set local request.jwt.claim.role = 'anon';
+set local request.jwt.claims = '{"role":"anon"}';
+
+select ok(
+  (
+    select (res ->> 'found')::boolean = true
+      and (res ->> 'status') = 'pending'
+      and not (res ? 'userId')
+      and not (res ? 'email')
+    from (
+      select public.get_account_deletion_status(
+        (select payload ->> 'statusToken' from pg_temp.rpc_results where step_key = 'delete_b_1')
+      ) as res
+    ) s
+  ),
+  'get_account_deletion_status returns pending status with zero PII for valid token'
+);
+
+select is(
+  (select (public.get_account_deletion_status('invalid-status-token') ->> 'found')::boolean),
+  false,
+  'get_account_deletion_status returns found = false for invalid token'
+);
+
+-- 8. Deleted account write guards
+set local role authenticated;
+set local request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111';
+set local request.jwt.claim.role = 'authenticated';
+set local request.jwt.claims = '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}';
+
+select throws_ok(
+  $$insert into public.user_media (user_id, media_id, media_kind, tracking_format, snapshot_title) values ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', 'anime', 'episode', 'Blocked')$$,
+  '42501',
+  null,
+  'deleted user cannot insert user_media directly via RLS'
+);
+
+update public.profiles
+set bio = 'Should fail'
+where id = '11111111-1111-4111-8111-111111111111';
+
+reset role;
+
+select is(
+  (select bio from public.profiles where id = '11111111-1111-4111-8111-111111111111'),
+  'Public again before deletion',
+  'deleted user cannot update profiles directly via RLS'
+);
+
+set local role authenticated;
+
+select throws_ok(
+  $$select public.apply_tracking_action('55555555-5555-4555-8555-555555555599'::uuid, 'hash-deleted', 0, '{"mediaId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5","eventType":"add"}'::jsonb)$$,
+  'P0001',
+  'ACCOUNT_DELETED',
+  'deleted user apply_tracking_action raises ACCOUNT_DELETED'
+);
+
+select throws_ok(
+  $$select public.merge_guest_batch('66666666-6666-4666-8666-666666666699'::uuid, '{"entries":[]}'::jsonb)$$,
+  'P0001',
+  'ACCOUNT_DELETED',
+  'deleted user merge_guest_batch raises ACCOUNT_DELETED'
+);
+
+select throws_ok(
+  $$select public.update_public_profile('Deleted User', 'deleted_user', null, 'private', false, false, '{}'::uuid[])$$,
+  'P0001',
+  'ACCOUNT_DELETED',
+  'deleted user update_public_profile raises ACCOUNT_DELETED'
+);
+
+select throws_ok(
+  $$select public.request_account_export()$$,
+  'P0001',
+  'ACCOUNT_DELETED',
+  'deleted user request_account_export raises ACCOUNT_DELETED'
+);
+
+select is(
+  (select (public.get_account_sync_snapshot_meta() ->> 'isDeleted')::boolean),
+  true,
+  'get_account_sync_snapshot_meta returns isDeleted = true for deleted user'
+);
+
+select throws_ok(
+  $$select public.get_user_export_snapshot('22222222-2222-4222-8222-222222222222')$$,
+  '42501',
+  null,
+  'authenticated cannot call get_user_export_snapshot'
+);
+
+select throws_ok(
+  $$select public.claim_next_account_export_job('w1')$$,
+  '42501',
+  null,
+  'authenticated cannot call claim_next_account_export_job'
+);
+
+select throws_ok(
+  $$select public.claim_next_account_deletion_job('w1')$$,
+  '42501',
+  null,
+  'authenticated cannot call claim_next_account_deletion_job'
+);
+
+select throws_ok(
+  $$select public.reapply_post_backup_deletions()$$,
+  '42501',
+  null,
+  'authenticated cannot call reapply_post_backup_deletions'
+);
+
+-- 9. Service-role worker claims, export snapshot, restore ledger, retired handles, and catalog RPCs
+set local role service_role;
+set local request.jwt.claim.role = 'service_role';
+set local request.jwt.claims = '{"role":"service_role"}';
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('claim_export', public.claim_next_account_export_job('worker-export-1'));
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'claim_export'),
+  'processing',
+  'claim_next_account_export_job claims pending job with skip locked'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('claim_deletion', public.claim_next_account_deletion_job('worker-del-1'));
+
+select is(
+  (select payload ->> 'status' from pg_temp.rpc_results where step_key = 'claim_deletion'),
+  'processing',
+  'claim_next_account_deletion_job claims pending job and updates deletion_status_records'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('export_snapshot_b', public.get_user_export_snapshot('22222222-2222-4222-8222-222222222222'));
+
+select ok(
+  (
+    select jsonb_array_length(payload -> 'entries') >= 3
+      and jsonb_array_length(payload -> 'manualMedia') >= 2
+      and (payload -> 'stats') is not null
+    from pg_temp.rpc_results
+    where step_key = 'export_snapshot_b'
+  ),
+  'get_user_export_snapshot returns complete export snapshot JSON'
+);
+
+reset role;
+
+delete from auth.users where id = '11111111-1111-4111-8111-111111111111';
+
+select ok(
+  (
+    select exists (
+      select 1
+      from public.retired_handles rh
+      where rh.normalized_handle = 'user_alpha'
+        and rh.previous_user_id is null
+    )
+  ),
+  'retired_handles row survives auth.users deletion with null previous_user_id'
+);
+
+insert into public.account_deletion_ledger (deleted_user_id)
+values ('22222222-2222-4222-8222-222222222222');
+
+set local role service_role;
+set local request.jwt.claim.role = 'service_role';
+set local request.jwt.claims = '{"role":"service_role"}';
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('reapply_ledger', public.reapply_post_backup_deletions());
+
+select ok(
+  (
+    select (payload ->> 'reappliedCount')::integer >= 1
+      and not exists (select 1 from public.user_media where user_id = '22222222-2222-4222-8222-222222222222')
+      and exists (
+        select 1 from public.account_deletion_ledger
+        where deleted_user_id = '22222222-2222-4222-8222-222222222222'
+          and reapplied_after_restore_at is not null
+      )
+    from pg_temp.rpc_results
+    where step_key = 'reapply_ledger'
+  ),
+  'reapply_post_backup_deletions purges restored data and stamps reapplied_after_restore_at'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'commit_discover',
+  public.commit_catalog_discover_batch(
+    jsonb_build_array(
+      jsonb_build_object(
+        'contentHash', 'hash-cat-1',
+        'item', jsonb_build_object(
+          'id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+          'kind', 'series',
+          'trackingFormat', 'episode',
+          'titles', jsonb_build_object('tr', 'Bilim Kurgu Dizisi', 'en', 'Sci-Fi Series', 'original', 'Sci-Fi Series'),
+          'aliases', jsonb_build_array('SFS'),
+          'overview', jsonb_build_object('en', 'Space adventure'),
+          'releaseYear', 2025,
+          'releaseStatus', 'ongoing',
+          'genres', jsonb_build_array('scifi'),
+          'externalIds', jsonb_build_array(jsonb_build_object('namespace', 'tmdb', 'value', '9001')),
+          'provider', 'tmdb',
+          'providerExternalId', '9001',
+          'policyVersion', 2,
+          'isTombstoned', false
+        )
+      )
+    ),
+    'tmdb:series:popular',
+    'popular',
+    jsonb_build_object(
+      'provider', 'tmdb',
+      'operation', 'discover_slice:series:popular',
+      'locale', 'tr',
+      'region', 'TR',
+      'cursorValue', '1',
+      'lastContentHash', 'batch-hash-1',
+      'policyVersion', 2
+    )
+  )
+);
+
+select is(
+  (select (payload ->> 'upsertedCount')::integer from pg_temp.rpc_results where step_key = 'commit_discover'),
+  1,
+  'commit_catalog_discover_batch upserts items and checkpoint'
+);
+
+insert into pg_temp.rpc_results (step_key, payload)
+values (
+  'commit_detail',
+  public.commit_catalog_detail_batch(
+    jsonb_build_array(
+      jsonb_build_object(
+        'contentHash', 'hash-cat-detail-1',
+        'detail', jsonb_build_object(
+          'id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+          'kind', 'series',
+          'trackingFormat', 'episode',
+          'titles', jsonb_build_object('tr', 'Bilim Kurgu Dizisi', 'en', 'Sci-Fi Series', 'original', 'Sci-Fi Series'),
+          'aliases', jsonb_build_array('SFS'),
+          'overview', jsonb_build_object('en', 'Space adventure'),
+          'releaseYear', 2025,
+          'releaseStatus', 'ongoing',
+          'genres', jsonb_build_array('scifi'),
+          'externalIds', jsonb_build_array(jsonb_build_object('namespace', 'tmdb', 'value', '9001')),
+          'provider', 'tmdb',
+          'providerExternalId', '9001',
+          'policyVersion', 2,
+          'isTombstoned', false,
+          'seasons', jsonb_build_array(
+            jsonb_build_object(
+              'id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
+              'mediaId', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+              'seasonNumber', 1,
+              'providerSeasonId', 's1',
+              'title', 'Season 1',
+              'isSpecial', false,
+              'unitCount', 1
+            )
+          ),
+          'units', jsonb_build_array(
+            jsonb_build_object(
+              'id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3',
+              'mediaId', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+              'seasonId', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
+              'unitType', 'episode',
+              'providerUnitId', 'ep1',
+              'numberLabel', '1',
+              'sortKey', 1,
+              'title', 'Pilot',
+              'overview', 'First episode',
+              'runtimeMinutes', 45,
+              'runtimeIsEstimate', false,
+              'isSpecial', false,
+              'isReleased', true,
+              'releaseDate', '2025-01-15'
+            )
+          )
+        )
+      )
+    ),
+    jsonb_build_object(
+      'provider', 'tmdb',
+      'operation', 'changes_sync:series',
+      'locale', 'tr',
+      'region', 'TR',
+      'cursorValue', '2025-01-15',
+      'lastContentHash', 'detail-batch-hash-1',
+      'policyVersion', 2
+    )
+  )
+);
+
+select is(
+  (select (payload ->> 'upsertedCount')::integer from pg_temp.rpc_results where step_key = 'commit_detail'),
+  1,
+  'commit_catalog_detail_batch upserts seasons and units'
+);
+
+select is(
+  (select (public.search_catalog_index('Bilim Kurgu', 'series', 'tr', 'TR', true, 0, 10) ->> 'totalCount')::integer),
+  1,
+  'search_catalog_index returns matching catalog item'
+);
+
+select is(
+  (select (public.get_discovery_shelf_page('series', null, null, 'popular', 'tr', 'TR', true, 0, 10, 'tmdb:series:popular') ->> 'totalCount')::integer),
+  1,
+  'get_discovery_shelf_page returns shelf items'
+);
+
+select is(
+  (select jsonb_array_length(public.get_catalog_media_detail('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'::uuid, 'tr', 'TR', true) -> 'units')),
+  1,
+  'get_catalog_media_detail returns detail with seasons and units'
+);
+
+update public.provider_checkpoints
+set status = 'idle',
+    next_retry_at = null
+where provider = 'tmdb'
+  and operation = 'discover_slice:series:popular';
+
+select is(
+  (select public.claim_catalog_worker_job('worker-cat-1', 'tmdb') ->> 'provider'),
+  'tmdb',
+  'claim_catalog_worker_job claims idle checkpoint for enabled provider'
 );
 
 select * from finish();

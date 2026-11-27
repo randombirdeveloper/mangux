@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CURRENT_SCHEMA_VERSION, type SqliteDriver } from './sqlite-driver';
+import { type SqliteDriver } from './sqlite-driver';
 
 export interface StorageMigration {
   readonly version: number;
@@ -118,8 +118,59 @@ export const INITIAL_SCHEMA_STATEMENTS: readonly string[] = [
 
 export const STORAGE_MIGRATIONS: readonly StorageMigration[] = [
   {
-    version: CURRENT_SCHEMA_VERSION,
+    version: 1,
     statements: INITIAL_SCHEMA_STATEMENTS,
+  },
+  {
+    version: 2,
+    statements: [
+      'ALTER TABLE user_media ADD COLUMN last_progress_at TEXT',
+      'UPDATE user_media SET last_progress_at = updated_at WHERE last_progress_at IS NULL',
+      'CREATE INDEX IF NOT EXISTS idx_user_media_continue ON user_media(scope_id, status, last_progress_at DESC, updated_at DESC, id ASC)',
+      'CREATE INDEX IF NOT EXISTS idx_user_media_title ON user_media(scope_id, snapshot_title)',
+    ],
+  },
+  {
+    version: 3,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS local_tier_boards (
+        scope_id TEXT NOT NULL,
+        board_id TEXT NOT NULL,
+        draft_json TEXT,
+        server_snapshot_json TEXT,
+        conflict_json TEXT,
+        server_revision INTEGER NOT NULL DEFAULT 0,
+        local_revision INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT,
+        updated_at TEXT NOT NULL,
+        sync_status TEXT NOT NULL,
+        PRIMARY KEY (scope_id, board_id)
+      )`,
+      'CREATE INDEX IF NOT EXISTS idx_local_tier_boards_scope_updated ON local_tier_boards (scope_id, updated_at)',
+      `CREATE TABLE IF NOT EXISTS local_tier_outbox (
+        scope_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        board_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        operation_kind TEXT NOT NULL,
+        expected_revision INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT,
+        first_sent_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope_id, operation_id)
+      )`,
+      'CREATE INDEX IF NOT EXISTS idx_local_tier_outbox_scope_state ON local_tier_outbox (scope_id, state, next_attempt_at, sequence)',
+      'CREATE INDEX IF NOT EXISTS idx_local_tier_outbox_scope_board ON local_tier_outbox (scope_id, board_id, sequence)',
+    ],
+  },
+  {
+    version: 4,
+    statements: ['ALTER TABLE user_media ADD COLUMN episode_progress_json TEXT'],
   },
 ];
 
@@ -156,12 +207,12 @@ export async function runMigrations(driver: SqliteDriver): Promise<number> {
   let appliedVersion = currentVersion;
 
   for (const migration of pending) {
-    await driver.withTransaction(async () => {
+    await driver.withTransaction(async (tx) => {
       for (const statement of migration.statements) {
-        await driver.exec(statement);
+        await tx.exec(statement);
       }
       const nowIso = new Date().toISOString();
-      await driver.run(
+      await tx.run(
         `INSERT OR REPLACE INTO local_meta (key, value, updated_at) VALUES (?, ?, ?)`,
         ['schema_version', String(migration.version), nowIso],
       );

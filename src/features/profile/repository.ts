@@ -1,12 +1,18 @@
 import { z } from 'zod';
 
 import type { UserStatsSummary } from '@/features/stats';
-import { publicProfileSummarySchema, type PublicProfileSummary } from '@/types';
+import {
+  pinnedTierBoardSummarySchema,
+  publicProfileSummarySchema,
+  type PinnedTierBoardSummary,
+  type PublicProfileSummary,
+} from '@/types';
 
 import { normalizeHandle } from './handle-validation';
 import {
   MAX_BIO_LENGTH,
   MAX_DISPLAY_NAME_LENGTH,
+  MAX_PINNED_TIER_BOARDS,
   MAX_SHOWCASE_ITEMS,
   type OwnerProfileRecord,
   type ProfilePreviewContext,
@@ -129,6 +135,38 @@ function sanitizeStatsForPublic(stats: UserStatsSummary | null): PublicProfileSu
   };
 }
 
+export function sanitizePinnedTierBoards(
+  raw: readonly PinnedTierBoardSummary[],
+): PinnedTierBoardSummary[] {
+  const seen = new Set<string>();
+  const sanitized: PinnedTierBoardSummary[] = [];
+
+  for (const item of raw) {
+    if (sanitized.length >= MAX_PINNED_TIER_BOARDS) {
+      break;
+    }
+    const shareId = item.shareId.trim();
+    const title = item.title.trim();
+    if (shareId.length === 0 || title.length === 0 || seen.has(shareId)) {
+      continue;
+    }
+    const parsed = pinnedTierBoardSummarySchema.safeParse({
+      shareId,
+      kind: item.kind,
+      title,
+      version: item.version,
+      position: sanitized.length,
+    });
+    if (!parsed.success) {
+      continue;
+    }
+    seen.add(shareId);
+    sanitized.push(parsed.data);
+  }
+
+  return sanitized;
+}
+
 export interface SanitizePublicProfileInput {
   readonly handle: string;
   readonly displayName: string;
@@ -138,6 +176,7 @@ export interface SanitizePublicProfileInput {
   readonly showShowcase: boolean;
   readonly showcaseMediaIds: readonly string[];
   readonly showcaseCandidates: readonly ShowcaseCandidate[];
+  readonly pinnedTierBoards?: readonly PinnedTierBoardSummary[] | undefined;
   readonly stats: UserStatsSummary | null;
   readonly attributions: readonly string[];
   readonly updatedAt: string;
@@ -155,6 +194,11 @@ export function sanitizePublicProfile(input: SanitizePublicProfileInput): Public
     ? selectPermittedShowcaseItems(input.showcaseMediaIds, input.showcaseCandidates)
     : [];
 
+  const pinnedTierBoards =
+    input.pinnedTierBoards !== undefined
+      ? sanitizePinnedTierBoards(input.pinnedTierBoards)
+      : undefined;
+
   const stats = input.showStats ? sanitizeStatsForPublic(input.stats) : null;
   const attributions = Array.from(
     new Set(input.attributions.map((item) => item.trim()).filter((item) => item.length > 0)),
@@ -168,6 +212,7 @@ export function sanitizePublicProfile(input: SanitizePublicProfileInput): Public
     showStats: input.showStats,
     showShowcase: input.showShowcase,
     showcaseItems,
+    ...(pinnedTierBoards !== undefined ? { pinnedTierBoards } : {}),
     stats,
     attributions,
     updatedAt: input.updatedAt,

@@ -24,14 +24,35 @@ const SENSITIVE_KEYS = new Set<string>([
   'handle',
   'userid',
   'user_id',
+  'scopeid',
+  'scope_id',
+  'displayname',
+  'display_name',
+  'bio',
+  'note',
+  'title',
+  'mediatitle',
+  'media_title',
+  'snapshottitle',
+  'snapshot_title',
+  'code',
+  'token_hash',
+  'tokenhash',
+  'statustoken',
+  'status_token',
 ]);
 
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}/g;
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const USER_SCOPE_PATTERN = /\buser:[0-9a-f-]+/gi;
+const URL_SENSITIVE_PARAM_PATTERN =
+  /(\b(?:code|token_hash|access_token|refresh_token)=)[^&#\s]+/gi;
 
 export function sanitizeTelemetryString(value: string): string {
   return value
+    .replace(URL_SENSITIVE_PARAM_PATTERN, `$1${REDACTED_VALUE}`)
+    .replace(USER_SCOPE_PATTERN, REDACTED_VALUE)
     .replace(JWT_PATTERN, REDACTED_VALUE)
     .replace(BEARER_PATTERN, `Bearer ${REDACTED_VALUE}`)
     .replace(EMAIL_PATTERN, REDACTED_VALUE);

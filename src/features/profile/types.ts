@@ -4,11 +4,13 @@ import type { UserStatsSummary } from '@/features/stats';
 import type {
   AppError,
   MediaKind,
+  PinnedTierBoardSummary,
   ProviderId,
   PublicProfileSummary,
 } from '@/types';
 
 export const MAX_SHOWCASE_ITEMS = 6;
+export const MAX_PINNED_TIER_BOARDS = 3;
 export const MAX_BIO_LENGTH = 280;
 export const MAX_DISPLAY_NAME_LENGTH = 64;
 
@@ -27,6 +29,7 @@ export interface OwnerProfileRecord {
   readonly showStats: boolean;
   readonly showShowcase: boolean;
   readonly showcaseMediaIds: readonly string[];
+  readonly pinnedTierBoardIds?: readonly string[];
   readonly isDeleted: boolean;
   readonly updatedAt: string;
 }
@@ -54,6 +57,7 @@ export interface ShowcaseCandidate {
 
 export interface ProfilePreviewContext {
   readonly showcaseCandidates: readonly ShowcaseCandidate[];
+  readonly pinnedTierBoards?: readonly PinnedTierBoardSummary[];
   readonly stats: UserStatsSummary | null;
   readonly attributions: readonly string[];
   readonly publicAvatarUrl?: string | null;

@@ -1,9 +1,25 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState, type ReactElement } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { HeadBar } from '@/components/head-bar';
-import { Button, ErrorBanner, Switch, TextInput } from '@/components/ui';
+import {
+  BrandWordmark,
+  Button,
+  Checkbox,
+  ErrorBanner,
+  ScrimGradient,
+  TextInput,
+} from '@/components/ui';
 import type { GuestMergeRemoteAdapter } from '@/features/library';
 import { useTheme } from '@/theme';
 import type { AppError } from '@/types';
@@ -12,6 +28,53 @@ import { GuestMergeModal } from './guest-merge-modal';
 import { useAuth } from './use-auth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function AuthBanner(): ReactElement {
+  const { colors, highContrast } = useTheme();
+
+  return (
+    <View
+      style={[
+        bannerStyles.container,
+        {
+          backgroundColor: colors.metricPanelBg,
+          borderColor: highContrast ? colors.border : colors.metricPanelBorder,
+          borderWidth: highContrast ? 2 : 1,
+        },
+      ]}
+    >
+      <View
+        pointerEvents="none"
+        style={[
+          bannerStyles.glow,
+          { backgroundColor: colors.accentSoft },
+        ]}
+      />
+      <ScrimGradient variant="card" surfaceColor={colors.metricPanelBg} />
+      <BrandWordmark />
+    </View>
+  );
+}
+
+const bannerStyles = StyleSheet.create({
+  container: {
+    minHeight: 154,
+    borderRadius: 17,
+    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'flex-end',
+    padding: 13,
+  },
+  glow: {
+    position: 'absolute',
+    top: -32,
+    right: -24,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    opacity: 0.55,
+  },
+});
 
 function resolveAuthErrorMessage(
   error: AppError,
@@ -59,7 +122,7 @@ export function SignInScreen({
   onBack,
 }: SignInScreenProps): ReactElement {
   const { t } = useTranslation(['auth', 'common', 'errors']);
-  const { colors, spacing, typography } = useTheme();
+  const { colors, typography } = useTheme();
   const {
     status,
     email: activeEmail,
@@ -166,7 +229,7 @@ export function SignInScreen({
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
       <HeadBar
-        title={t('auth:signIn.title')}
+        title={t('auth:headerLabel')}
         showBack={onBack !== undefined}
         {...(onBack !== undefined ? { onBack } : {})}
       />
@@ -177,19 +240,35 @@ export function SignInScreen({
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { padding: spacing.md, gap: spacing.md },
+            { paddingHorizontal: 20, paddingTop: 5, paddingBottom: 28, gap: 14 },
           ]}
           keyboardShouldPersistTaps="handled"
         >
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: typography.body.fontSize,
-              lineHeight: typography.body.lineHeight,
-            }}
-          >
-            {t('auth:signIn.subtitle')}
-          </Text>
+          <AuthBanner />
+
+          <View style={styles.leadBlock}>
+            <Text
+              accessibilityRole="header"
+              style={{
+                color: colors.text,
+                fontSize: typography.headline.fontSize,
+                lineHeight: typography.headline.lineHeight,
+                fontWeight: '700',
+                letterSpacing: -1.3,
+              }}
+            >
+              {t('auth:signIn.title')}
+            </Text>
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: typography.caption.fontSize,
+                lineHeight: typography.caption.lineHeight,
+              }}
+            >
+              {t('auth:signIn.subtitle')}
+            </Text>
+          </View>
 
           {status === 'reauthRequired' ? (
             <ErrorBanner
@@ -209,103 +288,130 @@ export function SignInScreen({
             />
           ) : null}
 
-          <TextInput
-            label={t('auth:signIn.emailLabel')}
-            value={emailInput}
-            onChangeText={(text) => {
-              setEmailInput(text);
-              if (emailError !== null) {
-                setEmailError(null);
-              }
-            }}
-            placeholder={t('auth:signIn.emailPlaceholder')}
-            error={emailError}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            returnKeyType="next"
-            testID="sign-in-email-input"
-          />
-
-          <TextInput
-            label={t('auth:signIn.passwordLabel')}
-            value={passwordInput}
-            onChangeText={(text) => {
-              setPasswordInput(text);
-              if (passwordError !== null) {
-                setPasswordError(null);
-              }
-            }}
-            placeholder={t('auth:signIn.passwordPlaceholder')}
-            error={passwordError}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="done"
-            onSubmitEditing={() => {
-              void handleSubmit();
-            }}
-            testID="sign-in-password-input"
-          />
-
-          <Switch
-            label={t('auth:signIn.rememberMe')}
-            description={t('auth:signIn.rememberMeHint')}
-            value={rememberMe}
-            onValueChange={setRememberMe}
-            testID="sign-in-remember-me"
-          />
-
-          <Button
-            label={t('auth:signIn.submit')}
-            onPress={() => {
-              void handleSubmit();
-            }}
-            loading={submitting}
-            fullWidth
-            testID="sign-in-submit"
-          />
-
-          {onNavigateResetPassword !== undefined ? (
-            <Button
-              label={t('auth:signIn.forgotPassword')}
-              onPress={onNavigateResetPassword}
-              variant="ghost"
-              fullWidth
-              testID="sign-in-forgot-password"
+          <View style={styles.formBlock}>
+            <TextInput
+              label={t('auth:signIn.emailLabel')}
+              value={emailInput}
+              onChangeText={(text) => {
+                setEmailInput(text);
+                if (emailError !== null) {
+                  setEmailError(null);
+                }
+              }}
+              placeholder={t('auth:signIn.emailPlaceholder')}
+              error={emailError}
+              rightSlot={<Ionicons name="mail-outline" size={20} color={colors.muted} />}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              returnKeyType="next"
+              testID="sign-in-email-input"
             />
-          ) : null}
 
-          {onNavigateSignUp !== undefined ? (
-            <View style={[styles.switchRow, { gap: spacing.xs }]}>
-              <Text
-                style={{
-                  color: colors.muted,
-                  fontSize: typography.body.fontSize,
-                  lineHeight: typography.body.lineHeight,
-                }}
-              >
-                {t('auth:signIn.noAccount')}
-              </Text>
-              <Button
-                label={t('auth:signIn.goToSignUp')}
-                onPress={onNavigateSignUp}
-                variant="ghost"
-                size="sm"
-                testID="sign-in-go-to-sign-up"
+            <TextInput
+              label={t('auth:signIn.passwordLabel')}
+              value={passwordInput}
+              onChangeText={(text) => {
+                setPasswordInput(text);
+                if (passwordError !== null) {
+                  setPasswordError(null);
+                }
+              }}
+              placeholder={t('auth:signIn.passwordPlaceholder')}
+              error={passwordError}
+              secureTextEntry
+              showPasswordToggle
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                void handleSubmit();
+              }}
+              testID="sign-in-password-input"
+            />
+
+            <View style={styles.optionsRow}>
+              <Checkbox
+                checked={rememberMe}
+                onToggle={() => setRememberMe(!rememberMe)}
+                label={t('auth:signIn.rememberMe')}
+                testID="sign-in-remember-me"
               />
+              {onNavigateResetPassword !== undefined ? (
+                <Pressable
+                  onPress={onNavigateResetPassword}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  testID="sign-in-forgot-password"
+                  style={styles.inlineLinkHit}
+                >
+                  <Text
+                    style={{
+                      color: colors.accentText,
+                      fontSize: typography.micro.fontSize,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {t('auth:signIn.forgotPassword')}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
-          ) : null}
 
-          <Button
-            label={t('auth:signIn.continueAsGuest')}
-            onPress={() => {
-              void handleGuestContinue();
-            }}
-            variant="outline"
-            fullWidth
-            testID="sign-in-continue-guest"
-          />
+            <Button
+              label={t('auth:signIn.submit')}
+              onPress={() => {
+                void handleSubmit();
+              }}
+              variant="primary"
+              leftSlot={<Ionicons name="arrow-forward" size={19} color={colors.onAccent} />}
+              loading={submitting}
+              fullWidth
+              testID="sign-in-submit"
+            />
+          </View>
+
+          <View style={styles.footerBlock}>
+            {onNavigateSignUp !== undefined ? (
+              <View style={styles.switchRow}>
+                <Text
+                  style={{
+                    color: colors.muted,
+                    fontSize: typography.micro.fontSize,
+                  }}
+                >
+                  {t('auth:signIn.noAccount')}
+                </Text>
+                <Pressable
+                  onPress={onNavigateSignUp}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  testID="sign-in-go-to-sign-up"
+                  style={styles.inlineLinkHit}
+                >
+                  <Text
+                    style={{
+                      color: colors.accentText,
+                      fontSize: typography.micro.fontSize,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {t('auth:signIn.createAccount')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <Button
+              label={t('auth:signIn.guestContinue')}
+              onPress={() => {
+                void handleGuestContinue();
+              }}
+              variant="secondary"
+              fullWidth
+              testID="sign-in-continue-guest"
+            />
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -340,10 +446,32 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
   },
+  leadBlock: {
+    gap: 6,
+  },
+  formBlock: {
+    gap: 12,
+  },
+  optionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inlineLinkHit: {
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  footerBlock: {
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     flexWrap: 'wrap',
+    gap: 5,
   },
 });

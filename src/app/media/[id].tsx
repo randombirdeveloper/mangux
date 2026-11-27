@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, type ReactElement } from 'react';
+import { useCallback, useState, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
@@ -7,6 +7,7 @@ import { HeadBar } from '@/components/head-bar';
 import { EmptyState } from '@/components/ui';
 import { useAuthStore } from '@/features/auth';
 import { MediaDetailScreen } from '@/features/catalog';
+import { AddToTierListSheet } from '@/features/tier-lists';
 import { useTheme } from '@/theme';
 
 import { parseMediaIdParam } from '../route-params';
@@ -19,6 +20,8 @@ export default function MediaDetailRoute(): ReactElement {
   const activeScopeId = useAuthStore((state) => state.activeScopeId);
 
   const mediaId = parseMediaIdParam(rawParams.id);
+  const [tierSheetOpen, setTierSheetOpen] = useState(false);
+  const [tierSheetTitle, setTierSheetTitle] = useState('');
 
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
@@ -27,6 +30,11 @@ export default function MediaDetailRoute(): ReactElement {
       router.replace('/');
     }
   }, [router]);
+
+  const handleOpenAddToTierList = useCallback((_targetMediaId: string, title: string) => {
+    setTierSheetTitle(title);
+    setTierSheetOpen(true);
+  }, []);
 
   if (mediaId === null) {
     return (
@@ -48,11 +56,25 @@ export default function MediaDetailRoute(): ReactElement {
   }
 
   return (
-    <MediaDetailScreen
-      mediaId={mediaId}
-      scopeId={activeScopeId}
-      onBack={handleBack}
-    />
+    <>
+      <MediaDetailScreen
+        mediaId={mediaId}
+        scopeId={activeScopeId}
+        onBack={handleBack}
+        onOpenAddToTierList={handleOpenAddToTierList}
+      />
+      <AddToTierListSheet
+        visible={tierSheetOpen}
+        scopeId={activeScopeId}
+        mediaId={mediaId}
+        mediaTitle={tierSheetTitle}
+        onClose={() => setTierSheetOpen(false)}
+        onCreateNewBoard={() => {
+          setTierSheetOpen(false);
+          router.push('/tier-lists/new');
+        }}
+      />
+    </>
   );
 }
 

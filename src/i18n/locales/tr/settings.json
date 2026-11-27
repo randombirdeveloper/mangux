@@ -1,5 +1,7 @@
 {
   "title": "Ayarlar",
+  "backLabel": "Profil",
+  "creditsSection": "Kaynaklar",
   "sections": {
     "appearance": "Görünüm",
     "accessibility": "Erişilebilirlik",
@@ -10,6 +12,9 @@
   },
   "appearance": {
     "modeLabel": "Tema modu",
+    "themeRow": "Tema",
+    "surfaceRow": "Zemin",
+    "accentRow": "Vurgu rengi",
     "modes": {
       "dark": "Koyu",
       "light": "Açık",
@@ -33,14 +38,17 @@
   },
   "accessibility": {
     "highContrastLabel": "Yüksek kontrast",
+    "highContrastRow": "Yüksek kontrast",
     "highContrastHint": "Metin, kenarlık ve vurgu kontrastını artırır.",
     "reduceMotionLabel": "Azaltılmış hareket",
+    "reduceMotionRow": "Azaltılmış hareket",
     "reduceMotionOptions": {
       "system": "Sistem ayarını izle",
       "on": "Açık",
       "off": "Kapalı"
     },
     "textScaleLabel": "Metin boyutu",
+    "textSizeRow": "Metin boyutu",
     "textScaleOptions": {
       "default": "Standart",
       "large": "Büyük",
@@ -49,17 +57,20 @@
   },
   "language": {
     "uiLanguageLabel": "Arayüz dili",
+    "uiRow": "Arayüz dili",
     "uiLanguages": {
       "tr": "Türkçe",
       "en": "English"
     },
     "contentLanguageLabel": "Eser başlık dili",
+    "titleLanguageRow": "Eser başlık dili",
     "contentLanguages": {
       "tr": "Türkçe",
       "en": "İngilizce",
       "original": "Özgün başlık"
     },
     "discoveryRegionLabel": "Keşif bölgesi",
+    "regionRow": "Keşif bölgesi",
     "regions": {
       "TR": "Türkiye (TR)",
       "US": "Amerika Birleşik Devletleri (US)",
@@ -68,17 +79,68 @@
       "GB": "Birleşik Krallık (GB)"
     }
   },
+  "privacy": {
+    "betaTelemetryLabel": "Gönüllü beta ölçümü",
+    "betaTelemetryHint": "Yalnızca onayınızla anonim kullanım ve teknik hata sinyalleri paylaşılır. Arama metni, başlık, e-posta ve özel notlar asla gönderilmez.",
+    "visibilityTitle": "Profil görünürlüğü",
+    "visibilitySubtitle": "Açık profil ayarlarını yönet.",
+    "exportSubtitle": "Takip kayıtlarını dosya olarak al.",
+    "deleteSubtitle": "Hesap ve kişisel kayıtlarını yönet."
+  },
+  "accountDataSheet": {
+    "title": "Hesap verileri",
+    "jsonBadge": "JSON",
+    "startExport": "Dışa aktarmayı başlat",
+    "deleteAction": "Hesabımı sil",
+    "exportStatus": {
+      "pending": "Hazırlanıyor",
+      "ready": "Hazır",
+      "expired": "Süresi doldu",
+      "failed": "Başarısız"
+    }
+  },
+  "csv": {
+    "title": "CSV listesini içe aktar",
+    "description": "title, kind ve isteğe bağlı mediaId sütunları içeren CSV yapıştır.",
+    "inputLabel": "CSV içeriği",
+    "placeholder": "title,kind,mediaId\nRuhların Kaçışı,movie,tmdb:129",
+    "formatHint": "title ve kind sütunlarını kullan. mediaId isteğe bağlıdır. En fazla 500 satır ve 100.000 karakter.",
+    "preview": "Önizle",
+    "confirm": "Güvenli satırları içe aktar",
+    "invalidRows": "{{count}} geçersiz satır atlanacak.",
+    "limitReached": "İçe aktarma sınırına ulaşıldı. Sınırı aşan satırlar bu önizlemeye alınmadı.",
+    "sourceUnavailable": "Bazı kanonik kimlikler doğrulanamadı. Bu satırlar özel elle eklenen eser olarak aktarılacak.",
+    "result": "Eklenen: {{added}}, atlanan: {{skipped}}, başarısız: {{failed}}.",
+    "scopeChanged": "Hesap değişti. Eklenen: {{added}}, atlanan: {{skipped}}, başarısız: {{failed}}; kalan satırlar durduruldu.",
+    "status": {
+      "duplicateFile": "CSV içinde yineleniyor",
+      "duplicateLibrary": "Listende zaten var",
+      "matched": "Kanonik eşleşme",
+      "unmatched": "Özel elle eklenen eser",
+      "sourceFailed": "Kaynağa ulaşılamadı; elle eklenen eser"
+    }
+  },
   "data": {
     "exportTitle": "Verilerimi dışa aktar",
     "exportDescription": "İlerlemen, puanların, özel notların ve izinli eser referansların JSON dosyası olarak hazırlanır.",
     "exportAction": "Dışa aktarmayı başlat",
     "exportPending": "Dışa aktarma isteği oluşturuldu ve işleniyor.",
     "exportReady": "Dışa aktarma hazır.",
+    "exportPendingOutboxNotice_one": "Bu cihazda henüz hesaba ulaşmamış {{count}} bekleyen işlem var.",
+    "exportPendingOutboxNotice_other": "Bu cihazda henüz hesaba ulaşmamış {{count}} bekleyen işlem var.",
+    "exportShareAction": "Dışa aktarımı paylaş / indir",
+    "exportExpired": "Dışa aktarma bağlantısının 24 saatlik süresi doldu. Yeni bir dışa aktarım başlatabilirsiniz.",
+    "exportFailed": "Dışa aktarma hazırlanamadı. Tekrar deneyebilirsiniz.",
     "deleteAccountTitle": "Hesabı sil",
     "deleteAccountDescription": "Profil erişimi kapatılır, kişisel kayıtların ve yerel hassas oturum verilerin temizlenir.",
     "deleteAccountAction": "Hesabımı sil",
     "deleteConfirmTitle": "Hesabı silmeyi onayla",
     "deleteConfirmBody": "Bu işlem geri alınamaz. Devam etmek için silme işlemini onayla.",
-    "deletePending": "Hesap silme isteği kaydedildi. İşlem tamamlandığında çıkış yapılacaktır."
+    "deletePending": "Hesap silme isteği kaydedildi. İşlem tamamlandığında çıkış yapılacaktır.",
+    "deletionStatusTokenLabel": "Silme talep kodu (oturum kapandıktan sonra durum kontrolü için)",
+    "deletionCheckStatusTitle": "Silme talebi durumunu kontrol et",
+    "deletionCheckStatusPlaceholder": "Talep kodunu girin",
+    "deletionCheckStatusAction": "Durumu sorgula",
+    "deletionWebPathHint": "Hesabınızı web üzerinden de silebilirsiniz: {{url}}"
   }
 }

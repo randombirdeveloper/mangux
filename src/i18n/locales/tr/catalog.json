@@ -2,10 +2,38 @@
   "home": {
     "featuredTitle": "Öne çıkanlar",
     "continueTracking": "Devam et",
+    "continueMarkEpisode": "S{{season}} B{{episode}}’i işaretle",
+    "continueMarkEpisodeNoSeason": "Bölüm {{episode}}’i işaretle",
+    "continueMarkChapter": "Bölüm {{chapter}}’i işaretle",
+    "continueMarkWatched": "İzlendi işaretle",
+    "continueOpenEditor": "İlerlemeyi düzenle",
+    "progressMarkedToast": "{{title}} · {{action}} kaydedildi",
+    "progressUndoneToast": "İlerleme geri alındı",
+    "serviceUnavailableTitle": "Katalog geçici olarak kullanılamıyor",
+    "serviceUnavailableBody": "Yerel takip listeniz çevrimdışı olarak kullanılabilir.",
     "trending": "Trend",
     "popular": "Popüler",
+    "topRated": "En yüksek puanlılar",
+    "newReleases": "Yeni çıkanlar",
     "categoryShelf": "{{category}} seçkisi",
-    "prototypeBanner": "Yerel prototip kataloğu aktif. Gösterilen başlıklar kurgusal örnek verilerdir."
+    "prototypeBanner": "Yerel prototip kataloğu aktif. Gösterilen başlıklar kurgusal örnek verilerdir.",
+    "featuredBadge": "Öne çıkan",
+    "inspectAction": "Eseri incele",
+    "exploreCatalogAction": "Kataloğu keşfet",
+    "categoryBrowseLabel": "Kategoriye göre göz at",
+    "startTrackingTitle": "Takibine başla",
+    "startTrackingDiscoverTitle": "Kataloğu keşfet",
+    "startTrackingDiscoverBody": "Kategori, tür ve yıla göre filtrele.",
+    "startTrackingSearchTitle": "Eser ara",
+    "startTrackingSearchBody": "Adıyla ara veya dilediğin eseri elle ekle.",
+    "startTrackingLibraryTitle": "Listelerin ve tier panoların",
+    "startTrackingLibraryBody": "Bölüm, chapter ve özel listelerini cihazında takip et.",
+    "browseMoreShelf": "Daha fazlasını keşfet",
+    "browseMoreShelfA11y": "{{shelf}} içinde daha fazlasını keşfet",
+    "scrollShelfPrevA11y": "{{shelf}} rafını sola kaydır",
+    "scrollShelfNextA11y": "{{shelf}} rafını sağa kaydır",
+    "listLink": "Listeler",
+    "catalogFootnote": "Prototip kataloğundaki eserler kurgusaldır."
   },
   "discover": {
     "title": "Keşfet",
@@ -26,7 +54,10 @@
     },
     "emptyTitle": "Bu filtrelere uygun eser bulunamadı",
     "emptyDescription": "Filtreleri temizleyebilir veya kendi kaydını elle ekleyebilirsin.",
-    "loadMore": "Daha fazla yükle"
+    "loadMore": "Daha fazla yükle",
+    "subtitle": "Filmden manhwa’ya tüm katalog.",
+    "popularWorks": "Popüler eserler",
+    "applyFilters": "Filtreleri uygula"
   },
   "detail": {
     "overview": "Özet",
@@ -48,7 +79,17 @@
     "runtimeLabel": "Süre",
     "originLabel": "Köken",
     "statusLabel": "Yayın durumu",
-    "providerLabel": "Kaynak"
+    "releaseStatusLine": "Yayın: {{status}}",
+    "trackingStatusLine": "Takip: {{status}}",
+    "providerLabel": "Kaynak",
+    "screenLabel": "Eser detayı",
+    "spoilerDetails": "Spoiler ayrıntıları",
+    "sourceSection": "Kaynak",
+    "addToListTitle": "Takip listene ekle",
+    "addToListSubtitle": "Durumu ve ilerlemeyi kaydet.",
+    "perEpisode": "{{minutes}} dk / bölüm",
+    "markUpToHere": "Buraya kadar işaretle",
+    "markUpToHereA11y": "{{unit}} birimine kadar tümünü işaretle"
   },
   "card": {
     "posterFallbackA11y": "{{title}} için kapak görseli yok",
@@ -59,6 +100,9 @@
   },
   "carousel": {
     "regionLabel": "Öne çıkan içerik karuseli",
-    "itemPosition": "{{title}}, {{index}} / {{total}}"
+    "itemPosition": "{{title}}, {{index}} / {{total}}",
+    "prevSlideA11y": "Önceki öne çıkan eser",
+    "nextSlideA11y": "Sonraki öne çıkan eser",
+    "goToSlideA11y": "{{total}} öne çıkan eserden {{index}}. esere git"
   }
 }

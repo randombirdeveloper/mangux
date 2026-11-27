@@ -10,6 +10,15 @@ export const catalogMediaKindSchema = z.enum([
 ]);
 export type CatalogMediaKind = z.infer<typeof catalogMediaKindSchema>;
 
+export const primaryMediaKindSchema = z.enum([
+  'movie',
+  'series',
+  'anime',
+  'manga',
+  'manhwa',
+]);
+export type PrimaryMediaKind = z.infer<typeof primaryMediaKindSchema>;
+
 export const trackingFormatSchema = z.enum(['movie', 'episode', 'chapter']);
 export type TrackingFormat = z.infer<typeof trackingFormatSchema>;
 
@@ -64,7 +73,21 @@ export const discoverSortSchema = z.enum([
 ]);
 export type DiscoverSort = z.infer<typeof discoverSortSchema>;
 
-export const catalogFreshnessSchema = z.enum(['fresh', 'stale', 'live']);
+export const catalogFreshnessSourceSchema = z.enum([
+  'prototype',
+  'cache',
+  'index',
+  'live',
+]);
+export type CatalogFreshnessSource = z.infer<typeof catalogFreshnessSourceSchema>;
+
+export const catalogFreshnessSchema = z.object({
+  source: catalogFreshnessSourceSchema,
+  fetchedAt: z.string(),
+  expiresAt: z.string().nullable(),
+  stale: z.boolean(),
+  noStore: z.boolean(),
+});
 export type CatalogFreshness = z.infer<typeof catalogFreshnessSchema>;
 
 export const externalIdRefSchema = z.object({
@@ -145,6 +168,8 @@ export const canonicalMediaItemSchema = z.object({
   externalIds: z.array(externalIdRefSchema),
   provider: catalogProviderIdSchema,
   providerExternalId: z.string().min(1),
+  isPrototype: z.boolean().default(false),
+  isManual: z.boolean().default(false),
   policyVersion: z.number().int().nonnegative(),
   expiresAt: z.string().nullable(),
   attribution: z.string().nullable(),

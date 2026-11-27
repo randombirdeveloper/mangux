@@ -13,10 +13,12 @@ jest.mock('react-native', () => ({
 
 import { AppState } from 'react-native';
 import { setObservabilitySink, type ObservabilitySink } from '@/lib/observability';
+import { createAppQueryClient } from '@/lib/query';
 import { MemorySqliteDriver, isValidUuid } from '@/lib/storage';
 import { createManguxSupabaseClient } from '@/lib/supabase';
 import { createAppError, type AppError, type UnitProgressRecord, type UserMediaEntry } from '@/types';
 import { executeGuestMerge, type GuestMergeCommitPayload } from './guest-merge';
+import { flushOutbox } from './outbox';
 import { SqliteLibraryRepository } from './sqlite-library-repository';
 import {
   SupabaseGuestMergeAdapter,
@@ -30,13 +32,17 @@ import {
   toSupabaseUuid,
   type LibraryPullAdapter,
   type SupabaseLibraryPullClient,
+  type SupabasePullQuery,
 } from './supabase-library-pull';
 import {
   SupabaseOutboxSyncAdapter,
   createDefaultOutboxSyncAdapter,
+  type SupabaseOutboxQuery,
   type SupabaseOutboxRpcClient,
 } from './supabase-outbox-adapter';
 import { LibrarySyncOrchestrator, computeSyncBackoffMs } from './sync-orchestrator';
+import { useSyncStore } from './sync-store';
+import { resolveEffectiveMergeBatchId } from './use-guest-merge';
 import {
   GUEST_SCOPE_ID,
   createUserScopeId,
@@ -96,11 +102,16 @@ function makeOutboxItem(overrides: Partial<OutboxItem> = {}): OutboxItem {
 interface MockSupabaseHandlers {
   readonly rpc?: (
     fnName: string,
-    args: Record<string, unknown>,
+    args?: Record<string, unknown>,
   ) => Promise<{ data: unknown; error: unknown }>;
   readonly fromSelect?: (
     table: string,
     filters: Readonly<Record<string, unknown>>,
+    meta: {
+      readonly columns: string;
+      readonly range: readonly [number, number] | null;
+      readonly order: { readonly column: string; readonly ascending: boolean } | null;
+    },
   ) => Promise<{ data: unknown; error: unknown }>;
 }
 
@@ -108,18 +119,52 @@ function createMockSupabaseClient(
   handlers: MockSupabaseHandlers,
 ): SupabaseOutboxRpcClient & SupabaseGuestMergeRpcClient & SupabaseLibraryPullClient {
   return {
-    rpc: (fnName: string, args: Record<string, unknown>) => {
-      if (handlers.rpc === undefined) {
-        return Promise.resolve({ data: null, error: null });
-      }
-      return handlers.rpc(fnName, args);
+    rpc: (fnName: string, args?: Record<string, unknown>) => {
+      const execute = (): Promise<{ data: unknown; error: unknown }> => {
+        if (handlers.rpc === undefined) {
+          if (fnName === 'get_account_sync_snapshot_meta') {
+            return Promise.resolve({
+              data: {
+                isDeleted: false,
+                serverEpoch: 1000,
+                maxRevision: 1,
+                entryCount: 0,
+                unitProgressCount: 0,
+              },
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        }
+        return handlers.rpc(fnName, args ?? {});
+      };
+
+      const rpcBuilder: SupabaseOutboxQuery & SupabasePullQuery = {
+        abortSignal: (_signal: AbortSignal) => execute(),
+        then: (onfulfilled, onrejected) => execute().then(onfulfilled, onrejected),
+      };
+      return rpcBuilder;
     },
     from: (table: string) => ({
-      select: (_columns?: string) => {
+      select: (columns: string) => {
         const filters: Record<string, unknown> = {};
+        let rangeBounds: readonly [number, number] | null = null;
+        let orderSpec: { readonly column: string; readonly ascending: boolean } | null = null;
+
+        const execute = (): Promise<{ data: unknown; error: unknown }> =>
+          handlers.fromSelect !== undefined
+            ? handlers.fromSelect(table, filters, {
+                columns,
+                range: rangeBounds,
+                order: orderSpec,
+              })
+            : Promise.resolve({ data: [], error: null });
+
         const builder: {
           eq: (col: string, val: unknown) => typeof builder;
-          abortSignal: (_signal: AbortSignal) => typeof builder;
+          order: (col: string, opts?: { readonly ascending?: boolean }) => typeof builder;
+          range: (from: number, to: number) => typeof builder;
+          abortSignal: (_signal: AbortSignal) => Promise<{ data: unknown; error: unknown }>;
           then: <TResult1 = { data: unknown; error: unknown }, TResult2 = never>(
             onfulfilled?:
               | ((value: { data: unknown; error: unknown }) => TResult1 | PromiseLike<TResult1>)
@@ -131,14 +176,16 @@ function createMockSupabaseClient(
             filters[col] = val;
             return builder;
           },
-          abortSignal: (_signal: AbortSignal) => builder,
-          then: (onfulfilled, onrejected) => {
-            const resultPromise =
-              handlers.fromSelect !== undefined
-                ? handlers.fromSelect(table, filters)
-                : Promise.resolve({ data: [], error: null });
-            return resultPromise.then(onfulfilled, onrejected);
+          order: (col: string, opts?: { readonly ascending?: boolean }) => {
+            orderSpec = { column: col, ascending: opts?.ascending ?? true };
+            return builder;
           },
+          range: (from: number, to: number) => {
+            rangeBounds = [from, to];
+            return builder;
+          },
+          abortSignal: (_signal: AbortSignal) => execute(),
+          then: (onfulfilled, onrejected) => execute().then(onfulfilled, onrejected),
         };
         return builder;
       },
@@ -179,7 +226,7 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
     const captured: { rpcArgs: Record<string, unknown> | null } = { rpcArgs: null };
     const appliedClient = createMockSupabaseClient({
       rpc: async (_fn, args) => {
-        captured.rpcArgs = args;
+        captured.rpcArgs = args ?? null;
         return {
           data: {
             status: 'applied',
@@ -396,7 +443,7 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
     const conflictAdapter = new SupabaseGuestMergeAdapter(
       createMockSupabaseClient({
         rpc: async (_fn, args) => {
-          sent.payload = args;
+          sent.payload = args ?? null;
           return {
             data: {
               batchId: toSupabaseUuid('batch-conflict'),
@@ -512,6 +559,9 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
 
     const pullClient = createMockSupabaseClient({
       fromSelect: async (table) => {
+        if (table === 'media') {
+          return { data: [], error: null };
+        }
         if (table === 'user_media') {
           return {
             data: [
@@ -669,12 +719,16 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
         },
       },
       pullAdapter: {
-        pullSnapshot: async (_scopeId, signal) => {
+        pullSnapshot: async (s, signal) => {
           if (signal?.aborted === true) {
             abortedSignals.push(true);
             return { status: 'aborted' };
           }
-          return { status: 'ok', entries: [], unitProgress: [] };
+          return {
+            status: 'ok',
+            entries: await repo.listEntries(s),
+            unitProgress: await repo.listUnitProgress(s),
+          };
         },
       },
       isOnline: () => true,
@@ -707,12 +761,16 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
           }),
       },
       pullAdapter: {
-        pullSnapshot: async (_scopeId, signal) => {
+        pullSnapshot: async (s, signal) => {
           if (signal?.aborted === true) {
             abortObserved = true;
             return { status: 'aborted' };
           }
-          return { status: 'ok', entries: [], unitProgress: [] };
+          return {
+            status: 'ok',
+            entries: await repo.listEntries(s),
+            unitProgress: await repo.listUnitProgress(s),
+          };
         },
       },
       isOnline: () => true,
@@ -755,7 +813,11 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
         },
       },
       pullAdapter: {
-        pullSnapshot: async () => ({ status: 'ok', entries: [], unitProgress: [] }),
+        pullSnapshot: async (s) => ({
+          status: 'ok',
+          entries: await repo.listEntries(s),
+          unitProgress: await repo.listUnitProgress(s),
+        }),
       },
       isOnline: () => online,
       jitterRatio: 0,
@@ -838,7 +900,11 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
         }),
       },
       pullAdapter: {
-        pullSnapshot: async () => ({ status: 'ok', entries: [], unitProgress: [] }),
+        pullSnapshot: async (s) => ({
+          status: 'ok',
+          entries: await repo.listEntries(s),
+          unitProgress: await repo.listUnitProgress(s),
+        }),
       },
       onAuthError: (err) => {
         outboxAuthErrors.push(err);
@@ -855,6 +921,755 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
     expect(abortedSignals).toEqual([]);
     expect(typeof AppState.addEventListener).toBe('function');
     jest.useRealTimers();
+  });
+
+  it('paginates >1,050 rows with explicit columns, retries mid-pull revision changes, and reconciles remote deletions while protecting pending/conflict media', async () => {
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+    const scopeId = createUserScopeId('user-paginated');
+
+    const totalRemote = 1051;
+    const allRemoteMedia = Array.from({ length: totalRemote }, (_, idx) => ({
+      id: `um-${String(idx).padStart(4, '0')}`,
+      media_id: `media-${String(idx).padStart(4, '0')}`,
+      media_kind: 'anime',
+      tracking_format: 'episode',
+      status: 'inProgress',
+      score: 80,
+      is_favorite: false,
+      private_note: null,
+      show_in_showcase: false,
+      active_run_id: 'run-1',
+      run_count: 1,
+      chapter_progress_mode: 'units',
+      chapter_counter: 0,
+      chapter_last_label: null,
+      volume_count: 0,
+      is_manual: idx === 0,
+      snapshot_title: `Title ${idx}`,
+      snapshot_poster_url: null,
+      revision: 2,
+      updated_at: '2026-03-01T02:00:00.000Z',
+    }));
+    const allRemoteUnits = Array.from({ length: totalRemote }, (_, idx) => ({
+      id: `up-${String(idx).padStart(4, '0')}`,
+      media_id: `media-${String(idx).padStart(4, '0')}`,
+      unit_id: 'ep-1',
+      run_id: 'run-1',
+      unit_type: 'episode',
+      runtime_minutes: 24,
+      runtime_is_estimate: false,
+      completed_at: '2026-03-01T02:00:00.000Z',
+      undone_at: null,
+      last_action_id: `act-${idx}`,
+    }));
+    const allRemoteManuals = [
+      {
+        id: 'media-0000',
+        kind: 'anime',
+        tracking_format: 'episode',
+        original_title: 'Title 0',
+        total_units: 12,
+        runtime_minutes: 24,
+        release_status: 'ongoing',
+        created_at: '2026-03-01T01:00:00.000Z',
+        updated_at: '2026-03-01T02:00:00.000Z',
+      },
+    ];
+
+    const observedColumns: string[] = [];
+    const observedRanges: Array<readonly [number, number] | null> = [];
+    let metaCalls = 0;
+
+    const paginatedClient = createMockSupabaseClient({
+      rpc: async (fnName) => {
+        if (fnName === 'get_account_sync_snapshot_meta') {
+          metaCalls += 1;
+          const rev = metaCalls === 1 ? 10 : 11;
+          return {
+            data: {
+              isDeleted: false,
+              serverEpoch: 1000,
+              maxRevision: rev,
+              entryCount: totalRemote,
+              unitProgressCount: totalRemote,
+            },
+            error: null,
+          };
+        }
+        return { data: null, error: null };
+      },
+      fromSelect: async (table, _filters, meta) => {
+        observedColumns.push(meta.columns);
+        if (table === 'user_media') {
+          observedRanges.push(meta.range);
+          expect(meta.order).toEqual({ column: 'id', ascending: true });
+          const [from, to] = meta.range ?? [0, 499];
+          return { data: allRemoteMedia.slice(from, to + 1), error: null };
+        }
+        if (table === 'user_unit_progress') {
+          const [from, to] = meta.range ?? [0, 499];
+          return { data: allRemoteUnits.slice(from, to + 1), error: null };
+        }
+        const [from, to] = meta.range ?? [0, 499];
+        return { data: allRemoteManuals.slice(from, to + 1), error: null };
+      },
+    });
+
+    const pullAdapter = new SupabaseLibraryPullAdapter(paginatedClient, { pageSize: 500 });
+    const pullRes = await pullAccountSnapshot(repo, scopeId, pullAdapter);
+    expect(pullRes.status).toBe('applied');
+    if (pullRes.status === 'applied') {
+      expect(pullRes.appliedEntryCount).toBe(1051);
+      expect(pullRes.appliedUnitCount).toBe(1051);
+    }
+    expect(metaCalls).toBe(4);
+    expect(observedColumns.every((col) => col !== '*')).toBe(true);
+    expect(observedRanges).toEqual([
+      [0, 499],
+      [500, 999],
+      [1000, 1499],
+      [0, 499],
+      [500, 999],
+      [1000, 1499],
+    ]);
+    expect(await repo.listManualMedia(scopeId)).toHaveLength(1);
+
+    let unstableMetaCalls = 0;
+    const unstableAdapter = new SupabaseLibraryPullAdapter(
+      createMockSupabaseClient({
+        rpc: async () => {
+          unstableMetaCalls += 1;
+          return {
+            data: {
+              isDeleted: false,
+              serverEpoch: 1000,
+              maxRevision: unstableMetaCalls,
+              entryCount: 0,
+              unitProgressCount: 0,
+            },
+            error: null,
+          };
+        },
+      }),
+      { maxConsistencyAttempts: 3 },
+    );
+    const unstableRes = await unstableAdapter.pullSnapshot(scopeId);
+    expect(unstableRes.status).toBe('error');
+    expect(unstableMetaCalls).toBe(6);
+
+    const reconcileRepo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await reconcileRepo.initialize();
+    const recScope = createUserScopeId('user-reconcile');
+
+    await reconcileRepo.addOrGetEntry({
+      scopeId: recScope,
+      media: makeMediaSnapshot({ mediaId: 'synced-deleted', title: 'Synced Deleted' }),
+      actionId: 'add-sd',
+    });
+    await reconcileRepo.markOutboxSynced(recScope, 'add-sd', 1);
+
+    await reconcileRepo.addOrGetEntry({
+      scopeId: recScope,
+      media: makeMediaSnapshot({ mediaId: 'pending-local', title: 'Pending Local' }),
+      actionId: 'add-pl',
+    });
+
+    await reconcileRepo.addOrGetEntry({
+      scopeId: recScope,
+      media: makeMediaSnapshot({ mediaId: 'conflict-local', title: 'Conflict Local' }),
+      actionId: 'add-cl',
+    });
+    const conflictBase = await reconcileRepo.getEntry(recScope, 'conflict-local');
+    if (conflictBase !== null) {
+      await reconcileRepo.markEntryConflict(recScope, 'conflict-local', 'add-cl', {
+        mediaId: 'conflict-local',
+        serverRevision: 2,
+        serverEntry: { ...conflictBase, score: 50, revision: 2, syncState: 'synced' },
+        serverUnits: [],
+        conflicts: [],
+        detectedAt: '2026-03-01T00:00:00.000Z',
+      });
+    }
+
+    const emptyRemotePullAdapter = new SupabaseLibraryPullAdapter(
+      createMockSupabaseClient({
+        fromSelect: async () => ({ data: [], error: null }),
+      }),
+    );
+    const recPull = await pullAccountSnapshot(reconcileRepo, recScope, emptyRemotePullAdapter);
+    expect(recPull.status).toBe('applied');
+    expect(await reconcileRepo.getEntry(recScope, 'synced-deleted')).toBeNull();
+    expect(await reconcileRepo.getEntry(recScope, 'pending-local')).not.toBeNull();
+    expect(await reconcileRepo.getEntry(recScope, 'conflict-local')).not.toBeNull();
+  });
+
+  it('wipes local scope, clears Query cache, resets sync store, and invokes onAccountDeleted when second device detects deletion', async () => {
+    useSyncStore.getState().resetSyncStore();
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+
+    const scopeId = createUserScopeId('deleted-user');
+    await repo.addOrGetEntry({
+      scopeId,
+      media: makeMediaSnapshot({ mediaId: 'media-del-1' }),
+    });
+
+    const queryClient = createAppQueryClient();
+    queryClient.setQueryData(['library', scopeId], ['cached-entry']);
+
+    const deletedAdapter = new SupabaseLibraryPullAdapter(
+      createMockSupabaseClient({
+        rpc: async () => ({
+          data: {
+            isDeleted: true,
+            serverEpoch: 1000,
+            maxRevision: 1,
+            entryCount: 0,
+            unitProgressCount: 0,
+          },
+          error: null,
+        }),
+      }),
+    );
+
+    const onAccountDeleted = jest.fn();
+    const orchestrator = new LibrarySyncOrchestrator({
+      repository: repo,
+      outboxAdapter: null,
+      pullAdapter: deletedAdapter,
+      queryClient,
+      onAccountDeleted,
+      isOnline: () => true,
+    });
+
+    orchestrator.setScope(scopeId, true);
+    const res = await orchestrator.triggerFullSync();
+    expect(res).toEqual({ status: 'accountDeleted', kind: 'accountDeleted', scopeId });
+    expect(await repo.listEntries(scopeId)).toHaveLength(0);
+    expect(queryClient.getQueryData(['library', scopeId])).toBeUndefined();
+    expect(onAccountDeleted).toHaveBeenCalledWith(scopeId);
+    orchestrator.stop();
+    queryClient.clear();
+  });
+
+  it('sends per-entry resolutions and manualMedia in SupabaseGuestMergeAdapter and passes AbortSignal in outbox pushAction', async () => {
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+    const accountScope = createUserScopeId('user-merge-hardened');
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'conflict-m', title: 'Conflict Entry' }),
+    });
+    await repo.setScore({ scopeId: GUEST_SCOPE_ID, mediaId: 'conflict-m', uiScore: 6 });
+
+    const manualCreated = await repo.createManualMedia({
+      scopeId: GUEST_SCOPE_ID,
+      input: { kind: 'manga', title: 'Guest Manual Manga', totalUnits: 25 },
+    });
+
+    await repo.addOrGetEntry({
+      scopeId: accountScope,
+      media: makeMediaSnapshot({ mediaId: 'conflict-m', title: 'Conflict Entry' }),
+    });
+    await repo.setScore({ scopeId: accountScope, mediaId: 'conflict-m', uiScore: 9 });
+
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+    const mergeAdapter = new SupabaseGuestMergeAdapter(
+      createMockSupabaseClient({
+        rpc: async (_fn, args) => {
+          if (args !== undefined) {
+            capturedPayloads.push(args);
+          }
+          return {
+            data: {
+              batchId: toSupabaseUuid('batch-manual-res'),
+              mergedCount: 2,
+              conflictCount: 0,
+              conflicts: [],
+              idempotentReplay: false,
+            },
+            error: null,
+          };
+        },
+      }),
+    );
+
+    const mergeResult = await executeGuestMerge(
+      repo,
+      accountScope,
+      'batch-manual-res',
+      {
+        conflictChoices: { 'conflict-m': 'keepAccount' },
+        includeManualMediaIds: [manualCreated.entry.mediaId],
+      },
+      mergeAdapter,
+    );
+    expect(mergeResult.status).toBe('committed');
+    expect(capturedPayloads).toHaveLength(1);
+
+    const rpcPayload = capturedPayloads[0]?.p_payload;
+    expect(rpcPayload).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({
+          mediaId: toSupabaseUuid('conflict-m'),
+          resolution: 'keep_account',
+        }),
+        expect.objectContaining({
+          mediaId: toSupabaseUuid(manualCreated.entry.mediaId),
+          resolution: 'keep_guest',
+        }),
+      ]),
+      manualMedia: [
+        expect.objectContaining({
+          id: toSupabaseUuid(manualCreated.manualMedia.id),
+          title: 'Guest Manual Manga',
+          totalUnits: 25,
+        }),
+      ],
+    });
+
+    const controller = new AbortController();
+    let seenAbortSignal = false;
+    const outboxAbortAdapter = new SupabaseOutboxSyncAdapter({
+      rpc: () => {
+        const fallbackPromise = Promise.resolve({ data: null, error: null });
+        return {
+          abortSignal: async (sig: AbortSignal) => {
+            seenAbortSignal = sig === controller.signal;
+            return {
+              data: { status: 'applied', idempotentReplay: false, revision: 2 },
+              error: null,
+            };
+          },
+          then: <TResult1 = { data: unknown; error: unknown }, TResult2 = never>(
+            onfulfilled?:
+              | ((value: { data: unknown; error: unknown }) => TResult1 | PromiseLike<TResult1>)
+              | null,
+            onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+          ) => fallbackPromise.then(onfulfilled, onrejected),
+        };
+      },
+      from: () => ({
+        select: () => ({
+          eq: () => Promise.resolve({ data: [], error: null }),
+        }),
+      }),
+    });
+
+    await repo.addOrGetEntry({
+      scopeId: accountScope,
+      media: makeMediaSnapshot({ mediaId: 'sig-item' }),
+      actionId: 'act-sig',
+    });
+    const flushRes = await flushOutbox(repo, accountScope, outboxAbortAdapter, {
+      signal: controller.signal,
+    });
+    expect(flushRes.stoppedReason).toBe('completed');
+    expect(seenAbortSignal).toBe(true);
+
+    const firstAttempt = resolveEffectiveMergeBatchId(null, 'batch-1', {
+      conflictChoices: { 'conflict-m': 'keepAccount' },
+      includeManualMediaIds: ['m-1'],
+    });
+    expect(firstAttempt.batchId).toBe('batch-1');
+    expect(firstAttempt.rotated).toBe(false);
+
+    const sameResRetry = resolveEffectiveMergeBatchId(
+      { batchId: 'batch-1', signature: firstAttempt.signature, failed: true },
+      'batch-1',
+      {
+        conflictChoices: { 'conflict-m': 'keepAccount' },
+        includeManualMediaIds: ['m-1'],
+      },
+    );
+    expect(sameResRetry.batchId).toBe('batch-1');
+    expect(sameResRetry.rotated).toBe(false);
+
+    const changedResRetry = resolveEffectiveMergeBatchId(
+      { batchId: 'batch-1', signature: firstAttempt.signature, failed: true },
+      'batch-1',
+      {
+        conflictChoices: { 'conflict-m': 'keepGuest' },
+        includeManualMediaIds: ['m-1'],
+      },
+    );
+    expect(changedResRetry.rotated).toBe(true);
+    expect(changedResRetry.batchId).not.toBe('batch-1');
+    expect(isValidUuid(changedResRetry.batchId)).toBe(true);
+  });
+
+  it('syncs set_episode_progress, set_chapter_units, resolve_conflict episode fields, pull episodeProgress, and guest merge episode fields', async () => {
+    const capturedCalls: Array<Record<string, unknown>> = [];
+    const pushClient = createMockSupabaseClient({
+      rpc: async (_fn, args) => {
+        if (args !== undefined) {
+          capturedCalls.push(args);
+        }
+        return {
+          data: {
+            status: 'applied',
+            idempotentReplay: false,
+            revision: capturedCalls.length + 1,
+            mediaId: toSupabaseUuid('media-ep-1'),
+            eventType: 'set_episode_progress',
+          },
+          error: null,
+        };
+      },
+    });
+
+    const outboxAdapter = new SupabaseOutboxSyncAdapter(pushClient);
+
+    const forwardEpRes = await outboxAdapter.pushAction(
+      makeOutboxItem({
+        actionId: 'act-ep-fwd',
+        mediaId: 'media-ep-1',
+        eventType: 'set_episode_progress',
+        payloadJson: JSON.stringify({
+          runId: 'run-1',
+          previousEpisodeProgress: null,
+          nextEpisodeProgress: { seasonNumber: 2, episodeNumber: 5 },
+          completedUnits: ['s2e4', 's2e5'],
+          undoneUnitIds: [],
+          completedUnitPayloads: [
+            {
+              unitId: 's2e4',
+              unitType: 'episode',
+              runtimeMinutes: 24,
+              runtimeIsEstimate: false,
+            },
+            {
+              unitId: 's2e5',
+              unitType: 'episode',
+              runtimeMinutes: 24,
+              runtimeIsEstimate: false,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(forwardEpRes.status).toBe('accepted');
+    expect(capturedCalls[0]?.p_action).toMatchObject({
+      eventType: 'set_episode_progress',
+      runId: toSupabaseUuid('run-1'),
+      episodeSeasonNumber: 2,
+      episodeNumber: 5,
+      nextEpisodeProgress: { seasonNumber: 2, episodeNumber: 5 },
+      undoneUnitIds: [],
+      completedUnitPayloads: [
+        {
+          unitId: 's2e4',
+          unitType: 'episode',
+          runtimeMinutes: 24,
+          runtimeIsEstimate: false,
+        },
+        {
+          unitId: 's2e5',
+          unitType: 'episode',
+          runtimeMinutes: 24,
+          runtimeIsEstimate: false,
+        },
+      ],
+    });
+
+    const undoEpRes = await outboxAdapter.pushAction(
+      makeOutboxItem({
+        actionId: 'act-ep-undo',
+        mediaId: 'media-ep-1',
+        eventType: 'set_episode_progress',
+        payloadJson: JSON.stringify({
+          undoneActionId: 'act-ep-fwd',
+          runId: 'run-1',
+          previousEpisodeProgress: { seasonNumber: 2, episodeNumber: 5 },
+          nextEpisodeProgress: { seasonNumber: 2, episodeNumber: 3 },
+          completedUnits: ['s2e3'],
+          undoneUnitIds: ['s2e4', 's2e5'],
+        }),
+      }),
+    );
+    expect(undoEpRes.status).toBe('accepted');
+    expect(capturedCalls[1]?.p_action).toMatchObject({
+      eventType: 'set_episode_progress',
+      episodeSeasonNumber: 2,
+      episodeNumber: 3,
+      undoneUnitIds: ['s2e4', 's2e5'],
+      completedUnitPayloads: [
+        {
+          unitId: 's2e3',
+          unitType: 'episode',
+          runtimeMinutes: null,
+          runtimeIsEstimate: false,
+        },
+      ],
+    });
+
+    const chapterRangeRes = await outboxAdapter.pushAction(
+      makeOutboxItem({
+        actionId: 'act-ch-range',
+        mediaId: 'media-ch-1',
+        eventType: 'set_chapter_units',
+        payloadJson: JSON.stringify({
+          runId: 'run-ch-1',
+          previousChapterProgress: { mode: 'units', completedUnitIds: ['ch-1'], volumeCount: 1 },
+          nextChapterProgress: {
+            mode: 'units',
+            completedUnitIds: ['ch-1', 'ch-2', 'ch-3'],
+            volumeCount: 2,
+          },
+          completedUnits: ['ch-2', 'ch-3'],
+          undoneUnitIds: [],
+        }),
+      }),
+    );
+    expect(chapterRangeRes.status).toBe('accepted');
+    expect(capturedCalls[2]?.p_action).toMatchObject({
+      eventType: 'set_chapter_units',
+      runId: toSupabaseUuid('run-ch-1'),
+      volumeCount: 2,
+      completedUnits: ['ch-2', 'ch-3'],
+      undoneUnitIds: [],
+    });
+
+    const resolveConflictRes = await outboxAdapter.pushAction(
+      makeOutboxItem({
+        actionId: 'act-resolve-ep',
+        mediaId: 'media-ep-1',
+        eventType: 'resolve_conflict',
+        payloadJson: JSON.stringify({
+          resolution: 'keepLocal',
+          status: 'inProgress',
+          score: 85,
+          privateNote: null,
+          isFavorite: false,
+          showInShowcase: false,
+          chapterProgress: { mode: 'units', completedUnitIds: [], volumeCount: 0 },
+          episodeProgress: { seasonNumber: 3, episodeNumber: 7 },
+          activeRunId: 'run-1',
+          runCount: 1,
+        }),
+      }),
+    );
+    expect(resolveConflictRes.status).toBe('accepted');
+    expect(capturedCalls[3]?.p_action).toMatchObject({
+      eventType: 'resolve_conflict',
+      episodeSeasonNumber: 3,
+      episodeNumber: 7,
+    });
+
+    const epConflictClient = createMockSupabaseClient({
+      rpc: async () => ({
+        data: {
+          status: 'conflict',
+          idempotentReplay: false,
+          field: 'set_episode_progress',
+          serverRevision: 6,
+          authoritativeState: {
+            mediaId: toSupabaseUuid('media-ep-1'),
+            status: 'inProgress',
+            score: null,
+            isFavorite: false,
+            privateNote: null,
+            showInShowcase: false,
+            activeRunId: '550e8400-e29b-41d4-a716-446655440020',
+            runCount: 1,
+            chapterProgressMode: 'units',
+            chapterCounter: 0,
+            chapterLastLabel: null,
+            volumeCount: 0,
+            episodeSeasonNumber: 2,
+            episodeNumber: '8.5000',
+            revision: 6,
+            updatedAt: '2026-03-01T01:00:00.000Z',
+          },
+        },
+        error: null,
+      }),
+      fromSelect: async () => ({ data: [], error: null }),
+    });
+    const epConflictRes = await new SupabaseOutboxSyncAdapter(epConflictClient).pushAction(
+      makeOutboxItem({
+        actionId: 'act-ep-conflict',
+        mediaId: 'media-ep-1',
+        eventType: 'set_episode_progress',
+        payloadJson: JSON.stringify({
+          runId: 'run-1',
+          previousEpisodeProgress: null,
+          nextEpisodeProgress: { seasonNumber: 2, episodeNumber: 9 },
+          completedUnits: [],
+          undoneUnitIds: [],
+          completedUnitPayloads: [],
+        }),
+      }),
+    );
+    expect(epConflictRes.status).toBe('conflict');
+    if (epConflictRes.status === 'conflict') {
+      expect(epConflictRes.serverEntry.episodeProgress).toEqual({
+        seasonNumber: 2,
+        episodeNumber: 8.5,
+      });
+    }
+
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+    const pullScope = createUserScopeId('user-ep-pull');
+    const observedPullColumns: string[] = [];
+
+    const epPullClient = createMockSupabaseClient({
+      fromSelect: async (table, _filters, meta) => {
+        observedPullColumns.push(meta.columns);
+        if (table === 'user_media') {
+          return {
+            data: [
+              {
+                id: 'um-ep-1',
+                media_id: 'media-ep-pull',
+                media_kind: 'series',
+                tracking_format: 'episode',
+                status: 'inProgress',
+                score: null,
+                is_favorite: false,
+                private_note: null,
+                show_in_showcase: false,
+                active_run_id: 'run-ep-1',
+                run_count: 1,
+                chapter_progress_mode: 'units',
+                chapter_counter: 0,
+                chapter_last_label: null,
+                volume_count: 0,
+                episode_season_number: 2,
+                episode_number: '5.5000',
+                is_manual: false,
+                snapshot_title: 'Pulled Series',
+                snapshot_poster_url: null,
+                revision: 2,
+                updated_at: '2026-03-01T02:00:00.000Z',
+              },
+              {
+                id: 'um-ep-null',
+                media_id: 'media-ep-null',
+                media_kind: 'movie',
+                tracking_format: 'movie',
+                status: 'planned',
+                score: null,
+                is_favorite: false,
+                private_note: null,
+                show_in_showcase: false,
+                active_run_id: 'run-ep-2',
+                run_count: 1,
+                chapter_progress_mode: 'units',
+                chapter_counter: 0,
+                chapter_last_label: null,
+                volume_count: 0,
+                episode_season_number: null,
+                episode_number: null,
+                is_manual: false,
+                snapshot_title: 'Pulled Movie',
+                snapshot_poster_url: null,
+                revision: 1,
+                updated_at: '2026-03-01T02:00:00.000Z',
+              },
+            ],
+            error: null,
+          };
+        }
+        return { data: [], error: null };
+      },
+    });
+
+    const pullRes = await pullAccountSnapshot(
+      repo,
+      pullScope,
+      new SupabaseLibraryPullAdapter(epPullClient),
+    );
+    expect(pullRes.status).toBe('applied');
+    expect(observedPullColumns.some((c) => c.includes('episode_season_number'))).toBe(true);
+    expect(observedPullColumns.some((c) => c.includes('episode_number'))).toBe(true);
+
+    const pulledSeries = await repo.getEntry(pullScope, 'media-ep-pull');
+    expect(pulledSeries?.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 5.5 });
+
+    const pulledMovie = await repo.getEntry(pullScope, 'media-ep-null');
+    expect(pulledMovie?.episodeProgress).toBeNull();
+
+    const mergePayloads: Array<Record<string, unknown>> = [];
+    const mergeAdapter = new SupabaseGuestMergeAdapter(
+      createMockSupabaseClient({
+        rpc: async (_fn, args) => {
+          if (args !== undefined) {
+            mergePayloads.push(args);
+          }
+          return {
+            data: {
+              batchId: toSupabaseUuid('batch-ep'),
+              mergedCount: 2,
+              conflictCount: 0,
+              conflicts: [],
+              idempotentReplay: false,
+            },
+            error: null,
+          };
+        },
+      }),
+    );
+
+    const baseEntry: UserMediaEntry = {
+      id: 'e-1',
+      scopeId: pullScope,
+      mediaId: 'media-ep-pull',
+      mediaKind: 'series',
+      trackingFormat: 'episode',
+      status: 'inProgress',
+      score: null,
+      isFavorite: false,
+      privateNote: null,
+      showInShowcase: false,
+      activeRunId: 'run-ep-1',
+      runCount: 1,
+      chapterProgress: { mode: 'units', completedUnitIds: [], volumeCount: 0 },
+      episodeProgress: { seasonNumber: 3, episodeNumber: 12 },
+      revision: 1,
+      updatedAt: '2026-03-01T02:00:00.000Z',
+      syncState: 'local',
+      isManual: false,
+      snapshotTitle: 'Pulled Series',
+      snapshotPosterUrl: null,
+      snapshotTotalUnits: 24,
+      snapshotReleaseStatus: 'ongoing',
+      snapshotRuntimeMinutes: 45,
+    };
+
+    const mergeRes = await mergeAdapter.commitBatch({
+      accountScopeId: pullScope,
+      batchId: 'batch-ep',
+      entries: [
+        baseEntry,
+        {
+          ...baseEntry,
+          id: 'e-2',
+          mediaId: 'media-ep-null',
+          episodeProgress: null,
+        },
+      ],
+      unitProgress: [],
+      manualMedia: [],
+    });
+    expect(mergeRes.status).toBe('committed');
+    expect(mergePayloads[0]?.p_payload).toMatchObject({
+      entries: [
+        expect.objectContaining({
+          mediaId: toSupabaseUuid('media-ep-pull'),
+          episodeSeasonNumber: 3,
+          episodeNumber: 12,
+        }),
+        expect.objectContaining({
+          mediaId: toSupabaseUuid('media-ep-null'),
+          episodeSeasonNumber: null,
+          episodeNumber: null,
+        }),
+      ],
+    });
   });
 });
 

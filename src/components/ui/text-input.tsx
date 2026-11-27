@@ -1,4 +1,5 @@
-import { useState, type ReactElement } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -14,6 +15,8 @@ import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/theme';
 
+import type { IoniconName } from './brand-mark';
+
 export interface TextInputProps {
   readonly label: string;
   readonly value: string;
@@ -22,8 +25,13 @@ export interface TextInputProps {
   readonly error?: string | null;
   readonly hint?: string;
   readonly secureTextEntry?: boolean;
+  readonly showPasswordToggle?: boolean;
+  readonly hideLabel?: boolean;
+  readonly leftIconName?: IoniconName;
+  readonly rightSlot?: ReactNode;
   readonly multiline?: boolean;
   readonly numberOfLines?: number;
+  readonly maxLength?: number;
   readonly editable?: boolean;
   readonly clearable?: boolean;
   readonly autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
@@ -46,8 +54,13 @@ export function TextInput({
   error = null,
   hint,
   secureTextEntry = false,
+  showPasswordToggle = false,
+  hideLabel = false,
+  leftIconName,
+  rightSlot,
   multiline = false,
   numberOfLines = 1,
+  maxLength,
   editable = true,
   clearable = false,
   autoCapitalize = 'sentences',
@@ -60,28 +73,37 @@ export function TextInput({
   style,
 }: TextInputProps): ReactElement {
   const { t } = useTranslation('common');
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast } = useTheme();
   const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
 
   const hasError = error !== null && error.length > 0;
   const borderColor = hasError
     ? colors.danger
     : focused
-      ? colors.focus
-      : colors.border;
+      ? highContrast
+        ? colors.focus
+        : colors.accentText
+      : highContrast
+        ? colors.border
+        : colors.borderSubtle;
+
+  const isSecure = secureTextEntry && !revealed;
 
   return (
-    <View style={[styles.wrapper, { gap: spacing.xxs }, style]}>
-      <Text
-        style={{
-          color: colors.text,
-          fontSize: typography.bodyStrong.fontSize,
-          lineHeight: typography.bodyStrong.lineHeight,
-          fontWeight: typography.bodyStrong.fontWeight,
-        }}
-      >
-        {label}
-      </Text>
+    <View style={[styles.wrapper, { gap: 6 }, style]}>
+      {!hideLabel ? (
+        <Text
+          style={{
+            color: colors.text,
+            fontSize: typography.label.fontSize,
+            lineHeight: typography.label.lineHeight,
+            fontWeight: '700',
+          }}
+        >
+          {label}
+        </Text>
+      ) : null}
       <View
         style={[
           styles.inputRow,
@@ -89,20 +111,32 @@ export function TextInput({
             backgroundColor: colors.surfaceRaised,
             borderColor,
             borderWidth: focused || highContrast ? 2 : 1,
-            borderRadius: radii.md,
-            minHeight: MIN_TOUCH_TARGET,
-            paddingHorizontal: spacing.sm,
+            borderRadius: 12,
+            minHeight: multiline ? 70 : 47,
+            paddingHorizontal: 12,
+            paddingVertical: multiline ? 10 : 0,
+            alignItems: multiline ? 'flex-start' : 'center',
+            gap: 9,
           },
         ]}
       >
+        {leftIconName !== undefined ? (
+          <Ionicons
+            name={leftIconName}
+            size={20}
+            color={focused ? colors.accentText : colors.muted}
+            style={multiline ? { marginTop: 2 } : undefined}
+          />
+        ) : null}
         <RnTextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={colors.muted}
-          secureTextEntry={secureTextEntry}
+          secureTextEntry={isSecure}
           multiline={multiline}
           numberOfLines={multiline ? numberOfLines : 1}
+          {...(maxLength !== undefined ? { maxLength } : {})}
           editable={editable}
           autoCapitalize={autoCapitalize}
           autoCorrect={autoCorrect}
@@ -120,7 +154,7 @@ export function TextInput({
               fontSize: typography.body.fontSize,
               lineHeight: typography.body.lineHeight,
               paddingVertical: spacing.xs,
-              minHeight: multiline ? MIN_TOUCH_TARGET * 2 : MIN_TOUCH_TARGET,
+              minHeight: multiline ? 54 : MIN_TOUCH_TARGET,
               textAlignVertical: multiline ? 'top' : 'center',
             },
           ]}
@@ -130,27 +164,35 @@ export function TextInput({
             onPress={() => onChangeText('')}
             accessibilityRole="button"
             accessibilityLabel={t('a11y.clearInput')}
-            style={styles.clearButton}
+            style={styles.inlineButton}
           >
-            <Text
-              style={{
-                color: colors.muted,
-                fontSize: typography.bodyStrong.fontSize,
-                fontWeight: typography.bodyStrong.fontWeight,
-              }}
-            >
-              ×
-            </Text>
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
+        {secureTextEntry && showPasswordToggle ? (
+          <Pressable
+            onPress={() => setRevealed((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityLabel={t('a11y.toggleSwitch', { label })}
+            accessibilityState={{ checked: revealed }}
+            style={styles.inlineButton}
+          >
+            <Ionicons
+              name={revealed ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={colors.muted}
+            />
+          </Pressable>
+        ) : null}
+        {rightSlot !== undefined ? <View>{rightSlot}</View> : null}
       </View>
       {hasError ? (
         <Text
           accessibilityRole="alert"
           style={{
             color: colors.danger,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {error}
@@ -159,8 +201,8 @@ export function TextInput({
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
           }}
         >
           {hint}
@@ -176,13 +218,13 @@ const styles = StyleSheet.create({
   },
   inputRow: {
     flexDirection: 'row',
-    alignItems: 'center',
   },
   input: {
     flex: 1,
+    minWidth: 0,
   },
-  clearButton: {
-    minWidth: MIN_TOUCH_TARGET,
+  inlineButton: {
+    minWidth: 36,
     minHeight: MIN_TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',

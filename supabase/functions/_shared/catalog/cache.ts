@@ -1,4 +1,4 @@
-import type { CatalogProviderId } from './types';
+import type { CatalogProviderId } from './types.ts';
 
 export interface CatalogCacheKeyInput {
   readonly provider: CatalogProviderId | 'index';
@@ -63,12 +63,19 @@ export function buildCatalogCacheKey(input: CatalogCacheKeyInput): string {
   ].join('|');
 }
 
+const DEFAULT_MAX_CACHE_ENTRIES = 500;
+
 export class CatalogCacheStore<T> {
   private readonly entries = new Map<string, StoredCacheRecord<T>>();
   private readonly nowProvider: () => number;
+  private readonly maxEntries: number;
 
-  constructor(nowProvider: () => number = () => Date.now()) {
+  constructor(
+    nowProvider: () => number = () => Date.now(),
+    maxEntries: number = DEFAULT_MAX_CACHE_ENTRIES,
+  ) {
     this.nowProvider = nowProvider;
+    this.maxEntries = Math.max(1, maxEntries);
   }
 
   public get(key: string, minPolicyVersion?: number): CacheLookupResult<T> {
@@ -91,6 +98,9 @@ export class CatalogCacheStore<T> {
       return { hit: false, value: null, stale: true, metadata: null };
     }
 
+    this.entries.delete(key);
+    this.entries.set(key, record);
+
     return {
       hit: true,
       value: record.value,
@@ -103,6 +113,16 @@ export class CatalogCacheStore<T> {
     if (options.noStore || options.ttlSeconds <= 0) {
       this.entries.delete(key);
       return false;
+    }
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    }
+    while (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.entries.delete(oldestKey);
     }
     const now = this.nowProvider();
     this.entries.set(key, {

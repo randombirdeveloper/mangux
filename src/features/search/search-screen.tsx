@@ -1,6 +1,7 @@
 import { useCallback, type ReactElement } from 'react';
 import {
   FlatList,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -11,14 +12,16 @@ import { useTranslation } from 'react-i18next';
 import { HeadBar } from '@/components/head-bar';
 import { MediaCard } from '@/components/media-card';
 import {
+  ActionCard,
   Badge,
   Button,
+  Chip,
+  ChipRow,
   EmptyState,
   ErrorBanner,
+  SectionHeader,
   Skeleton,
-  Tabs,
   TextInput,
-  type TabOption,
 } from '@/components/ui';
 import {
   getEnabledDiscoveryCategories,
@@ -27,12 +30,11 @@ import {
   useCatalogRepository,
   type CatalogRepository,
 } from '@/features/catalog';
-import { useLibrary } from '@/features/library';
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
-import type { CatalogMediaItem, UserMediaEntry } from '@/types';
-import { normalizeSearchQuery } from './normalize';
+import type { CatalogMediaItem } from '@/types';
 import { useCatalogSearch, type SearchCategoryFilter } from './use-catalog-search';
+import { useOfflineLibrarySearch } from './use-offline-library-search';
 
 export interface SearchScreenProps {
   readonly scopeId: string;
@@ -64,12 +66,20 @@ export function SearchScreen({
     pageSize: 12,
   });
 
-  const library = useLibrary(scopeId);
+  const offlineLocalMatches = useOfflineLibrarySearch(
+    scopeId,
+    search.status === 'offline',
+    search.normalizedQuery,
+    search.category,
+  );
   const enabledCategories = getEnabledDiscoveryCategories(
     repository.getProviderCapabilities(),
   );
 
-  const categoryOptions: readonly TabOption<SearchCategoryFilter>[] = [
+  const categoryOptions: readonly {
+    readonly value: SearchCategoryFilter;
+    readonly label: string;
+  }[] = [
     { value: 'all', label: t('common:mediaKinds.all') },
     ...enabledCategories.map((category) => ({
       value: category,
@@ -90,16 +100,6 @@ export function SearchScreen({
     search.setCategory('all');
     search.clear();
   }, [search]);
-
-  const offlineLocalMatches: readonly UserMediaEntry[] =
-    search.status === 'offline' && search.normalizedQuery.length > 0
-      ? library.entries.filter((entry) => {
-          if (search.category !== 'all' && entry.mediaKind !== search.category) {
-            return false;
-          }
-          return normalizeSearchQuery(entry.snapshotTitle).includes(search.normalizedQuery);
-        })
-      : [];
 
   const renderResultCard = useCallback(
     ({ item }: ListRenderItemInfo<CatalogMediaItem>) => {
@@ -122,10 +122,16 @@ export function SearchScreen({
     [contentLanguage, onOpenMedia],
   );
 
-  const errorMessage =
+  const errorMessage: string =
     search.error !== null
       ? (() => {
           const descriptor = resolveAppErrorTranslation(search.error);
+          if (descriptor.key === 'catalogUnavailable') {
+            return t('catalog:home.serviceUnavailableBody', {
+              defaultValue:
+                'Live catalog service could not be reached. Your personal list remains available.',
+            });
+          }
           if (descriptor.key === 'rateLimitedWithRetry' && descriptor.seconds !== undefined) {
             return t('errors:rateLimitedWithRetry', { seconds: descriptor.seconds });
           }
@@ -133,22 +139,14 @@ export function SearchScreen({
         })()
       : t('errors:unknown');
 
+  const resultsCount = search.totalEstimate ?? search.items.length;
+
   const resultsHeader = (
-    <View style={{ gap: spacing.sm }}>
+    <View style={styles.resultsHeader}>
       {search.status === 'partial' ? (
-        <View style={{ gap: spacing.xs }}>
-          <View style={[styles.statusHeaderRow, { gap: spacing.xs }]}>
+        <View style={styles.partialBlock}>
+          <View style={styles.statusHeaderRow}>
             <Badge label={t('search:partialTitle')} tone="warning" />
-            <Text
-              style={{
-                color: colors.muted,
-                fontSize: typography.caption.fontSize,
-              }}
-            >
-              {t('search:resultsCount', {
-                count: search.totalEstimate ?? search.items.length,
-              })}
-            </Text>
           </View>
           <ErrorBanner
             tone="warning"
@@ -159,119 +157,156 @@ export function SearchScreen({
         </View>
       ) : null}
 
-      {search.status === 'results' ? (
-        <Text
-          style={{
-            color: colors.muted,
-            fontSize: typography.caption.fontSize,
-            lineHeight: typography.caption.lineHeight,
-          }}
-        >
-          {t('search:resultsCount', {
-            count: search.totalEstimate ?? search.items.length,
-          })}
-        </Text>
-      ) : null}
+      <SectionHeader
+        title={t('search:resultsHeading')}
+        meta={t('search:itemCount', { count: resultsCount })}
+      />
     </View>
   );
 
-  const resultsFooter =
-    search.nextCursor !== null ? (
-      <View style={{ paddingVertical: spacing.md }}>
+  const resultsFooter = (
+    <View style={styles.resultsFooter}>
+      {search.loadMoreError !== null ? (
+        <ErrorBanner
+          tone="danger"
+          message={t('search:loadMoreError', {
+            defaultValue: 'Could not load more results. Please try again.',
+          })}
+          onRetry={() => void search.loadMore()}
+          testID="search-load-more-error"
+        />
+      ) : null}
+      {search.nextCursor !== null ? (
         <Button
           label={t('catalog:discover.loadMore')}
           variant="outline"
           fullWidth
           loading={search.isLoadingMore}
           onPress={() => void search.loadMore()}
+          testID="search-load-more-button"
         />
-      </View>
-    ) : search.canOfferManualAdd ? (
-      <View style={{ paddingVertical: spacing.md }}>
-        <Button
-          label={t('search:manualAddCta')}
-          variant="secondary"
-          fullWidth
+      ) : null}
+      <View style={styles.outsideCatalogSection}>
+        <SectionHeader title={t('search:outsideCatalogTitle')} />
+        <ActionCard
+          iconName="add-circle-outline"
+          title={t('search:manualAddTitle')}
+          description={t('search:manualAddSubtitle')}
           onPress={handleOpenManualAdd}
+          testID="search-results-manual-add-button"
         />
       </View>
-    ) : null;
+    </View>
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
-      <HeadBar title={t('search:title')} />
+      <HeadBar title={t('search:title')} showWordmark />
 
-      <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm }}>
-        <View style={[styles.searchRow, { gap: spacing.xs }]}>
-          <View style={styles.inputContainer}>
-            <TextInput
-              label={t('search:title')}
-              value={search.rawQuery}
-              onChangeText={search.setQuery}
-              placeholder={t('search:placeholder')}
-              accessibilityLabel={t('search:inputA11y')}
-              clearable
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-              onSubmitEditing={() => void search.submit()}
-            />
-          </View>
-          <View style={styles.submitSlot}>
-            <Button
-              label={t('common:actions.submit')}
-              variant="primary"
-              size="sm"
-              onPress={() => void search.submit()}
-            />
-          </View>
-        </View>
+      <View style={[styles.topControls, { paddingHorizontal: spacing.lg }]}>
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: colors.text,
+            fontSize: typography.headline.fontSize,
+            lineHeight: typography.headline.lineHeight,
+            fontWeight: typography.headline.fontWeight,
+            letterSpacing: -1.5,
+          }}
+        >
+          {t('search:title')}
+        </Text>
 
-        <Tabs
-          options={categoryOptions}
-          value={search.category}
-          onChange={search.setCategory}
-          accessibilityLabel={t('catalog:discover.categoryLabel')}
+        <TextInput
+          label={t('search:title')}
+          hideLabel
+          leftIconName="search"
+          value={search.rawQuery}
+          onChangeText={search.setQuery}
+          placeholder={t('search:placeholderShort')}
+          accessibilityLabel={t('search:inputA11y')}
+          clearable
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          onSubmitEditing={() => void search.submit()}
         />
+
+        <ChipRow accessibilityLabel={t('catalog:discover.categoryLabel')}>
+          {categoryOptions.map((option) => (
+            <Chip
+              key={option.value}
+              label={option.label}
+              selected={search.category === option.value}
+              onPress={() => search.setCategory(option.value)}
+            />
+          ))}
+        </ChipRow>
       </View>
 
-      <View style={[styles.body, { paddingHorizontal: spacing.md, paddingTop: spacing.md }]}>
+      <View style={[styles.body, { paddingHorizontal: spacing.lg }]}>
         {search.status === 'idle' ? (
-          <EmptyState
-            title={t('search:title')}
-            description={t('search:minQueryHint')}
-            primaryAction={{
-              label: t('search:manualAddCta'),
-              onPress: handleOpenManualAdd,
-            }}
-          />
+          <ScrollView
+            contentContainerStyle={styles.scrollStateContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <EmptyState
+              iconName="search"
+              title={t('search:title')}
+              description={t('search:minQueryHint')}
+            />
+            <View style={styles.outsideCatalogSection}>
+              <SectionHeader title={t('search:outsideCatalogTitle')} />
+              <ActionCard
+                iconName="add-circle-outline"
+                title={t('search:manualAddTitle')}
+                description={t('search:manualAddSubtitle')}
+                onPress={handleOpenManualAdd}
+                testID="search-idle-manual-add-button"
+              />
+            </View>
+          </ScrollView>
         ) : null}
 
         {search.status === 'loading' ? (
-          <View style={{ gap: spacing.sm }}>
+          <View style={styles.loadingList}>
             {SKELETON_ROWS.map((key) => (
-              <Skeleton key={key} width="100%" height={124} radius={radii.lg} />
+              <Skeleton key={key} width="100%" height={84} radius={radii.md} />
             ))}
           </View>
         ) : null}
 
         {search.status === 'empty' ? (
-          <EmptyState
-            title={t('search:emptyTitle', { query: search.rawQuery.trim() })}
-            description={t('search:emptyDescription')}
-            primaryAction={{
-              label: t('search:manualAddCta'),
-              onPress: handleOpenManualAdd,
-            }}
-            secondaryAction={{
-              label: t('common:actions.clearAll'),
-              onPress: handleClearFilters,
-            }}
-          />
+          <ScrollView
+            contentContainerStyle={styles.scrollStateContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <EmptyState
+              iconName="search-outline"
+              title={t('search:emptyTitle', { query: search.rawQuery.trim() })}
+              description={t('search:emptyDescription')}
+              secondaryAction={{
+                label: t('common:actions.clearAll'),
+                onPress: handleClearFilters,
+              }}
+            />
+            <View style={styles.outsideCatalogSection}>
+              <SectionHeader title={t('search:outsideCatalogTitle')} />
+              <ActionCard
+                iconName="add-circle-outline"
+                title={t('search:manualAddTitle')}
+                description={t('search:manualAddSubtitle')}
+                onPress={handleOpenManualAdd}
+                testID="search-empty-manual-add-button"
+              />
+            </View>
+          </ScrollView>
         ) : null}
 
         {search.status === 'offline' ? (
-          <View style={{ gap: spacing.md, flex: 1 }}>
+          <View style={styles.offlineContainer}>
             <ErrorBanner
               tone="warning"
               title={t('search:offlineTitle')}
@@ -294,13 +329,13 @@ export function SearchScreen({
                     onPress={() => onOpenMedia(item.mediaId)}
                   />
                 )}
-                contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xxl }}
+                contentContainerStyle={{ paddingBottom: spacing.xxl }}
               />
             ) : (
-              <Button
-                label={t('search:manualAddCta')}
-                variant="primary"
-                fullWidth
+              <ActionCard
+                iconName="add-circle-outline"
+                title={t('search:manualAddTitle')}
+                description={t('search:manualAddSubtitle')}
                 onPress={handleOpenManualAdd}
               />
             )}
@@ -308,17 +343,17 @@ export function SearchScreen({
         ) : null}
 
         {search.status === 'error' ? (
-          <View style={{ gap: spacing.md }}>
+          <View style={styles.errorContainer}>
             <ErrorBanner
               tone="danger"
               title={t('search:errorTitle')}
               message={errorMessage}
               onRetry={() => void search.retry()}
             />
-            <Button
-              label={t('search:manualAddCta')}
-              variant="secondary"
-              fullWidth
+            <ActionCard
+              iconName="add-circle-outline"
+              title={t('search:manualAddTitle')}
+              description={t('search:manualAddSubtitle')}
               onPress={handleOpenManualAdd}
             />
           </View>
@@ -348,7 +383,7 @@ export function SearchScreen({
               ) : null
             }
             contentContainerStyle={{
-              gap: spacing.sm,
+              paddingTop: spacing.md,
               paddingBottom: spacing.xxl,
             }}
             keyboardShouldPersistTaps="handled"
@@ -363,22 +398,48 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  inputContainer: {
-    flex: 1,
-  },
-  submitSlot: {
-    paddingBottom: 2,
+  topControls: {
+    paddingTop: 6,
+    gap: 11,
   },
   body: {
     flex: 1,
   },
+  scrollStateContent: {
+    paddingTop: 12,
+    paddingBottom: 32,
+    gap: 16,
+  },
+  loadingList: {
+    paddingTop: 16,
+    gap: 10,
+  },
+  offlineContainer: {
+    paddingTop: 16,
+    gap: 14,
+    flex: 1,
+  },
+  errorContainer: {
+    paddingTop: 16,
+    gap: 14,
+  },
+  resultsHeader: {
+    gap: 10,
+    marginBottom: 4,
+  },
+  partialBlock: {
+    gap: 8,
+  },
   statusHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+  },
+  resultsFooter: {
+    paddingTop: 16,
+    gap: 12,
+  },
+  outsideCatalogSection: {
+    gap: 11,
+    marginTop: 4,
   },
 });

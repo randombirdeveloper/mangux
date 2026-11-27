@@ -1,15 +1,24 @@
-import type { ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState, type ReactElement } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { Badge, Switch } from '@/components/ui';
+import {
+  Badge,
+  Checkbox,
+  Chip,
+  ChipRow,
+  IconButton,
+  SectionHeader,
+  Switch,
+  SymbolBlock,
+  type IoniconName,
+} from '@/components/ui';
 import { formatDurationMinutes } from '@/i18n';
 import { useTheme } from '@/theme';
-import type { MediaUnit, UiLanguage } from '@/types';
-
-const MIN_TOUCH_TARGET = 44;
+import type { MediaSeason, MediaUnit, UiLanguage } from '@/types';
 
 export interface DetailUnitsSectionProps {
+  readonly seasons?: readonly MediaSeason[];
   readonly episodeUnits: readonly MediaUnit[];
   readonly chapterUnits: readonly MediaUnit[];
   readonly activeRunCompletedIds: ReadonlySet<string>;
@@ -18,10 +27,12 @@ export interface DetailUnitsSectionProps {
   readonly canToggleUnits: boolean;
   readonly isMutating: boolean;
   readonly onToggleUnit: (unit: MediaUnit) => void;
+  readonly onMarkUpToUnit?: (unit: MediaUnit) => void;
   readonly uiLanguage: UiLanguage;
 }
 
 export function DetailUnitsSection({
+  seasons = [],
   episodeUnits,
   chapterUnits,
   activeRunCompletedIds,
@@ -30,178 +41,247 @@ export function DetailUnitsSection({
   canToggleUnits,
   isMutating,
   onToggleUnit,
+  onMarkUpToUnit,
   uiLanguage,
 }: DetailUnitsSectionProps): ReactElement | null {
-  const { t } = useTranslation(['catalog']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { t } = useTranslation(['common', 'catalog']);
+  const { colors, typography, highContrast } = useTheme();
+
+  const sortedSeasons = useMemo(
+    () => [...seasons].sort((a, b) => a.seasonNumber - b.seasonNumber),
+    [seasons],
+  );
+
+  const defaultSeasonId = useMemo(() => {
+    if (sortedSeasons.length === 0) {
+      return null;
+    }
+    const nextUncompleted = episodeUnits.find(
+      (unit) => unit.seasonId !== null && !activeRunCompletedIds.has(unit.id),
+    );
+    if (nextUncompleted !== undefined && nextUncompleted.seasonId !== null) {
+      return nextUncompleted.seasonId;
+    }
+    return sortedSeasons[0]?.id ?? null;
+  }, [activeRunCompletedIds, episodeUnits, sortedSeasons]);
+
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
 
   if (episodeUnits.length === 0 && chapterUnits.length === 0) {
     return null;
   }
 
-  const units = episodeUnits.length > 0 ? episodeUnits : chapterUnits;
+  const activeSeasonId =
+    selectedSeasonId !== null && sortedSeasons.some((season) => season.id === selectedSeasonId)
+      ? selectedSeasonId
+      : defaultSeasonId;
+
+  const hasEpisodes = episodeUnits.length > 0;
+  const seasonFilteredUnits =
+    hasEpisodes && sortedSeasons.length > 0 && activeSeasonId !== null
+      ? episodeUnits.filter((unit) => unit.seasonId === activeSeasonId)
+      : [];
+  const units = hasEpisodes
+    ? seasonFilteredUnits.length > 0
+      ? seasonFilteredUnits
+      : episodeUnits
+    : chapterUnits;
+
+  const unitIconName: IoniconName = hasEpisodes ? 'film-outline' : 'book-outline';
 
   return (
-    <View
-      style={[
-        styles.sectionCard,
-        {
-          backgroundColor: colors.surfaceRaised,
-          borderColor: colors.border,
-          borderWidth: highContrast ? 2 : 1,
-          borderRadius: radii.lg,
-          padding: spacing.md,
-          gap: spacing.sm,
-        },
-      ]}
-    >
-      <View style={styles.sectionHeaderRow}>
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: colors.text,
-            fontSize: typography.subtitle.fontSize,
-            lineHeight: typography.subtitle.lineHeight,
-            fontWeight: typography.subtitle.fontWeight,
-            flex: 1,
-          }}
-        >
-          {episodeUnits.length > 0
+    <View style={styles.section}>
+      <SectionHeader
+        title={
+          hasEpisodes
             ? t('catalog:detail.seasonsAndEpisodes')
-            : t('catalog:detail.chapters')}
-        </Text>
-      </View>
-
-      <Switch
-        label={
-          showSpoilers
-            ? t('catalog:detail.hideSpoilers')
-            : t('catalog:detail.showSpoilers')
+            : t('catalog:detail.chapters')
         }
-        value={showSpoilers}
-        onValueChange={onToggleSpoilers}
       />
 
-      {units.map((unit) => {
-        const completed = activeRunCompletedIds.has(unit.id);
-        return (
-          <Pressable
-            key={unit.id}
-            disabled={!canToggleUnits || isMutating}
-            onPress={() => onToggleUnit(unit)}
-            accessibilityRole="checkbox"
-            accessibilityState={{
-              checked: completed,
-              disabled: !canToggleUnits || isMutating,
+      <View style={styles.controlsRow}>
+        <View style={styles.seasonsWrap}>
+          {hasEpisodes && sortedSeasons.length > 0 ? (
+            <ChipRow accessibilityLabel={t('catalog:detail.seasonsAndEpisodes')}>
+              {sortedSeasons.map((season) => {
+                const label =
+                  season.title !== null && season.title.trim().length > 0
+                    ? season.title
+                    : t('common:units.season', { count: season.seasonNumber });
+                return (
+                  <Chip
+                    key={season.id}
+                    label={label}
+                    selected={season.id === activeSeasonId}
+                    onPress={() => setSelectedSeasonId(season.id)}
+                  />
+                );
+              })}
+            </ChipRow>
+          ) : null}
+        </View>
+
+        <View style={styles.spoilerWrap}>
+          <Text
+            style={{
+              color: colors.muted,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
             }}
-            accessibilityLabel={`${unit.numberLabel}${showSpoilers && unit.title !== null ? `: ${unit.title}` : ''}`}
-            style={[
-              styles.unitRow,
-              {
-                minHeight: MIN_TOUCH_TARGET,
-                padding: spacing.sm,
-                borderRadius: radii.md,
-                backgroundColor: completed ? colors.surfaceOverlay : colors.surface,
-                borderColor: completed ? colors.accent : colors.border,
-                borderWidth: highContrast ? 2 : 1,
-                gap: spacing.xs,
-              },
-            ]}
           >
-            <View style={{ flex: 1, gap: 2 }}>
-              <View style={[styles.badgeRow, { gap: spacing.xs }]}>
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.bodyStrong.fontSize,
-                    fontWeight: typography.bodyStrong.fontWeight,
-                  }}
-                >
-                  {unit.numberLabel}
-                </Text>
-                {unit.isSpecial ? (
-                  <Badge label={t('catalog:detail.specialUnit')} tone="warning" />
-                ) : null}
-                {!unit.isReleased ? (
-                  <Badge label={t('catalog:detail.unreleasedUnit')} tone="neutral" />
-                ) : null}
-                {unit.runtimeMinutes !== null ? (
-                  <Text
-                    style={{
-                      color: colors.muted,
-                      fontSize: typography.caption.fontSize,
-                    }}
-                  >
-                    {formatDurationMinutes(unit.runtimeMinutes, uiLanguage)}
-                  </Text>
-                ) : null}
-              </View>
-              {showSpoilers && unit.title !== null ? (
-                <Text
-                  style={{
-                    color: colors.text,
-                    fontSize: typography.body.fontSize,
-                  }}
-                >
-                  {unit.title}
-                </Text>
-              ) : null}
-              {showSpoilers && unit.overview !== null ? (
-                <Text
-                  style={{
-                    color: colors.muted,
-                    fontSize: typography.caption.fontSize,
-                  }}
-                >
-                  {unit.overview}
-                </Text>
-              ) : null}
-            </View>
+            {t('catalog:detail.spoilerDetails')}
+          </Text>
+          <Switch
+            compact
+            label={t('catalog:detail.spoilerDetails')}
+            value={showSpoilers}
+            onValueChange={onToggleSpoilers}
+          />
+        </View>
+      </View>
+
+      <View style={styles.unitsList}>
+        {units.map((unit) => {
+          const completed = activeRunCompletedIds.has(unit.id);
+          return (
             <View
+              key={unit.id}
               style={[
-                styles.checkCircle,
+                styles.episodeRow,
                 {
-                  borderRadius: radii.pill,
-                  backgroundColor: completed ? colors.accent : 'transparent',
-                  borderColor: completed ? colors.accent : colors.border,
-                  borderWidth: 2,
+                  borderBottomColor: colors.borderSubtle,
+                  borderBottomWidth: highContrast ? 1.5 : 1,
                 },
               ]}
             >
-              {completed ? (
-                <Text style={{ color: colors.onAccent, fontWeight: '700' }}>✓</Text>
+              <SymbolBlock iconName={unitIconName} size="sm" tone="neutral" />
+              <View style={styles.unitMiddle}>
+                <View style={styles.unitLabelRow}>
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                      fontWeight: '700',
+                    }}
+                    numberOfLines={1}
+                  >
+                    {unit.numberLabel}
+                  </Text>
+                  {unit.isSpecial ? (
+                    <Badge label={t('catalog:detail.specialUnit')} tone="warning" />
+                  ) : null}
+                  {!unit.isReleased ? (
+                    <Badge label={t('catalog:detail.unreleasedUnit')} tone="neutral" />
+                  ) : null}
+                </View>
+                {showSpoilers && unit.title !== null ? (
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                    }}
+                    numberOfLines={2}
+                  >
+                    {unit.title}
+                  </Text>
+                ) : null}
+                {showSpoilers && unit.overview !== null ? (
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                    numberOfLines={3}
+                  >
+                    {unit.overview}
+                  </Text>
+                ) : null}
+              </View>
+              {unit.runtimeMinutes !== null ? (
+                <Text
+                  style={{
+                    color: colors.muted,
+                    fontSize: typography.micro.fontSize,
+                    lineHeight: typography.micro.lineHeight,
+                  }}
+                >
+                  {formatDurationMinutes(unit.runtimeMinutes, uiLanguage)}
+                </Text>
               ) : null}
+              {canToggleUnits &&
+              onMarkUpToUnit !== undefined &&
+              !unit.isSpecial &&
+              unit.isReleased ? (
+                <IconButton
+                  iconName="checkmark-done-outline"
+                  variant="flat"
+                  size="sm"
+                  disabled={isMutating}
+                  onPress={() => onMarkUpToUnit(unit)}
+                  accessibilityLabel={t('catalog:detail.markUpToHereA11y', {
+                    unit: unit.numberLabel,
+                  })}
+                  accessibilityHint={t('catalog:detail.markUpToHere')}
+                  testID={`detail-unit-mark-up-to-${unit.id}`}
+                />
+              ) : null}
+              <Checkbox
+                checked={completed}
+                disabled={!canToggleUnits || isMutating}
+                onToggle={() => onToggleUnit(unit)}
+                accessibilityLabel={`${unit.numberLabel}${showSpoilers && unit.title !== null ? `: ${unit.title}` : ''}`}
+              />
             </View>
-          </Pressable>
-        );
-      })}
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionCard: {
+  section: {
     width: '100%',
+    gap: 11,
   },
-  sectionHeaderRow: {
+  controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
-  badgeRow: {
+  seasonsWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  spoilerWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  unitsList: {
+    width: '100%',
+  },
+  episodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 46,
+    paddingVertical: 6,
+    gap: 10,
+  },
+  unitMiddle: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  unitLabelRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-  },
-  unitRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  checkCircle: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
   },
 });

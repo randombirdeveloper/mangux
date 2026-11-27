@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, type ReactElement } from 'react';
+import { useCallback, useRef, type ReactElement } from 'react';
 
 import { useAuthStore } from '@/features/auth';
 import { SearchScreen } from '@/features/search';
@@ -7,6 +7,7 @@ import { SearchScreen } from '@/features/search';
 export default function SearchTabRoute(): ReactElement {
   const router = useRouter();
   const activeScopeId = useAuthStore((state) => state.activeScopeId);
+  const manualNonceCounterRef = useRef(0);
 
   const handleOpenMedia = useCallback(
     (mediaId: string) => {
@@ -20,11 +21,14 @@ export default function SearchTabRoute(): ReactElement {
 
   const handleOpenManualAdd = useCallback(
     (prefillTitle?: string) => {
+      manualNonceCounterRef.current += 1;
+      const manualNonce = `${Date.now()}-${manualNonceCounterRef.current}`;
       const trimmedTitle = prefillTitle?.trim();
       router.push({
         pathname: '/library',
         params: {
           openManualAdd: '1',
+          manualNonce,
           ...(trimmedTitle !== undefined && trimmedTitle.length > 0
             ? { manualTitle: trimmedTitle }
             : {}),

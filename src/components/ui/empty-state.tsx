@@ -3,12 +3,15 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 
 import { useTheme } from '@/theme';
 
+import { SymbolBlock } from './action-card';
+import type { IoniconName } from './brand-mark';
 import { Button } from './button';
 
 export interface EmptyStateProps {
   readonly title: string;
   readonly description?: string;
   readonly icon?: ReactNode;
+  readonly iconName?: IoniconName;
   readonly primaryAction?: {
     readonly label: string;
     readonly onPress: () => void;
@@ -25,37 +28,28 @@ export function EmptyState({
   title,
   description,
   icon,
+  iconName,
   primaryAction,
   secondaryAction,
   testID,
   style,
 }: EmptyStateProps): ReactElement {
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, typography } = useTheme();
 
   return (
-    <View
-      testID={testID}
-      style={[
-        styles.container,
-        {
-          backgroundColor: colors.surfaceRaised,
-          borderColor: colors.border,
-          borderWidth: highContrast ? 2 : 1,
-          borderRadius: radii.lg,
-          padding: spacing.xl,
-          gap: spacing.sm,
-        },
-        style,
-      ]}
-    >
-      {icon !== undefined ? <View>{icon}</View> : null}
+    <View testID={testID} style={[styles.container, style]}>
+      {icon !== undefined ? (
+        <View>{icon}</View>
+      ) : iconName !== undefined ? (
+        <SymbolBlock iconName={iconName} size="lg" tone="accent" />
+      ) : null}
       <Text
         accessibilityRole="header"
         style={{
           color: colors.text,
-          fontSize: typography.subtitle.fontSize,
-          lineHeight: typography.subtitle.lineHeight,
-          fontWeight: typography.subtitle.fontWeight,
+          fontSize: typography.sectionTitle.fontSize,
+          lineHeight: typography.sectionTitle.lineHeight,
+          fontWeight: typography.sectionTitle.fontWeight,
           textAlign: 'center',
         }}
       >
@@ -65,7 +59,7 @@ export function EmptyState({
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.body.fontSize,
+            fontSize: typography.body.fontSize - 1,
             lineHeight: typography.body.lineHeight,
             textAlign: 'center',
           }}
@@ -73,23 +67,22 @@ export function EmptyState({
           {description}
         </Text>
       ) : null}
-      {primaryAction !== undefined || secondaryAction !== undefined ? (
-        <View style={[styles.actions, { gap: spacing.sm, marginTop: spacing.xs }]}>
-          {primaryAction !== undefined ? (
-            <Button
-              label={primaryAction.label}
-              onPress={primaryAction.onPress}
-              variant="primary"
-            />
-          ) : null}
-          {secondaryAction !== undefined ? (
-            <Button
-              label={secondaryAction.label}
-              onPress={secondaryAction.onPress}
-              variant="outline"
-            />
-          ) : null}
+      {primaryAction !== undefined ? (
+        <View style={styles.primaryWrap}>
+          <Button
+            label={primaryAction.label}
+            onPress={primaryAction.onPress}
+            variant="primary"
+          />
         </View>
+      ) : null}
+      {secondaryAction !== undefined ? (
+        <Button
+          label={secondaryAction.label}
+          onPress={secondaryAction.onPress}
+          variant="ghost"
+          size="sm"
+        />
       ) : null}
     </View>
   );
@@ -97,13 +90,14 @@ export function EmptyState({
 
 const styles = StyleSheet.create({
   container: {
+    minHeight: 280,
     alignItems: 'center',
     justifyContent: 'center',
     width: '100%',
+    padding: 16,
+    gap: 10,
   },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
+  primaryWrap: {
+    marginTop: 4,
   },
 });

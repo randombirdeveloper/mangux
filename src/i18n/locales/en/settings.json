@@ -1,5 +1,7 @@
 {
   "title": "Settings",
+  "backLabel": "Profile",
+  "creditsSection": "Sources",
   "sections": {
     "appearance": "Appearance",
     "accessibility": "Accessibility",
@@ -10,6 +12,9 @@
   },
   "appearance": {
     "modeLabel": "Theme mode",
+    "themeRow": "Theme",
+    "surfaceRow": "Surface",
+    "accentRow": "Accent color",
     "modes": {
       "dark": "Dark",
       "light": "Light",
@@ -33,14 +38,17 @@
   },
   "accessibility": {
     "highContrastLabel": "High contrast",
+    "highContrastRow": "High contrast",
     "highContrastHint": "Increases contrast for text, borders, and highlights.",
     "reduceMotionLabel": "Reduce motion",
+    "reduceMotionRow": "Reduce motion",
     "reduceMotionOptions": {
       "system": "Follow system",
       "on": "On",
       "off": "Off"
     },
     "textScaleLabel": "Text size",
+    "textSizeRow": "Text size",
     "textScaleOptions": {
       "default": "Standard",
       "large": "Large",
@@ -49,17 +57,20 @@
   },
   "language": {
     "uiLanguageLabel": "Interface language",
+    "uiRow": "Interface language",
     "uiLanguages": {
       "tr": "Türkçe",
       "en": "English"
     },
     "contentLanguageLabel": "Title language",
+    "titleLanguageRow": "Title language",
     "contentLanguages": {
       "tr": "Turkish",
       "en": "English",
       "original": "Original title"
     },
     "discoveryRegionLabel": "Discovery region",
+    "regionRow": "Discovery region",
     "regions": {
       "TR": "Türkiye (TR)",
       "US": "United States (US)",
@@ -68,17 +79,68 @@
       "GB": "United Kingdom (GB)"
     }
   },
+  "privacy": {
+    "betaTelemetryLabel": "Voluntary beta telemetry",
+    "betaTelemetryHint": "With your consent, shares anonymous usage and technical error signals only. Search queries, titles, emails, and private notes are never sent.",
+    "visibilityTitle": "Profile visibility",
+    "visibilitySubtitle": "Manage public profile settings.",
+    "exportSubtitle": "Download your tracking records as a file.",
+    "deleteSubtitle": "Manage your account and personal records."
+  },
+  "accountDataSheet": {
+    "title": "Account data",
+    "jsonBadge": "JSON",
+    "startExport": "Start export",
+    "deleteAction": "Delete my account",
+    "exportStatus": {
+      "pending": "Pending",
+      "ready": "Ready",
+      "expired": "Expired",
+      "failed": "Failed"
+    }
+  },
+  "csv": {
+    "title": "Import a CSV list",
+    "description": "Paste a CSV with title, kind, and optional mediaId columns.",
+    "inputLabel": "CSV content",
+    "placeholder": "title,kind,mediaId\nSpirited Away,movie,tmdb:129",
+    "formatHint": "Use title and kind columns. mediaId is optional. Up to 500 rows and 100,000 characters.",
+    "preview": "Preview",
+    "confirm": "Import safe rows",
+    "invalidRows": "{{count}} invalid row(s) will be skipped.",
+    "limitReached": "The import limit was reached. Rows beyond the limit are not included in this preview.",
+    "sourceUnavailable": "Some canonical IDs could not be checked. Those rows will import as private manual titles.",
+    "result": "Added {{added}}, skipped {{skipped}}, failed {{failed}}.",
+    "scopeChanged": "Account changed. Added {{added}}, skipped {{skipped}}, failed {{failed}}; remaining rows were stopped.",
+    "status": {
+      "duplicateFile": "Duplicate in CSV",
+      "duplicateLibrary": "Already in your list",
+      "matched": "Canonical match",
+      "unmatched": "Private manual title",
+      "sourceFailed": "Source unavailable; manual title"
+    }
+  },
   "data": {
     "exportTitle": "Export my data",
     "exportDescription": "Prepare a JSON export of your progress, ratings, private notes, and permitted title references.",
     "exportAction": "Start export",
     "exportPending": "Export request has been queued and is processing.",
     "exportReady": "Export is ready.",
+    "exportPendingOutboxNotice_one": "There is {{count}} pending change on this device not yet synced to your account.",
+    "exportPendingOutboxNotice_other": "There are {{count}} pending changes on this device not yet synced to your account.",
+    "exportShareAction": "Share / download export",
+    "exportExpired": "This export expired after 24 hours. Start a new export.",
+    "exportFailed": "Export failed to prepare. You can try again.",
     "deleteAccountTitle": "Delete account",
     "deleteAccountDescription": "Disables public profile access and starts removal of your personal records and local sensitive session data.",
     "deleteAccountAction": "Delete my account",
     "deleteConfirmTitle": "Confirm account deletion",
     "deleteConfirmBody": "This action cannot be undone. Confirm to begin deleting your account.",
-    "deletePending": "Account deletion request has been recorded. You will be signed out as cleanup proceeds."
+    "deletePending": "Account deletion request has been recorded. You will be signed out as cleanup proceeds.",
+    "deletionStatusTokenLabel": "Deletion status code (for checking status after sign-out)",
+    "deletionCheckStatusTitle": "Check deletion request status",
+    "deletionCheckStatusPlaceholder": "Enter status code",
+    "deletionCheckStatusAction": "Check status",
+    "deletionWebPathHint": "You can also delete your account on the web: {{url}}"
   }
 }

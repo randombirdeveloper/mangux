@@ -1,10 +1,39 @@
 {
   "title": "Lists",
+  "summaryLine": "{{total}} titles · {{inProgress}} active",
+  "tierListsCardTitle": "Tier lists",
+  "tierListsCardSubtitle": "Group titles in your own custom ranking.",
+  "myListHeading": "My tracking list",
   "guestBanner": "Your records are stored on this device. Sign in with an account to sync across devices.",
+  "searchPlaceholder": "Search my list...",
+  "sortLabel": "Sort",
+  "filterLabel": "Filters",
+  "filterCount": "Filters ({{count}})",
+  "smartFilters": {
+    "title": "Smart filters",
+    "unfinished": "Unfinished",
+    "stale": "Not updated in 30+ days"
+  },
+  "sort": {
+    "updatedAt": "Recently updated",
+    "title": "Title (A–Z)",
+    "rating": "Score"
+  },
+  "firstRecordNoticeTitle": "Your first record is saved on this device",
+  "firstRecordNoticeBody": "Your progress is safely stored offline on this device. Sign in anytime to sync across devices.",
+  "firstRecordNoticeDismiss": "Got it",
   "statuses": {
     "all": "All",
     "planned": "Planned",
     "inProgress": "In progress",
+    "completed": "Completed",
+    "paused": "Paused",
+    "dropped": "Dropped"
+  },
+  "statusesShort": {
+    "all": "All",
+    "inProgress": "Active",
+    "planned": "Planned",
     "completed": "Completed",
     "paused": "Paused",
     "dropped": "Dropped"
@@ -20,7 +49,13 @@
     "resumeTracking": "Move to In progress",
     "keepCurrentStatus": "Keep current status",
     "markCompleted": "Mark completed",
-    "resolveConflict": "Resolve conflict"
+    "resolveConflict": "Resolve conflict",
+    "findMedia": "Find media",
+    "undo": "Undo",
+    "viewHistory": "History",
+    "loadMoreHistory": "Load more history",
+    "retrySync": "Retry sync",
+    "signInAgain": "Sign in again"
   },
   "progress": {
     "movieUnwatched": "Not watched yet",
@@ -31,6 +66,8 @@
     "chapterLabel": "Last position: {{label}}",
     "volumeCount_one": "{{count}} volume",
     "volumeCount_other": "{{count}} volumes",
+    "seasonEpisode": "S{{season}} E{{episode}}",
+    "episodeShort": "E{{episode}}",
     "runLabel": "Run {{run}}"
   },
   "editor": {
@@ -46,6 +83,19 @@
     "chapterCounterLabel": "Chapters read",
     "chapterLabelInput": "Last chapter label (e.g. 14.5 or Extra)",
     "volumeCounterLabel": "Volumes read",
+    "episodeProgressTitle": "Episode progress",
+    "seasonNumberLabel": "Season",
+    "seasonNumberPlaceholder": "Season (optional)",
+    "episodeNumberLabel": "Episode",
+    "episodeNumberPlaceholder": "e.g. 5",
+    "episodeUnitSelectLabel": "Last watched episode",
+    "chapterUnitSelectLabel": "Last read chapter",
+    "convertToUnitsAction": "Switch to unit tracking",
+    "movieWatchStatusLabel": "Watched in this run",
+    "movieMarkWatched": "Mark watched in this run",
+    "movieMarkUnwatched": "Undo watch for this run",
+    "stepperDecrementA11y": "Decrease {{label}}",
+    "stepperIncrementA11y": "Increase {{label}}",
     "resumePromptTitle": "Resume tracking?",
     "resumePromptBody": "This title is currently \"{{status}}\". Move it to \"In progress\" before recording progress?",
     "completionSuggestionTitle": "Final known unit completed",
@@ -56,13 +106,24 @@
   "manual": {
     "title": "Add title manually",
     "subtitle": "Custom titles you add are private and visible only to you.",
+    "description": "Add a title not in the catalog to your tracking list.",
     "kindLabel": "Category",
     "titleLabel": "Title",
     "titlePlaceholder": "Enter title name",
+    "yearLabel": "Release year",
+    "yearPlaceholder": "2025",
     "totalUnitsLabel": "Total episodes / chapters (optional)",
     "totalUnitsPlaceholder": "Leave blank if unknown",
     "runtimeLabel": "Runtime (minutes, optional)",
     "runtimePlaceholder": "e.g. 120 or 24",
+    "statusLabel": "Status",
+    "initialProgressTitle": "Initial progress (optional)",
+    "initialMovieWatchedLabel": "Start as watched",
+    "initialSeasonLabel": "Initial season",
+    "initialEpisodeLabel": "Initial episode",
+    "initialChapterLabel": "Chapters read",
+    "initialVolumeLabel": "Volumes read",
+    "addAction": "Add to list",
     "saveButton": "Add custom entry"
   },
   "conflict": {
@@ -73,6 +134,9 @@
     "keepLocal": "Keep local value",
     "useServer": "Use server value"
   },
+  "emptyTitle": "Your list is empty",
+  "emptyDescription": "Find a title in Discover to start tracking.",
+  "findWorkCta": "Find a title",
   "empty": {
     "title": "Your list is empty",
     "description": "Add a title from Discover or Search, or create a custom entry manually.",
@@ -80,5 +144,19 @@
     "filteredDescription": "Try selecting another status or category."
   },
   "pendingOutbox_one": "{{count}} change waiting to sync",
-  "pendingOutbox_other": "{{count}} changes waiting to sync"
+  "pendingOutbox_other": "{{count}} changes waiting to sync",
+  "history": {
+    "title": "Tracking history",
+    "empty": "No tracking events recorded yet.",
+    "runBadge": "Run {{run}}",
+    "undoEvent": "Undo event"
+  },
+  "sync": {
+    "syncing": "Syncing...",
+    "retryableError": "Sync temporarily failed. You can try again.",
+    "reauthRequired": "Session expired. Sign in again to resume syncing.",
+    "conflictBanner_one": "{{count}} entry has a sync conflict needing your decision.",
+    "conflictBanner_other": "{{count}} entries have sync conflicts needing your decision.",
+    "offlinePending": "You are offline. Changes are safely queued on this device."
+  }
 }

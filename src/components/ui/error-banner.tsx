@@ -1,9 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/theme';
 
+import type { IoniconName } from './brand-mark';
 import { Button } from './button';
 
 export type ErrorBannerTone = 'danger' | 'warning' | 'info';
@@ -12,6 +14,7 @@ export interface ErrorBannerProps {
   readonly message: string;
   readonly title?: string;
   readonly tone?: ErrorBannerTone;
+  readonly iconName?: IoniconName;
   readonly retryLabel?: string;
   readonly onRetry?: () => void;
   readonly onDismiss?: () => void;
@@ -23,6 +26,7 @@ export function ErrorBanner({
   message,
   title,
   tone = 'danger',
+  iconName,
   retryLabel,
   onRetry,
   onDismiss,
@@ -30,7 +34,27 @@ export function ErrorBanner({
   style,
 }: ErrorBannerProps): ReactElement {
   const { t } = useTranslation('common');
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast } = useTheme();
+
+  const backgroundColor =
+    tone === 'warning'
+      ? colors.warningSoft
+      : tone === 'info'
+        ? colors.bannerBg
+        : colors.dangerSoft;
+
+  const borderColor =
+    tone === 'warning'
+      ? highContrast
+        ? colors.warning
+        : colors.bannerBorder
+      : tone === 'info'
+        ? highContrast
+          ? colors.focus
+          : colors.bannerBorder
+        : highContrast
+          ? colors.danger
+          : colors.dangerSoftBorder;
 
   const accentColor =
     tone === 'warning'
@@ -38,6 +62,14 @@ export function ErrorBanner({
       : tone === 'info'
         ? colors.accentText
         : colors.danger;
+
+  const resolvedIcon: IoniconName =
+    iconName ??
+    (tone === 'warning'
+      ? 'warning-outline'
+      : tone === 'info'
+        ? 'information-circle-outline'
+        : 'alert-circle-outline');
 
   return (
     <View
@@ -47,38 +79,38 @@ export function ErrorBanner({
       style={[
         styles.container,
         {
-          backgroundColor: colors.surfaceRaised,
-          borderColor: accentColor,
-          borderWidth: highContrast ? 2 : 1.5,
-          borderRadius: radii.md,
-          padding: spacing.md,
-          gap: spacing.sm,
+          backgroundColor,
+          borderColor,
+          borderWidth: highContrast ? 2 : 1,
         },
         style,
       ]}
     >
-      <View style={{ gap: spacing.xxs }}>
-        {title !== undefined ? (
+      <View style={styles.mainRow}>
+        <Ionicons name={resolvedIcon} size={19} color={accentColor} />
+        <View style={styles.textBlock}>
+          {title !== undefined ? (
+            <Text
+              style={{
+                color: accentColor,
+                fontSize: typography.caption.fontSize,
+                lineHeight: typography.caption.lineHeight,
+                fontWeight: '700',
+              }}
+            >
+              {title}
+            </Text>
+          ) : null}
           <Text
             style={{
-              color: accentColor,
-              fontSize: typography.bodyStrong.fontSize,
-              lineHeight: typography.bodyStrong.lineHeight,
-              fontWeight: typography.bodyStrong.fontWeight,
+              color: colors.text,
+              fontSize: typography.micro.fontSize,
+              lineHeight: typography.micro.lineHeight,
             }}
           >
-            {title}
+            {message}
           </Text>
-        ) : null}
-        <Text
-          style={{
-            color: colors.text,
-            fontSize: typography.body.fontSize,
-            lineHeight: typography.body.lineHeight,
-          }}
-        >
-          {message}
-        </Text>
+        </View>
       </View>
       {onRetry !== undefined || onDismiss !== undefined ? (
         <View style={[styles.actions, { gap: spacing.xs }]}>
@@ -108,6 +140,20 @@ export function ErrorBanner({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
+    borderRadius: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  mainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  textBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   actions: {
     flexDirection: 'row',

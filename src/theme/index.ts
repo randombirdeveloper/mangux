@@ -24,6 +24,7 @@ export {
   DEFAULT_THEME,
   DEFAULT_THEME_RESOLUTION_INPUT,
   getTextScaleMultiplier,
+  isPressableHovered,
   LIGHT_SURFACE_HEX,
   resolveReduceMotion,
   resolveTheme,

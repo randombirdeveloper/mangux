@@ -14,5 +14,15 @@
   "storage": "Yerel depolama işlemi tamamlanamadı. Değişiklik kaydedilmedi.",
   "storageInitTitle": "Yerel veritabanı açılamadı",
   "saveFailed": "Değişiklik kaydedilemedi. Girdilerin korundu, tekrar deneyebilirsin.",
+  "catalogUnavailable": "Katalog servisine şu an ulaşılamıyor. Yerel listeniz çalışmaya devam eder.",
+  "accountDeleted": "Bu hesap silindi. Yerel kopya cihazdan temizlendi.",
+  "invalidEpisodeProgress": "Geçerli bir sezon ve bölüm numarası gir.",
+  "invalidVolumeCount": "Geçerli bir cilt sayısı gir.",
+  "invalidChapterUnit": "Seçilen chapter geçersiz veya henüz yayımlanmadı.",
+  "invalidChapterCount": "Geçerli bir chapter sayısı gir.",
+  "invalidChapterLabel": "Chapter etiketi boş bırakılamaz.",
+  "invalidScoreRange": "Puan 0 ile 10 arasında olmalıdır.",
+  "invalidScoreStep": "Puan 0,5’lik adımlarla verilmelidir.",
+  "chapterConversionRequiresConfirmation": "Bölüm listesi kipine geçiş için onay gerekiyor.",
   "unknown": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene."
 }

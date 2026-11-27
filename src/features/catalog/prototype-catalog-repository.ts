@@ -194,6 +194,68 @@ function computeDiceSimilarity(left: string, right: string): number {
   return (2 * matches) / (leftBigrams.length + rightBigrams.length);
 }
 
+function scoreTokenMatch(
+  queryTokens: readonly string[],
+  candidate: string,
+): number {
+  if (queryTokens.length < 2) {
+    return 0;
+  }
+  const candidateWords = candidate.split(' ').filter((word) => word.length > 0);
+  if (candidateWords.length === 0) {
+    return 0;
+  }
+
+  let exactOrPrefixCount = 0;
+  let substringCount = 0;
+  let lastMatchedWordIndex = -1;
+  let inOrder = true;
+
+  for (const token of queryTokens) {
+    let matchedIndex = -1;
+    let matchedStrong = false;
+
+    for (let i = 0; i < candidateWords.length; i += 1) {
+      const word = candidateWords[i];
+      if (word === undefined) {
+        continue;
+      }
+      if (word === token || word.startsWith(token)) {
+        matchedIndex = i;
+        matchedStrong = true;
+        break;
+      }
+      if (token.length >= 3 && word.includes(token) && matchedIndex === -1) {
+        matchedIndex = i;
+      }
+    }
+
+    if (matchedIndex !== -1) {
+      if (matchedIndex < lastMatchedWordIndex) {
+        inOrder = false;
+      }
+      lastMatchedWordIndex = matchedIndex;
+      if (matchedStrong) {
+        exactOrPrefixCount += 1;
+      } else {
+        substringCount += 1;
+      }
+    }
+  }
+
+  const totalMatched = exactOrPrefixCount + substringCount;
+  if (exactOrPrefixCount === queryTokens.length) {
+    return inOrder ? 620 : 580;
+  }
+  if (totalMatched === queryTokens.length) {
+    return 480;
+  }
+  if (totalMatched >= 2 && totalMatched / queryTokens.length >= 0.5) {
+    return Math.round((totalMatched / queryTokens.length) * 320);
+  }
+  return 0;
+}
+
 function scoreSearchCandidate(item: CatalogMediaItem, normalizedQuery: string): number {
   const externalTokens = extractExternalIdTokens(item.externalIds);
   for (const token of externalTokens) {
@@ -213,7 +275,9 @@ function scoreSearchCandidate(item: CatalogMediaItem, normalizedQuery: string): 
     candidateTexts.push(normalizeCatalogText(alias));
   }
 
+  const queryTokens = normalizedQuery.split(' ').filter((token) => token.length > 0);
   let bestScore = 0;
+
   for (const candidate of candidateTexts) {
     if (candidate.length === 0) {
       continue;
@@ -224,6 +288,10 @@ function scoreSearchCandidate(item: CatalogMediaItem, normalizedQuery: string): 
     if (candidate.startsWith(normalizedQuery)) {
       bestScore = Math.max(bestScore, 700);
       continue;
+    }
+    const tokenScore = scoreTokenMatch(queryTokens, candidate);
+    if (tokenScore > 0) {
+      bestScore = Math.max(bestScore, tokenScore);
     }
     const words = candidate.split(' ');
     if (words.some((word) => word.startsWith(normalizedQuery))) {
@@ -439,6 +507,16 @@ export class PrototypeCatalogRepository implements CatalogRepository {
         category: null,
         sort: 'popular',
         items: deduplicateCatalogItems([...activeItems].sort((a, b) => compareBySort(a, b, 'popular'))).slice(0, 8),
+        partial: false,
+        provider: 'prototype',
+        timeWindow: 'all',
+      },
+      {
+        id: 'top-rated',
+        titleKey: 'catalog.shelves.topRated',
+        category: null,
+        sort: 'topRated',
+        items: deduplicateCatalogItems([...activeItems].sort((a, b) => compareBySort(a, b, 'topRated'))).slice(0, 8),
         partial: false,
         provider: 'prototype',
         timeWindow: 'all',

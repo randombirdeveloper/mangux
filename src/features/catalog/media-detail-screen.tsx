@@ -1,19 +1,31 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeadBar } from '@/components/head-bar';
 import {
+  Button,
   Dialog,
   EmptyState,
   ErrorBanner,
+  IconButton,
+  SectionHeader,
   Skeleton,
 } from '@/components/ui';
 import {
-  useLibrary,
-  useTrackProgress,
+  TrackingEditorSheet,
+  buildSeasonNumberMap,
+  isGuestScope,
+  parseEpisodePositionFromUnit,
   type TrackableMediaSnapshot,
 } from '@/features/library';
+import {
+  useLibraryRepository,
+  useMediaTrackingDetail,
+} from '@/features/library/use-library';
+import { useTrackProgress } from '@/features/library/use-track-progress';
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
 import type {
@@ -34,13 +46,17 @@ export interface MediaDetailScreenProps {
   readonly mediaId: string;
   readonly scopeId: string;
   readonly onBack: () => void;
+  readonly onOpenAddToTierList?: (mediaId: string, title: string) => void;
   readonly repository?: CatalogRepository | undefined;
 }
+
+const FIRST_LOCAL_RECORD_NOTICE_FLAG = 'first_local_record_notice_seen';
 
 type PendingResumeAction =
   | { readonly kind: 'completeMovie' }
   | { readonly kind: 'increment' }
   | { readonly kind: 'completeUnit'; readonly unit: MediaUnit }
+  | { readonly kind: 'markUpToUnit'; readonly unit: MediaUnit }
   | { readonly kind: 'setChapterCounter'; readonly chapterCount: number; readonly volumeCount: number }
   | { readonly kind: 'setChapterLabel'; readonly lastLabel: string; readonly volumeCount: number };
 
@@ -63,20 +79,31 @@ export function MediaDetailScreen({
   mediaId,
   scopeId,
   onBack,
+  onOpenAddToTierList,
   repository: repositoryProp,
 }: MediaDetailScreenProps): ReactElement {
-  const { t } = useTranslation(['common', 'catalog', 'library', 'errors', 'navigation']);
-  const { colors, radii, spacing } = useTheme();
+  const { t } = useTranslation([
+    'common',
+    'catalog',
+    'library',
+    'errors',
+    'navigation',
+    'tierLists',
+  ]);
+  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const insets = useSafeAreaInsets();
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
   const uiLanguage = useLanguagePreferencesStore((state) => state.uiLanguage);
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
+  const libraryRepository = useLibraryRepository();
 
   const {
     item,
     isTombstoned,
+    isNoStore,
     isLoading,
     isError,
     appError,
@@ -88,13 +115,11 @@ export function MediaDetailScreen({
     region: discoveryRegion,
   });
 
-  const library = useLibrary(scopeId);
+  const { entry, unitProgress } = useMediaTrackingDetail(scopeId, mediaId);
   const trackProgress = useTrackProgress(scopeId);
+  const isGuest = isGuestScope(scopeId);
 
-  const entry = library.entries.find((record) => record.mediaId === mediaId) ?? null;
-  const entryUnitProgress = library.unitProgress.filter(
-    (record) => record.mediaId === mediaId && record.undoneAt === null,
-  );
+  const entryUnitProgress = unitProgress.filter((record) => record.undoneAt === null);
 
   const [posterFailed, setPosterFailed] = useState(false);
   const [showSpoilers, setShowSpoilers] = useState(false);
@@ -104,6 +129,8 @@ export function MediaDetailScreen({
   const [chapterLabelDraft, setChapterLabelDraft] = useState('');
   const [volumeCounterDraft, setVolumeCounterDraft] = useState('0');
   const [lastActionId, setLastActionId] = useState<string | null>(null);
+  const [editorVisible, setEditorVisible] = useState(false);
+  const [firstRecordNoticeVisible, setFirstRecordNoticeVisible] = useState(false);
   const [resumePrompt, setResumePrompt] = useState<{
     readonly status: 'paused' | 'dropped';
     readonly action: PendingResumeAction;
@@ -114,6 +141,29 @@ export function MediaDetailScreen({
   useEffect(() => {
     setPosterFailed(false);
   }, [mediaId]);
+
+  useEffect(() => {
+    if (!isGuest || entry === null) {
+      setFirstRecordNoticeVisible(false);
+      return;
+    }
+    let active = true;
+    const checkFlag = async (): Promise<void> => {
+      try {
+        await libraryRepository.initialize();
+        const seen = await libraryRepository.getLocalMetaFlag(FIRST_LOCAL_RECORD_NOTICE_FLAG);
+        if (active) {
+          setFirstRecordNoticeVisible(seen === null);
+        }
+      } catch {
+        return;
+      }
+    };
+    void checkFlag();
+    return () => {
+      active = false;
+    };
+  }, [entry, isGuest, libraryRepository]);
 
   useEffect(() => {
     if (entry === null) {
@@ -135,6 +185,16 @@ export function MediaDetailScreen({
       setVolumeCounterDraft(String(entry.chapterProgress.volumeCount));
     }
   }, [entry, noteDirty]);
+
+  const handleDismissFirstRecordNotice = useCallback(async () => {
+    setFirstRecordNoticeVisible(false);
+    try {
+      await libraryRepository.initialize();
+      await libraryRepository.setLocalMetaFlag(FIRST_LOCAL_RECORD_NOTICE_FLAG, '1');
+    } catch {
+      return;
+    }
+  }, [libraryRepository]);
 
   const displayTitle =
     item !== null
@@ -194,10 +254,21 @@ export function MediaDetailScreen({
       if (result.event !== null) {
         setLastActionId(result.event.actionId);
       }
+      if (result.created && isGuest) {
+        try {
+          await libraryRepository.initialize();
+          const seen = await libraryRepository.getLocalMetaFlag(FIRST_LOCAL_RECORD_NOTICE_FLAG);
+          if (seen === null) {
+            setFirstRecordNoticeVisible(true);
+          }
+        } catch {
+          setFirstRecordNoticeVisible(false);
+        }
+      }
     } catch {
       return;
     }
-  }, [buildSnapshot, item?.units, trackProgress]);
+  }, [buildSnapshot, isGuest, item?.units, libraryRepository, trackProgress]);
 
   const handleCompleteMovie = useCallback(
     async (confirmResume: boolean) => {
@@ -208,6 +279,9 @@ export function MediaDetailScreen({
           runtimeIsEstimate: false,
           confirmResume,
         });
+        if (result === null) {
+          return;
+        }
         if (result.outcome === 'requiresResumeConfirmation') {
           setResumePrompt({
             status: result.currentStatus,
@@ -231,6 +305,9 @@ export function MediaDetailScreen({
           units: item?.units ?? [],
           confirmResume,
         });
+        if (result === null) {
+          return;
+        }
         if (result.outcome === 'requiresResumeConfirmation') {
           setResumePrompt({
             status: result.currentStatus,
@@ -257,7 +334,7 @@ export function MediaDetailScreen({
         return;
       }
       const existing = findActiveUnitRecord(
-        library.unitProgress,
+        unitProgress,
         mediaId,
         entry.activeRunId,
         unit.id,
@@ -274,8 +351,12 @@ export function MediaDetailScreen({
           mediaId,
           unit,
           allUnits: item?.units ?? [],
+          seasons: item?.seasons ?? [],
           confirmResume,
         });
+        if (result === null) {
+          return;
+        }
         if (result.outcome === 'requiresResumeConfirmation') {
           setResumePrompt({
             status: result.currentStatus,
@@ -291,7 +372,81 @@ export function MediaDetailScreen({
         return;
       }
     },
-    [entry, item?.units, library.unitProgress, mediaId, trackProgress],
+    [entry, item?.units, mediaId, trackProgress, unitProgress],
+  );
+
+  const handleMarkUpToUnit = useCallback(
+    async (unit: MediaUnit, confirmResume: boolean) => {
+      if (entry === null) {
+        return;
+      }
+      try {
+        if (unit.unitType === 'episode') {
+          const allUnits = item?.units ?? [];
+          const seasons = item?.seasons ?? [];
+          const seasonNumberById = buildSeasonNumberMap(seasons);
+          const pos = parseEpisodePositionFromUnit(unit, seasonNumberById);
+          const normalEpisodes = allUnits
+            .filter((u) => u.unitType === 'episode' && !u.isSpecial && u.isReleased)
+            .sort((left, right) => {
+              if (left.sortKey !== right.sortKey) {
+                return left.sortKey - right.sortKey;
+              }
+              return left.id.localeCompare(right.id);
+            });
+          const fallbackIndex = normalEpisodes.findIndex((u) => u.id === unit.id) + 1;
+          const result = await trackProgress.setEpisodeProgress({
+            mediaId,
+            seasonNumber: pos?.seasonNumber ?? null,
+            episodeNumber: pos?.episodeNumber ?? Math.max(1, fallbackIndex),
+            units: allUnits,
+            seasons,
+            confirmResume,
+          });
+          if (result === null) {
+            return;
+          }
+          if (result.outcome === 'requiresResumeConfirmation') {
+            setResumePrompt({
+              status: result.currentStatus,
+              action: { kind: 'markUpToUnit', unit },
+            });
+            return;
+          }
+          setLastActionId(result.event.actionId);
+          if (result.suggestCompletion) {
+            setCompletionPromptVisible(true);
+          }
+          return;
+        }
+
+        if (unit.unitType === 'chapter') {
+          const result = await trackProgress.setChapterUnits({
+            mediaId,
+            targetUnitId: unit.id,
+            units: item?.units ?? [],
+            confirmResume,
+          });
+          if (result === null) {
+            return;
+          }
+          if (result.outcome === 'requiresResumeConfirmation') {
+            setResumePrompt({
+              status: result.currentStatus,
+              action: { kind: 'markUpToUnit', unit },
+            });
+            return;
+          }
+          setLastActionId(result.event.actionId);
+          if (result.suggestCompletion) {
+            setCompletionPromptVisible(true);
+          }
+        }
+      } catch {
+        return;
+      }
+    },
+    [entry, item?.seasons, item?.units, mediaId, trackProgress],
   );
 
   const handleSaveChapterCounter = useCallback(
@@ -365,6 +520,9 @@ export function MediaDetailScreen({
       case 'completeUnit':
         await handleToggleUnit(pending.unit, true);
         break;
+      case 'markUpToUnit':
+        await handleMarkUpToUnit(pending.unit, true);
+        break;
       case 'setChapterCounter':
         await handleSaveChapterCounter(pending.chapterCount, pending.volumeCount, true);
         break;
@@ -375,6 +533,7 @@ export function MediaDetailScreen({
   }, [
     handleCompleteMovie,
     handleIncrement,
+    handleMarkUpToUnit,
     handleSaveChapterCounter,
     handleSaveChapterLabel,
     handleToggleUnit,
@@ -432,6 +591,52 @@ export function MediaDetailScreen({
     },
     [mediaId, trackProgress],
   );
+
+  const handleFavoritePress = useCallback(async () => {
+    if (entry !== null) {
+      await handleFavoriteChange(!entry.isFavorite);
+      return;
+    }
+    const snapshot = buildSnapshot();
+    if (snapshot === null) {
+      return;
+    }
+    try {
+      const addResult = await trackProgress.addOrGetEntry({
+        media: snapshot,
+        units: item?.units ?? [],
+      });
+      if (addResult.created && isGuest) {
+        try {
+          await libraryRepository.initialize();
+          const seen = await libraryRepository.getLocalMetaFlag(FIRST_LOCAL_RECORD_NOTICE_FLAG);
+          if (seen === null) {
+            setFirstRecordNoticeVisible(true);
+          }
+        } catch {
+          setFirstRecordNoticeVisible(false);
+        }
+      }
+      const favResult = await trackProgress.setFavorite({
+        mediaId,
+        isFavorite: true,
+      });
+      if (favResult.outcome === 'applied') {
+        setLastActionId(favResult.event.actionId);
+      }
+    } catch {
+      return;
+    }
+  }, [
+    buildSnapshot,
+    entry,
+    handleFavoriteChange,
+    isGuest,
+    item?.units,
+    libraryRepository,
+    mediaId,
+    trackProgress,
+  ]);
 
   const handleShowcaseChange = useCallback(
     async (nextShowcase: boolean) => {
@@ -513,10 +718,31 @@ export function MediaDetailScreen({
   const episodeUnits = (item?.units ?? []).filter((unit) => unit.unitType === 'episode');
   const chapterUnits = (item?.units ?? []).filter((unit) => unit.unitType === 'chapter');
 
-  const catalogErrorMessage =
+  const currentSeasonNumber = (() => {
+    if (item === null || item.seasons.length === 0 || episodeUnits.length === 0) {
+      return null;
+    }
+    const nextUncompleted = episodeUnits.find(
+      (unit) => unit.seasonId !== null && !activeRunCompletedIds.has(unit.id),
+    );
+    const targetSeasonId = nextUncompleted?.seasonId ?? episodeUnits[0]?.seasonId ?? null;
+    if (targetSeasonId === null) {
+      return null;
+    }
+    const season = item.seasons.find((candidate) => candidate.id === targetSeasonId);
+    return season?.seasonNumber ?? null;
+  })();
+
+  const catalogErrorMessage: string | null =
     appError !== null
       ? (() => {
           const descriptor = resolveAppErrorTranslation(appError);
+          if (descriptor.key === 'catalogUnavailable') {
+            return t('catalog:home.serviceUnavailableBody', {
+              defaultValue:
+                'Live catalog service could not be reached. Your personal list remains available.',
+            });
+          }
           if (descriptor.key === 'rateLimitedWithRetry' && descriptor.seconds !== undefined) {
             return t('errors:rateLimitedWithRetry', { seconds: descriptor.seconds });
           }
@@ -529,47 +755,61 @@ export function MediaDetailScreen({
       ? t('errors:saveFailed')
       : null;
 
+  const sourceAttributionParts = [
+    item?.attribution ?? null,
+    item?.originCountry ?? null,
+  ].filter((part): part is string => part !== null && part.length > 0);
+
   return (
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
-      <HeadBar title={displayTitle} showBack onBack={onBack} />
+      <HeadBar
+        title={t('catalog:detail.screenLabel')}
+        showBack
+        onBack={onBack}
+        rightSlot={
+          item !== null || entry !== null ? (
+            <IconButton
+              iconName={entry?.isFavorite ? 'heart' : 'heart-outline'}
+              variant={entry?.isFavorite ? 'tinted' : 'default'}
+              size="md"
+              disabled={trackProgress.isMutating}
+              onPress={() => void handleFavoritePress()}
+              accessibilityLabel={t('common:a11y.toggleFavorite')}
+              accessibilitySelected={Boolean(entry?.isFavorite)}
+              testID="media-detail-favorite-button"
+            />
+          ) : undefined
+        }
+      />
 
       <ScrollView
-        contentContainerStyle={{
-          padding: spacing.md,
-          gap: spacing.lg,
-          paddingBottom: spacing.xxl,
-        }}
+        style={styles.scroll}
+        contentContainerStyle={{ paddingBottom: spacing.xxl }}
         keyboardShouldPersistTaps="handled"
       >
         {isLoading && item === null && entry === null ? (
-          <View style={{ gap: spacing.md }}>
-            <Skeleton width="100%" height={220} radius={radii.lg} />
+          <View style={{ padding: spacing.lg, gap: spacing.md }}>
+            <Skeleton width="100%" height={268} radius={radii.lg} />
             <Skeleton width="70%" height={26} />
             <Skeleton width="100%" height={80} />
           </View>
         ) : null}
 
         {!isLoading && isError && item === null && entry === null && catalogErrorMessage !== null ? (
-          <EmptyState
-            title={t('errors:notFound')}
-            description={catalogErrorMessage}
-            primaryAction={{
-              label: t('common:actions.retry'),
-              onPress: () => void refetch(),
-            }}
-            secondaryAction={{
-              label: t('common:actions.back'),
-              onPress: onBack,
-            }}
-          />
-        ) : null}
-
-        {isRemovedMetadata ? (
-          <ErrorBanner
-            tone="warning"
-            title={t('catalog:detail.removedTitle')}
-            message={t('catalog:detail.removedDescription')}
-          />
+          <View style={{ padding: spacing.lg }}>
+            <EmptyState
+              title={t('errors:notFound')}
+              description={catalogErrorMessage}
+              primaryAction={{
+                label: t('common:actions.retry'),
+                onPress: () => void refetch(),
+              }}
+              secondaryAction={{
+                label: t('common:actions.back'),
+                onPress: onBack,
+              }}
+            />
+          </View>
         ) : null}
 
         {item !== null || entry !== null ? (
@@ -583,67 +823,202 @@ export function MediaDetailScreen({
               posterFailed={posterFailed}
               onPosterError={() => setPosterFailed(true)}
               uiLanguage={uiLanguage}
+              noStore={isNoStore}
             />
 
-            <DetailMetadataSection
-              item={item}
-              displayOverview={displayOverview}
-              uiLanguage={uiLanguage}
-            />
+            <View style={{ paddingHorizontal: spacing.lg, paddingTop: 14, gap: spacing.lg }}>
+              {isRemovedMetadata ? (
+                <ErrorBanner
+                  tone="warning"
+                  title={t('catalog:detail.removedTitle')}
+                  message={t('catalog:detail.removedDescription')}
+                />
+              ) : null}
 
-            <DetailProgressCard
-              entry={entry}
-              hasChapterUnits={chapterUnits.length > 0}
-              activeRunCompletedCount={activeRunCompletedIds.size}
-              uiLanguage={uiLanguage}
-              isMutating={trackProgress.isMutating}
-              mutationErrorMessage={mutationErrorMessage}
-              lastActionId={lastActionId}
-              noteDraft={noteDraft}
-              chapterCounterDraft={chapterCounterDraft}
-              chapterLabelDraft={chapterLabelDraft}
-              volumeCounterDraft={volumeCounterDraft}
-              onChangeNoteDraft={(nextText) => {
-                setNoteDraft(nextText);
-                setNoteDirty(true);
-              }}
-              onChangeChapterCounterDraft={setChapterCounterDraft}
-              onChangeChapterLabelDraft={setChapterLabelDraft}
-              onChangeVolumeCounterDraft={setVolumeCounterDraft}
-              onClearError={trackProgress.clearError}
-              onAddToList={() => void handleAddToList()}
-              onUndoLast={() => void handleUndoLast()}
-              onStatusChange={(nextStatus) => void handleStatusChange(nextStatus)}
-              onCompleteMovie={() => void handleCompleteMovie(false)}
-              onIncrement={() => void handleIncrement(false)}
-              onStartRewatch={() => void handleStartRewatch()}
-              onSaveChapterCounter={(chapterCount, volumeCount) =>
-                void handleSaveChapterCounter(chapterCount, volumeCount, false)
-              }
-              onSaveChapterLabel={(lastLabel, volumeCount) =>
-                void handleSaveChapterLabel(lastLabel, volumeCount, false)
-              }
-              onScoreChange={(nextVal) => void handleScoreChange(nextVal)}
-              onFavoriteChange={(nextVal) => void handleFavoriteChange(nextVal)}
-              onShowcaseChange={(nextVal) => void handleShowcaseChange(nextVal)}
-              onSaveNote={() => void handleSaveNote()}
-              onRequestDelete={() => setDeleteDialogVisible(true)}
-            />
+              {isGuest && firstRecordNoticeVisible ? (
+                <View
+                  testID="detail-first-record-notice"
+                  style={[
+                    styles.firstRecordCard,
+                    {
+                      backgroundColor: colors.surfaceRaised,
+                      borderColor: colors.accentText,
+                      borderWidth: highContrast ? 2 : 1,
+                      borderRadius: radii.md,
+                      padding: spacing.md,
+                      gap: spacing.xs,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.bodyStrong.fontSize,
+                      lineHeight: typography.bodyStrong.lineHeight,
+                      fontWeight: typography.bodyStrong.fontWeight,
+                    }}
+                  >
+                    {t('library:firstRecordNoticeTitle', {
+                      defaultValue: 'First local record saved',
+                    })}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.caption.fontSize,
+                      lineHeight: typography.caption.lineHeight,
+                    }}
+                  >
+                    {t('library:firstRecordNoticeBody', {
+                      defaultValue:
+                        'This title is stored privately on your device. Sign in later to merge and sync your records.',
+                    })}
+                  </Text>
+                  <View style={styles.firstRecordActions}>
+                    <Button
+                      label={t('library:firstRecordNoticeDismiss', { defaultValue: 'Got it' })}
+                      onPress={() => {
+                        void handleDismissFirstRecordNotice();
+                      }}
+                      variant="outline"
+                      size="sm"
+                      testID="detail-first-record-notice-dismiss"
+                    />
+                  </View>
+                </View>
+              ) : null}
 
-            <DetailUnitsSection
-              episodeUnits={episodeUnits}
-              chapterUnits={chapterUnits}
-              activeRunCompletedIds={activeRunCompletedIds}
-              showSpoilers={showSpoilers}
-              onToggleSpoilers={setShowSpoilers}
-              canToggleUnits={entry !== null}
-              isMutating={trackProgress.isMutating}
-              onToggleUnit={(unit) => void handleToggleUnit(unit, false)}
-              uiLanguage={uiLanguage}
-            />
+              <DetailMetadataSection
+                item={item}
+                displayOverview={displayOverview}
+                uiLanguage={uiLanguage}
+              />
+
+              <DetailProgressCard
+                entry={entry}
+                hasChapterUnits={chapterUnits.length > 0}
+                activeRunCompletedCount={activeRunCompletedIds.size}
+                currentSeasonNumber={currentSeasonNumber}
+                uiLanguage={uiLanguage}
+                isMutating={trackProgress.isMutating}
+                mutationErrorMessage={mutationErrorMessage}
+                lastActionId={lastActionId}
+                noteDraft={noteDraft}
+                chapterCounterDraft={chapterCounterDraft}
+                chapterLabelDraft={chapterLabelDraft}
+                volumeCounterDraft={volumeCounterDraft}
+                onChangeNoteDraft={(nextText) => {
+                  setNoteDraft(nextText);
+                  setNoteDirty(true);
+                }}
+                onChangeChapterCounterDraft={setChapterCounterDraft}
+                onChangeChapterLabelDraft={setChapterLabelDraft}
+                onChangeVolumeCounterDraft={setVolumeCounterDraft}
+                onClearError={trackProgress.clearError}
+                onAddToList={() => void handleAddToList()}
+                onUndoLast={() => void handleUndoLast()}
+                onStatusChange={(nextStatus) => void handleStatusChange(nextStatus)}
+                onCompleteMovie={() => void handleCompleteMovie(false)}
+                onIncrement={() => void handleIncrement(false)}
+                onStartRewatch={() => void handleStartRewatch()}
+                onSaveChapterCounter={(chapterCount, volumeCount) =>
+                  void handleSaveChapterCounter(chapterCount, volumeCount, false)
+                }
+                onSaveChapterLabel={(lastLabel, volumeCount) =>
+                  void handleSaveChapterLabel(lastLabel, volumeCount, false)
+                }
+                onScoreChange={(nextVal) => void handleScoreChange(nextVal)}
+                onFavoriteChange={(nextVal) => void handleFavoriteChange(nextVal)}
+                onShowcaseChange={(nextVal) => void handleShowcaseChange(nextVal)}
+                onSaveNote={() => void handleSaveNote()}
+                onRequestDelete={() => setDeleteDialogVisible(true)}
+                onOpenEditor={() => setEditorVisible(true)}
+              />
+
+              <DetailUnitsSection
+                seasons={item?.seasons ?? []}
+                episodeUnits={episodeUnits}
+                chapterUnits={chapterUnits}
+                activeRunCompletedIds={activeRunCompletedIds}
+                showSpoilers={showSpoilers}
+                onToggleSpoilers={setShowSpoilers}
+                canToggleUnits={entry !== null}
+                isMutating={trackProgress.isMutating}
+                onToggleUnit={(unit) => void handleToggleUnit(unit, false)}
+                onMarkUpToUnit={(unit) => void handleMarkUpToUnit(unit, false)}
+                uiLanguage={uiLanguage}
+              />
+
+              {item !== null ? (
+                <View style={styles.sourceSection}>
+                  <SectionHeader title={t('catalog:detail.sourceSection')} />
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                    }}
+                  >
+                    {sourceAttributionParts.length > 0
+                      ? sourceAttributionParts.join(' · ')
+                      : t('common:states.unknown')}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
           </>
         ) : null}
       </ScrollView>
+
+      {item !== null || entry !== null ? (
+        <View
+          style={[
+            styles.dock,
+            {
+              borderTopWidth: highContrast ? 2 : 1,
+              borderTopColor: colors.borderSubtle,
+              backgroundColor: colors.surface,
+              paddingHorizontal: spacing.lg,
+              paddingTop: 10,
+              paddingBottom: Math.max(insets.bottom, 10),
+            },
+          ]}
+        >
+          <Button
+            label={entry !== null ? t('catalog:detail.editTracking') : t('catalog:detail.addToList')}
+            variant="primary"
+            disabled={trackProgress.isMutating}
+            onPress={entry !== null ? () => setEditorVisible(true) : () => void handleAddToList()}
+            leftSlot={
+              <Ionicons
+                name={entry !== null ? 'bookmark' : 'bookmark-outline'}
+                size={18}
+                color={colors.onAccent}
+              />
+            }
+            style={styles.dockPrimaryButton}
+            testID={entry !== null ? 'media-detail-edit-tracking' : 'media-detail-add-to-list'}
+          />
+          {onOpenAddToTierList !== undefined ? (
+            <IconButton
+              iconName="layers-outline"
+              variant="default"
+              size="md"
+              accessibilityLabel={t('tierLists:integration.addToTierList')}
+              onPress={() => onOpenAddToTierList(mediaId, displayTitle)}
+              testID="media-detail-add-to-tier-list"
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      <TrackingEditorSheet
+        visible={editorVisible}
+        scopeId={scopeId}
+        entry={entry}
+        catalogDetail={item}
+        onClose={() => setEditorVisible(false)}
+      />
 
       <Dialog
         visible={resumePrompt !== null}
@@ -705,6 +1080,27 @@ export function MediaDetailScreen({
 
 const styles = StyleSheet.create({
   root: {
+    flex: 1,
+  },
+  scroll: {
+    flex: 1,
+  },
+  firstRecordCard: {
+    width: '100%',
+  },
+  firstRecordActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+  },
+  sourceSection: {
+    gap: 8,
+  },
+  dock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dockPrimaryButton: {
     flex: 1,
   },
 });

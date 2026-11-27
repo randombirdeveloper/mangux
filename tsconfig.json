@@ -8,7 +8,7 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "allowImportingTsExtensions": false,
+    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
@@ -28,12 +28,15 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
-    "jest.setup.ts"
+    "jest.setup.ts",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
   ],
   "exclude": [
     "node_modules",
     "supabase/functions",
     "dist",
     ".expo"
-  ]
+  ],
+  "extends": "expo/tsconfig.base"
 }

@@ -12,6 +12,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 
+import { IconButton } from './icon-button';
+
 export interface SheetProps {
   readonly visible: boolean;
   readonly title: string;
@@ -20,8 +22,6 @@ export interface SheetProps {
   readonly footer?: ReactNode;
   readonly testID?: string;
 }
-
-const MIN_TOUCH_TARGET = 44;
 
 export function Sheet({
   visible,
@@ -32,8 +32,9 @@ export function Sheet({
   testID,
 }: SheetProps): ReactElement {
   const { t } = useTranslation('common');
-  const { colors, radii, spacing, typography, reduceMotion, highContrast } = useTheme();
+  const { colors, radii, spacing, textScaleMultiplier, reduceMotion, highContrast } = useTheme();
   const insets = useSafeAreaInsets();
+  const titleFontSize = Math.round(24 * Math.min(textScaleMultiplier, 1.2));
 
   return (
     <Modal
@@ -56,14 +57,12 @@ export function Sheet({
           style={[
             styles.sheet,
             {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
+              backgroundColor: colors.sheetBackground,
+              borderColor: highContrast ? colors.border : colors.sheetBorder,
               borderTopWidth: highContrast ? 2 : 1,
               borderLeftWidth: highContrast ? 2 : 1,
               borderRightWidth: highContrast ? 2 : 1,
-              borderTopLeftRadius: radii.xl,
-              borderTopRightRadius: radii.xl,
-              paddingTop: spacing.sm,
+              paddingTop: spacing.xs,
               paddingBottom: Math.max(insets.bottom, spacing.md),
             },
           ]}
@@ -72,74 +71,42 @@ export function Sheet({
             style={[
               styles.handle,
               {
-                backgroundColor: colors.border,
+                backgroundColor: colors.borderSubtle,
                 borderRadius: radii.pill,
               },
             ]}
           />
-          <View
-            style={[
-              styles.header,
-              {
-                paddingHorizontal: spacing.md,
-                paddingBottom: spacing.sm,
-                borderBottomColor: colors.border,
-              },
-            ]}
-          >
+          <View style={styles.header}>
             <Text
               accessibilityRole="header"
               style={[
                 styles.title,
                 {
                   color: colors.text,
-                  fontSize: typography.subtitle.fontSize,
-                  lineHeight: typography.subtitle.lineHeight,
-                  fontWeight: typography.subtitle.fontWeight,
+                  fontSize: titleFontSize,
+                  lineHeight: Math.round(titleFontSize * 1.12),
                 },
               ]}
               numberOfLines={2}
             >
               {title}
             </Text>
-            <Pressable
+            <IconButton
+              iconName="close"
+              variant="flat"
+              size="sm"
               onPress={onClose}
-              accessibilityRole="button"
               accessibilityLabel={t('a11y.closeSheet')}
-              style={styles.closeButton}
-            >
-              <Text
-                style={{
-                  color: colors.accentText,
-                  fontSize: typography.bodyStrong.fontSize,
-                  fontWeight: typography.bodyStrong.fontWeight,
-                }}
-              >
-                {t('actions.close')}
-              </Text>
-            </Pressable>
+            />
           </View>
           <ScrollView
-            contentContainerStyle={{
-              padding: spacing.md,
-              gap: spacing.md,
-            }}
+            contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
             {children}
           </ScrollView>
-          {footer !== undefined ? (
-            <View
-              style={{
-                paddingHorizontal: spacing.md,
-                paddingTop: spacing.sm,
-                borderTopWidth: 1,
-                borderTopColor: colors.border,
-              }}
-            >
-              {footer}
-            </View>
-          ) : null}
+          {footer !== undefined ? <View style={styles.footer}>{footer}</View> : null}
         </View>
       </View>
     </Modal>
@@ -152,29 +119,36 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    maxHeight: '85%',
+    maxHeight: '88%',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
   },
   handle: {
-    width: 40,
+    width: 35,
     height: 4,
     alignSelf: 'center',
-    marginBottom: 8,
+    marginBottom: 9,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    gap: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+    gap: 8,
   },
   title: {
     flex: 1,
+    fontWeight: '700',
+    letterSpacing: -0.7,
   },
-  closeButton: {
-    minHeight: MIN_TOUCH_TARGET,
-    minWidth: MIN_TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
+  bodyContent: {
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    gap: 11,
+  },
+  footer: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
 });

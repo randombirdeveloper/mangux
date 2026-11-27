@@ -25,7 +25,25 @@
     "undo": "Undo",
     "open": "Open",
     "refresh": "Refresh",
-    "submit": "Submit"
+    "submit": "Submit",
+    "inspect": "Inspect title",
+    "applyFilters": "Apply filters",
+    "manageSharing": "Manage sharing",
+    "publishAndShare": "Publish & share",
+    "createNew": "Create new",
+    "findMedia": "Find a title",
+    "backToSignIn": "Back to sign in",
+    "requestNewLink": "Request new link",
+    "blockAuthor": "Block author",
+    "moveForward": "Move forward",
+    "moveBackward": "Move backward",
+    "confirmAndTransfer": "Confirm & transfer",
+    "skipForNow": "Skip for now",
+    "startExport": "Start export",
+    "deleteMyAccount": "Delete my account",
+    "sendResetLink": "Send reset link",
+    "submitReport": "Submit report",
+    "useTemplate": "Use template"
   },
   "states": {
     "loading": "Loading...",
@@ -46,7 +64,12 @@
     "manual": "Custom",
     "guest": "Guest",
     "private": "Private",
-    "public": "Public"
+    "public": "Public",
+    "featured": "Featured",
+    "inList": "In list",
+    "template": "Template",
+    "publicList": "Public list",
+    "publicTemplate": "Public template"
   },
   "mediaKinds": {
     "all": "All",
@@ -92,6 +115,16 @@
     "toggleSwitch": "Toggle {{label}}",
     "pageIndicator": "Page {{current}} of {{total}}",
     "dismissBanner": "Dismiss notice",
-    "clearInput": "Clear input"
+    "clearInput": "Clear input",
+    "toggleFavorite": "Toggle favorite",
+    "addToTierList": "Add to tier list",
+    "editTier": "Edit tier",
+    "boardOptions": "Board options",
+    "shareProfile": "Share profile",
+    "shareLink": "Share link",
+    "openMediaDetail": "Open title details",
+    "togglePasswordVisibility": "Toggle password visibility",
+    "selectColor": "Select color",
+    "menu": "Menu"
   }
 }

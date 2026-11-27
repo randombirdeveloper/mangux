@@ -1,4 +1,4 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { AppError, CatalogMediaDetail } from '@/types';
 import type { ContentLanguage } from './normalizer';
 import type { CatalogMode } from './provider-registry';
@@ -10,6 +10,7 @@ import {
 } from './repository';
 
 const DEFAULT_DETAIL_STALE_TIME_MS = 15 * 60 * 1000;
+const DEFAULT_DETAIL_GC_TIME_MS = 15 * 60 * 1000;
 
 export type MediaDetailsQueryKey = readonly [
   'catalog',
@@ -64,6 +65,7 @@ export interface UseMediaDetailsResult {
 
 export function useMediaDetails(options: UseMediaDetailsOptions): UseMediaDetailsResult {
   const { repository, mediaId, contentLanguage, region, enabled = true } = options;
+  const queryClient = useQueryClient();
   const trimmedMediaId = mediaId.trim();
   const queryKey = createMediaDetailsQueryKey({
     catalogMode: repository.mode,
@@ -71,12 +73,15 @@ export function useMediaDetails(options: UseMediaDetailsOptions): UseMediaDetail
     contentLanguage,
     region,
   });
+  const cachedData = queryClient.getQueryData<MediaDetailResponse>(queryKey);
+  const isKnownNoStore = cachedData?.freshness.noStore === true;
 
   const query = useQuery<MediaDetailResponse, Error, MediaDetailResponse, MediaDetailsQueryKey>({
     queryKey,
     enabled: enabled && trimmedMediaId.length > 0,
     staleTime: (currentQuery) =>
       currentQuery.state.data?.freshness.noStore === true ? 0 : DEFAULT_DETAIL_STALE_TIME_MS,
+    gcTime: isKnownNoStore ? 0 : DEFAULT_DETAIL_GC_TIME_MS,
     queryFn: ({ signal }) =>
       repository.getMediaDetails({
         mediaId: trimmedMediaId,

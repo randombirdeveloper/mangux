@@ -25,7 +25,25 @@
     "undo": "Geri al",
     "open": "Aç",
     "refresh": "Yenile",
-    "submit": "Gönder"
+    "submit": "Gönder",
+    "inspect": "Eseri incele",
+    "applyFilters": "Filtreleri uygula",
+    "manageSharing": "Paylaşımı yönet",
+    "publishAndShare": "Yayınla ve paylaş",
+    "createNew": "Yeni oluştur",
+    "findMedia": "Bir eser bul",
+    "backToSignIn": "Girişe dön",
+    "requestNewLink": "Yeni bağlantı iste",
+    "blockAuthor": "Yazarı engelle",
+    "moveForward": "Öne al",
+    "moveBackward": "Arkaya al",
+    "confirmAndTransfer": "Onayla ve aktar",
+    "skipForNow": "Şimdilik atla",
+    "startExport": "Dışa aktarmayı başlat",
+    "deleteMyAccount": "Hesabımı sil",
+    "sendResetLink": "Sıfırlama bağlantısı gönder",
+    "submitReport": "Bildirimi gönder",
+    "useTemplate": "Şablonu kullan"
   },
   "states": {
     "loading": "Yükleniyor...",
@@ -46,7 +64,12 @@
     "manual": "Özel",
     "guest": "Misafir",
     "private": "Gizli",
-    "public": "Herkese açık"
+    "public": "Herkese açık",
+    "featured": "Öne çıkan",
+    "inList": "Listede",
+    "template": "Şablon",
+    "publicList": "Herkese açık liste",
+    "publicTemplate": "Herkese açık şablon"
   },
   "mediaKinds": {
     "all": "Tümü",
@@ -92,6 +115,16 @@
     "toggleSwitch": "{{label}} anahtarını değiştir",
     "pageIndicator": "Sayfa {{current}} / {{total}}",
     "dismissBanner": "Uyarıyı kapat",
-    "clearInput": "Metni temizle"
+    "clearInput": "Metni temizle",
+    "toggleFavorite": "Favoriye ekle",
+    "addToTierList": "Tier listeye ekle",
+    "editTier": "Katmanı düzenle",
+    "boardOptions": "Liste seçenekleri",
+    "shareProfile": "Profili paylaş",
+    "shareLink": "Bağlantıyı paylaş",
+    "openMediaDetail": "Eser detayını aç",
+    "togglePasswordVisibility": "Parolayı göster veya gizle",
+    "selectColor": "Renk seç",
+    "menu": "Menü"
   }
 }

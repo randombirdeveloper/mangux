@@ -3,56 +3,26 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import {
-  Badge,
-  Button,
+  ActionCard,
   ErrorBanner,
-  Select,
-  Switch,
-  TextInput,
-  type SelectOption,
+  IconButton,
+  ProgressBar,
+  SectionHeader,
+  type IoniconName,
 } from '@/components/ui';
-import { internalScoreToUi } from '@/features/library';
-import { formatLocalizedNumber } from '@/i18n';
+import {
+  computeEntryProgressPercent,
+  formatEntryProgressText,
+} from '@/features/library';
+import { useProgressSummaryTranslator } from '@/features/library/use-track-progress';
 import { useTheme } from '@/theme';
 import type { TrackingStatus, UiLanguage, UserMediaEntry } from '@/types';
-
-const TRACKING_STATUS_LIST: readonly TrackingStatus[] = [
-  'planned',
-  'inProgress',
-  'completed',
-  'paused',
-  'dropped',
-];
-
-const SCORE_OPTIONS_VALUES: readonly string[] = [
-  'unrated',
-  '0',
-  '0.5',
-  '1',
-  '1.5',
-  '2',
-  '2.5',
-  '3',
-  '3.5',
-  '4',
-  '4.5',
-  '5',
-  '5.5',
-  '6',
-  '6.5',
-  '7',
-  '7.5',
-  '8',
-  '8.5',
-  '9',
-  '9.5',
-  '10',
-];
 
 export interface DetailProgressCardProps {
   readonly entry: UserMediaEntry | null;
   readonly hasChapterUnits: boolean;
   readonly activeRunCompletedCount: number;
+  readonly currentSeasonNumber?: number | null;
   readonly uiLanguage: UiLanguage;
   readonly isMutating: boolean;
   readonly mutationErrorMessage: string | null;
@@ -79,104 +49,106 @@ export interface DetailProgressCardProps {
   readonly onShowcaseChange: (showInShowcase: boolean) => void;
   readonly onSaveNote: () => void;
   readonly onRequestDelete: () => void;
+  readonly onOpenEditor?: () => void;
 }
+
+const CHEVRON_FORWARD_ICON: IoniconName = 'chevron-forward';
 
 export function DetailProgressCard({
   entry,
-  hasChapterUnits,
   activeRunCompletedCount,
-  uiLanguage,
+  currentSeasonNumber = null,
   isMutating,
   mutationErrorMessage,
   lastActionId,
-  noteDraft,
-  chapterCounterDraft,
-  chapterLabelDraft,
-  volumeCounterDraft,
-  onChangeNoteDraft,
-  onChangeChapterCounterDraft,
-  onChangeChapterLabelDraft,
-  onChangeVolumeCounterDraft,
   onClearError,
   onAddToList,
   onUndoLast,
-  onStatusChange,
   onCompleteMovie,
   onIncrement,
-  onStartRewatch,
-  onSaveChapterCounter,
-  onSaveChapterLabel,
-  onScoreChange,
-  onFavoriteChange,
-  onShowcaseChange,
-  onSaveNote,
-  onRequestDelete,
+  onOpenEditor,
 }: DetailProgressCardProps): ReactElement {
   const { t } = useTranslation(['common', 'catalog', 'library']);
-  const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const { colors, typography, highContrast } = useTheme();
+  const progressTranslator = useProgressSummaryTranslator();
 
-  const statusOptions: readonly SelectOption<TrackingStatus>[] = TRACKING_STATUS_LIST.map(
-    (status) => ({
-      value: status,
-      label: t(`library:statuses.${status}`),
-    }),
-  );
-
-  const scoreOptions: readonly SelectOption<string>[] = SCORE_OPTIONS_VALUES.map((val) => ({
-    value: val,
-    label:
-      val === 'unrated'
-        ? t('library:editor.scoreUnrated')
-        : t('common:units.scoreOutOf', {
-            score: formatLocalizedNumber(Number.parseFloat(val), uiLanguage, {
-              maximumFractionDigits: 1,
-            }),
-            scale: formatLocalizedNumber(10, uiLanguage, { maximumFractionDigits: 0 }),
-          }),
-  }));
-
-  const currentScoreValue =
-    entry === null || entry.score === null
-      ? 'unrated'
-      : String(internalScoreToUi(entry.score) ?? 'unrated');
-
-  return (
-    <View
-      style={[
-        styles.sectionCard,
-        {
-          backgroundColor: colors.surfaceRaised,
-          borderColor: colors.border,
-          borderWidth: highContrast ? 2 : 1,
-          borderRadius: radii.lg,
-          padding: spacing.md,
-          gap: spacing.md,
-        },
-      ]}
-    >
-      <View style={styles.sectionHeaderRow}>
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: colors.text,
-            fontSize: typography.subtitle.fontSize,
-            lineHeight: typography.subtitle.lineHeight,
-            fontWeight: typography.subtitle.fontWeight,
-            flex: 1,
-          }}
-        >
-          {t('catalog:detail.yourTracking')}
-        </Text>
-        {lastActionId !== null ? (
-          <Button
-            label={t('common:actions.undo')}
-            variant="outline"
-            size="sm"
-            onPress={onUndoLast}
-            disabled={isMutating}
+  if (entry === null) {
+    return (
+      <View style={styles.section}>
+        <SectionHeader title={t('catalog:detail.yourTracking')} />
+        {mutationErrorMessage !== null ? (
+          <ErrorBanner
+            tone="danger"
+            message={mutationErrorMessage}
+            onDismiss={onClearError}
           />
         ) : null}
+        <ActionCard
+          iconName="bookmark-outline"
+          title={t('catalog:detail.addToListTitle')}
+          description={t('catalog:detail.addToListSubtitle')}
+          onPress={onAddToList}
+          disabled={isMutating}
+          testID="detail-add-to-list-card"
+        />
       </View>
+    );
+  }
+
+  const progressPercent = computeEntryProgressPercent(entry, activeRunCompletedCount);
+  const progressSummary = formatEntryProgressText({
+    entry,
+    activeRunCompletedCount,
+    currentSeasonNumber,
+    t: progressTranslator,
+  });
+
+  const isChapterLabelMode =
+    entry.trackingFormat === 'chapter' && entry.chapterProgress.mode === 'label';
+
+  const handleQuickAction = () => {
+    if (entry.trackingFormat === 'movie') {
+      onCompleteMovie();
+      return;
+    }
+    if (isChapterLabelMode) {
+      if (onOpenEditor !== undefined) {
+        onOpenEditor();
+      } else {
+        onIncrement();
+      }
+      return;
+    }
+    onIncrement();
+  };
+
+  const quickActionIcon: IoniconName = isMutating
+    ? 'ellipsis-horizontal'
+    : entry.trackingFormat === 'movie'
+      ? 'checkmark'
+      : isChapterLabelMode
+        ? 'create-outline'
+        : 'add';
+
+  const quickActionA11y =
+    entry.trackingFormat === 'movie'
+      ? t('library:actions.markWatched')
+      : isChapterLabelMode
+        ? t('catalog:home.continueOpenEditor')
+        : t('library:actions.increment');
+
+  return (
+    <View style={styles.section}>
+      <SectionHeader
+        title={t('catalog:detail.yourTracking')}
+        {...(onOpenEditor !== undefined
+          ? {
+              actionLabel: t('catalog:detail.editTracking'),
+              actionIconName: CHEVRON_FORWARD_ICON,
+              onAction: onOpenEditor,
+            }
+          : {})}
+      />
 
       {mutationErrorMessage !== null ? (
         <ErrorBanner
@@ -186,235 +158,96 @@ export function DetailProgressCard({
         />
       ) : null}
 
-      {entry === null ? (
-        <Button
-          label={t('catalog:detail.addToList')}
-          variant="primary"
-          fullWidth
-          loading={isMutating}
-          onPress={onAddToList}
-        />
-      ) : (
-        <View style={{ gap: spacing.md }}>
-          <Select
-            label={t('library:editor.statusLabel')}
-            value={entry.status}
-            options={statusOptions}
-            onChange={onStatusChange}
-            disabled={isMutating}
-          />
-
-          <View style={[styles.actionRow, { gap: spacing.xs }]}>
-            {entry.trackingFormat === 'movie' ? (
-              <>
-                <Button
-                  label={t('library:actions.markWatched')}
-                  variant="primary"
-                  size="sm"
-                  loading={isMutating}
-                  onPress={onCompleteMovie}
-                />
-                <Button
-                  label={t('library:actions.startRewatch')}
-                  variant="outline"
-                  size="sm"
-                  disabled={isMutating}
-                  onPress={onStartRewatch}
-                />
-                <Badge
-                  label={t('library:progress.runLabel', { run: entry.runCount })}
-                  tone="neutral"
-                />
-              </>
-            ) : entry.trackingFormat === 'episode' ? (
-              <>
-                <Button
-                  label={t('library:actions.increment')}
-                  variant="primary"
-                  size="sm"
-                  loading={isMutating}
-                  onPress={onIncrement}
-                />
-                <Button
-                  label={t('library:actions.startRewatch')}
-                  variant="outline"
-                  size="sm"
-                  disabled={isMutating}
-                  onPress={onStartRewatch}
-                />
-                <Badge
-                  label={
-                    entry.snapshotTotalUnits !== null
-                      ? t('library:progress.unitOfTotal', {
-                          completed: activeRunCompletedCount,
-                          total: entry.snapshotTotalUnits,
-                        })
-                      : t('library:progress.unitUnknownTotal', {
-                          completed: activeRunCompletedCount,
-                        })
-                  }
-                  tone="accent"
-                />
-                <Badge
-                  label={t('library:progress.runLabel', { run: entry.runCount })}
-                  tone="neutral"
-                />
-              </>
-            ) : (
-              <>
-                {entry.chapterProgress.mode !== 'label' ? (
-                  <Button
-                    label={t('library:actions.increment')}
-                    variant="primary"
-                    size="sm"
-                    loading={isMutating}
-                    onPress={onIncrement}
-                  />
-                ) : null}
-                <Badge
-                  label={
-                    entry.chapterProgress.mode === 'label'
-                      ? t('library:progress.chapterLabel', {
-                          label: entry.chapterProgress.lastLabel,
-                        })
-                      : entry.snapshotTotalUnits !== null
-                        ? t('library:progress.unitOfTotal', {
-                            completed:
-                              entry.chapterProgress.mode === 'counter'
-                                ? entry.chapterProgress.chapterCount
-                                : entry.chapterProgress.completedUnitIds.length,
-                            total: entry.snapshotTotalUnits,
-                          })
-                        : t('library:progress.unitUnknownTotal', {
-                            completed:
-                              entry.chapterProgress.mode === 'counter'
-                                ? entry.chapterProgress.chapterCount
-                                : entry.chapterProgress.completedUnitIds.length,
-                          })
-                  }
-                  tone="accent"
-                />
-              </>
-            )}
+      <View
+        style={[
+          styles.trackingCard,
+          {
+            backgroundColor: colors.surfaceRaised,
+            borderColor: highContrast ? colors.border : colors.borderSubtle,
+            borderWidth: highContrast ? 2 : 1,
+          },
+        ]}
+      >
+        <View style={styles.trackingTopRow}>
+          <View style={styles.trackingMeta}>
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: typography.subtitle.fontSize,
+                lineHeight: typography.subtitle.lineHeight,
+                fontWeight: '700',
+              }}
+              numberOfLines={1}
+            >
+              {t(`library:statuses.${entry.status}`)}
+            </Text>
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+              numberOfLines={1}
+            >
+              {progressSummary}
+            </Text>
           </View>
 
-          {entry.trackingFormat === 'chapter' && !hasChapterUnits ? (
-            <View style={{ gap: spacing.sm }}>
-              <TextInput
-                label={t('library:editor.chapterCounterLabel')}
-                value={chapterCounterDraft}
-                onChangeText={onChangeChapterCounterDraft}
-                keyboardType="decimal-pad"
-              />
-              <TextInput
-                label={t('library:editor.volumeCounterLabel')}
-                value={volumeCounterDraft}
-                onChangeText={onChangeVolumeCounterDraft}
-                keyboardType="number-pad"
-              />
-              <Button
-                label={t('common:actions.save')}
-                variant="secondary"
+          <View style={styles.trackingActions}>
+            {lastActionId !== null ? (
+              <IconButton
+                iconName="arrow-undo-outline"
+                variant="default"
                 size="sm"
                 disabled={isMutating}
-                onPress={() => {
-                  const parsedChapter = Number.parseFloat(chapterCounterDraft);
-                  const parsedVolume = Number.parseInt(volumeCounterDraft, 10);
-                  if (Number.isFinite(parsedChapter) && parsedChapter >= 0) {
-                    onSaveChapterCounter(
-                      parsedChapter,
-                      Number.isFinite(parsedVolume) && parsedVolume >= 0 ? parsedVolume : 0,
-                    );
-                  }
-                }}
+                onPress={onUndoLast}
+                accessibilityLabel={t('common:actions.undo')}
               />
-              <TextInput
-                label={t('library:editor.chapterLabelInput')}
-                value={chapterLabelDraft}
-                onChangeText={onChangeChapterLabelDraft}
-              />
-              <Button
-                label={t('common:actions.apply')}
-                variant="outline"
-                size="sm"
-                disabled={isMutating || chapterLabelDraft.trim().length === 0}
-                onPress={() => {
-                  const parsedVolume = Number.parseInt(volumeCounterDraft, 10);
-                  onSaveChapterLabel(
-                    chapterLabelDraft,
-                    Number.isFinite(parsedVolume) && parsedVolume >= 0 ? parsedVolume : 0,
-                  );
-                }}
-              />
-            </View>
-          ) : null}
-
-          <Select
-            label={t('library:editor.scoreLabel')}
-            value={currentScoreValue}
-            options={scoreOptions}
-            onChange={onScoreChange}
-            disabled={isMutating}
-          />
-
-          <Switch
-            label={t('library:editor.favoriteLabel')}
-            value={entry.isFavorite}
-            onValueChange={onFavoriteChange}
-            disabled={isMutating}
-          />
-
-          <Switch
-            label={t('library:editor.showcaseLabel')}
-            value={entry.showInShowcase}
-            onValueChange={onShowcaseChange}
-            disabled={isMutating || entry.isManual}
-          />
-
-          <View style={{ gap: spacing.xs }}>
-            <TextInput
-              label={t('library:editor.privateNoteLabel')}
-              value={noteDraft}
-              onChangeText={onChangeNoteDraft}
-              placeholder={t('library:editor.privateNotePlaceholder')}
-              multiline
-              numberOfLines={3}
-            />
-            <Button
-              label={t('common:actions.save')}
-              variant="secondary"
-              size="sm"
-              disabled={isMutating}
-              onPress={onSaveNote}
+            ) : null}
+            <IconButton
+              iconName={quickActionIcon}
+              variant="tinted"
+              size="md"
+              disabled={isMutating || (isChapterLabelMode && onOpenEditor === undefined)}
+              onPress={handleQuickAction}
+              accessibilityLabel={quickActionA11y}
+              {...(isChapterLabelMode ? { testID: 'detail-progress-open-editor-button' } : {})}
             />
           </View>
-
-          <Button
-            label={t('library:actions.removeEntry')}
-            variant="danger"
-            size="sm"
-            disabled={isMutating}
-            onPress={onRequestDelete}
-          />
         </View>
-      )}
+
+        <ProgressBar value={progressPercent} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionCard: {
+  section: {
     width: '100%',
+    gap: 11,
   },
-  sectionHeaderRow: {
+  trackingCard: {
+    width: '100%',
+    borderRadius: 15,
+    padding: 13,
+    gap: 8,
+  },
+  trackingTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
-  actionRow: {
+  trackingMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  trackingActions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
 });

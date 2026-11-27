@@ -1,9 +1,23 @@
 {
   "title": "Profile",
+  "publicViewButton": "Public view",
+  "summarySection": "Summary",
+  "editLink": "Edit",
+  "tierListsSection": "Tier lists",
   "guest": {
     "heading": "Guest profile",
+    "title": "Guest profile",
     "description": "Your summary is calculated on this device. Sign in to enable cloud sync and a shareable profile.",
-    "signInCta": "Sign in or create account"
+    "signInCta": "Sign in or create account",
+    "cta": "Sign in or create account",
+    "localSummary": "Local summary",
+    "showcaseLocked": "Create an account to showcase your favorite titles on your profile."
+  },
+  "editor": {
+    "photoTitle": "Profile photo",
+    "visibilityLabel": "Visibility",
+    "showcaseHeading": "Featured in showcase",
+    "saveChanges": "Save changes"
   },
   "edit": {
     "title": "Edit profile",
@@ -47,6 +61,8 @@
     "openInApp": "Open in Mangux",
     "updatedAt": "Last updated: {{date}}"
   },
+  "previewNotice": "Visitors see your profile exactly like this.",
+  "retryLoad": "Try again",
   "validation": {
     "displayNameRequired": "Display name is required.",
     "handleRequired": "Handle is required.",

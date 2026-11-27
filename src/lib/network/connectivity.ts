@@ -32,7 +32,50 @@ function updateLocalConnectivity(nextOnline: boolean): void {
   }
 }
 
+function isBrowserDomEnvironment(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    typeof window.addEventListener === 'function'
+  );
+}
+
+function readBrowserConnectivitySnapshot(): ConnectivitySnapshot {
+  const online =
+    typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean'
+      ? true
+      : navigator.onLine;
+  return {
+    isConnected: online,
+    isInternetReachable: online,
+  };
+}
+
+function createBrowserConnectivityAdapter(): NetInfoAdapter | null {
+  if (!isBrowserDomEnvironment()) {
+    return null;
+  }
+  return {
+    addEventListener: (listener) => {
+      const emitCurrent = (): void => {
+        listener(readBrowserConnectivitySnapshot());
+      };
+      window.addEventListener('online', emitCurrent);
+      window.addEventListener('offline', emitCurrent);
+      return () => {
+        window.removeEventListener('online', emitCurrent);
+        window.removeEventListener('offline', emitCurrent);
+      };
+    },
+    fetch: () => Promise.resolve(readBrowserConnectivitySnapshot()),
+  };
+}
+
 async function loadDefaultNetInfoAdapter(): Promise<NetInfoAdapter | null> {
+  const browserAdapter = createBrowserConnectivityAdapter();
+  if (browserAdapter !== null) {
+    return browserAdapter;
+  }
   try {
     const netInfoModule = await import('@react-native-community/netinfo');
     const candidate = netInfoModule.default;

@@ -1,4 +1,4 @@
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 export type SqlValue = string | number | null;
 
@@ -12,6 +12,6 @@ export interface SqliteDriver {
   run(sql: string, params?: readonly SqlValue[]): Promise<SqliteRunResult>;
   getFirst(sql: string, params?: readonly SqlValue[]): Promise<unknown | null>;
   getAll(sql: string, params?: readonly SqlValue[]): Promise<readonly unknown[]>;
-  withTransaction<T>(task: () => Promise<T>): Promise<T>;
+  withTransaction<T>(task: (tx: SqliteDriver) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }

@@ -18,28 +18,33 @@ const mergeGuestBatchResponseSchema = z.object({
 });
 
 function buildMergeBatchRpcPayload(payload: GuestMergeCommitPayload): Json {
-  const entries: Json[] = payload.entries.map((entry) => ({
-    mediaId: toSupabaseUuid(entry.mediaId),
-    mediaKind: entry.mediaKind,
-    trackingFormat: entry.trackingFormat,
-    status: entry.status,
-    score: entry.score,
-    isFavorite: entry.isFavorite,
-    privateNote: entry.privateNote,
-    showInShowcase: entry.showInShowcase,
-    activeRunId: toSupabaseUuid(entry.activeRunId),
-    runCount: entry.runCount,
-    chapterProgressMode: entry.chapterProgress.mode,
-    chapterCounter:
-      entry.chapterProgress.mode === 'counter' ? entry.chapterProgress.chapterCount : 0,
-    chapterLastLabel:
-      entry.chapterProgress.mode === 'label' ? entry.chapterProgress.lastLabel : null,
-    volumeCount: entry.chapterProgress.volumeCount,
-    isManual: entry.isManual,
-    snapshotTitle: entry.snapshotTitle,
-    snapshotPosterUrl: entry.snapshotPosterUrl,
-    resolution: 'keep_guest',
-  }));
+  const entries: Json[] = payload.entries.map((entry) => {
+    const resolution = payload.entryResolutions?.[entry.mediaId] ?? 'keep_guest';
+    return {
+      mediaId: toSupabaseUuid(entry.mediaId),
+      mediaKind: entry.mediaKind,
+      trackingFormat: entry.trackingFormat,
+      status: entry.status,
+      score: entry.score,
+      isFavorite: entry.isFavorite,
+      privateNote: entry.privateNote,
+      showInShowcase: entry.showInShowcase,
+      activeRunId: toSupabaseUuid(entry.activeRunId),
+      runCount: entry.runCount,
+      chapterProgressMode: entry.chapterProgress.mode,
+      chapterCounter:
+        entry.chapterProgress.mode === 'counter' ? entry.chapterProgress.chapterCount : 0,
+      chapterLastLabel:
+        entry.chapterProgress.mode === 'label' ? entry.chapterProgress.lastLabel : null,
+      volumeCount: entry.chapterProgress.volumeCount,
+      episodeSeasonNumber: entry.episodeProgress?.seasonNumber ?? null,
+      episodeNumber: entry.episodeProgress?.episodeNumber ?? null,
+      isManual: entry.isManual,
+      snapshotTitle: entry.snapshotTitle,
+      snapshotPosterUrl: entry.snapshotPosterUrl,
+      resolution,
+    };
+  });
 
   const unitProgress: Json[] = payload.unitProgress.map((unit) => ({
     mediaId: toSupabaseUuid(unit.mediaId),
@@ -53,9 +58,22 @@ function buildMergeBatchRpcPayload(payload: GuestMergeCommitPayload): Json {
     actionId: toSupabaseUuid(unit.actionId),
   }));
 
+  const manualMedia: Json[] = payload.manualMedia.map((manual) => ({
+    id: toSupabaseUuid(manual.id),
+    mediaId: toSupabaseUuid(manual.id),
+    kind: manual.kind,
+    trackingFormat: manual.trackingFormat,
+    title: manual.title,
+    totalUnits: manual.totalUnits,
+    runtimeMinutes: manual.runtimeMinutes,
+    lastChapterLabel: manual.lastChapterLabel,
+    releaseStatus: manual.releaseStatus,
+  }));
+
   return {
     entries,
     unitProgress,
+    manualMedia,
   };
 }
 

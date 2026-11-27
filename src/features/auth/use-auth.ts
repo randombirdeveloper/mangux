@@ -127,6 +127,8 @@ export async function checkGuestHasLocalRecords(
   }
 }
 
+export type AuthCallbackFailureReason = 'expired' | 'invalid' | 'replayed' | 'network';
+
 export type HandleCallbackOutcome =
   | {
       readonly status: 'verified';
@@ -136,17 +138,32 @@ export type HandleCallbackOutcome =
     }
   | {
       readonly status: 'invalid';
-      readonly reason: 'expired' | 'malformed';
+      readonly reason: 'expired' | 'replayed' | 'malformed';
+      readonly failureReason: AuthCallbackFailureReason;
       readonly callbackType: AuthCallbackType | null;
       readonly recoveryAction: AuthCallbackRecoveryAction;
       readonly error: AppError;
     }
   | {
       readonly status: 'failed';
+      readonly failureReason: AuthCallbackFailureReason;
       readonly callbackType: AuthCallbackType;
       readonly recoveryAction: AuthCallbackRecoveryAction;
       readonly error: AppError;
     };
+
+function classifyCallbackFailureReason(error: AppError): AuthCallbackFailureReason {
+  if (error.retryable) {
+    return 'network';
+  }
+  if (error.kind === 'conflict' || error.messageKey === 'auth:callback.replayedBody') {
+    return 'replayed';
+  }
+  if (error.kind === 'reauthRequired' || error.messageKey === 'auth:callback.expiredBody') {
+    return 'expired';
+  }
+  return 'invalid';
+}
 
 export async function executeAuthCallback(options: {
   readonly input: string | Record<string, string | undefined>;
@@ -162,9 +179,16 @@ export async function executeAuthCallback(options: {
 
   if (!parsed.ok) {
     useAuthStore.getState().setLastAuthError(parsed.error);
+    const failureReason: AuthCallbackFailureReason =
+      parsed.reason === 'expired'
+        ? 'expired'
+        : parsed.reason === 'replayed'
+          ? 'replayed'
+          : 'invalid';
     return {
       status: 'invalid',
       reason: parsed.reason,
+      failureReason,
       callbackType: parsed.callbackType,
       recoveryAction: parsed.recoveryAction,
       error: parsed.error,
@@ -178,10 +202,16 @@ export async function executeAuthCallback(options: {
 
   if (!runResult.result.ok) {
     useAuthStore.getState().setLastAuthError(runResult.result.error);
+    const failureReason = classifyCallbackFailureReason(runResult.result.error);
     const recoveryAction: AuthCallbackRecoveryAction =
-      runResult.result.error.kind === 'reauthRequired' ? 'requestNewLink' : 'backToSignIn';
+      failureReason === 'network'
+        ? 'retry'
+        : failureReason === 'expired'
+          ? 'requestNewLink'
+          : 'backToSignIn';
     return {
       status: 'failed',
+      failureReason,
       callbackType: parsed.callback.type,
       recoveryAction,
       error: runResult.result.error,

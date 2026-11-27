@@ -9,6 +9,7 @@ import {
 } from '@/features/auth';
 
 import {
+  buildAuthCallbackRedirectUrl,
   firstParam,
   parseAuthCallbackRouteParams,
   resolveSafeReturnHref,
@@ -99,11 +100,14 @@ export default function AuthCallbackRoute(): ReactElement {
     }
   }, [router]);
 
+  const redirectTo = buildAuthCallbackRedirectUrl(validatedParams.returnTo);
+
   return (
     <AuthCallbackScreen
       {...(rawDeepLinkUrl !== undefined
         ? { rawUrl: rawDeepLinkUrl }
         : { params: validatedParams })}
+      redirectTo={redirectTo}
       onSuccess={handleSuccess}
       onNavigateSignIn={handleNavigateSignIn}
       onNavigateResetPassword={handleNavigateResetPassword}

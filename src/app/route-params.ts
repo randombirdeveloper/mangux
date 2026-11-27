@@ -15,6 +15,7 @@ import {
 } from '@/types';
 
 const MEDIA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 const MAX_RETURN_TO_LENGTH = 256;
 const MAX_MANUAL_TITLE_LENGTH = 200;
@@ -36,6 +37,16 @@ export const mediaIdParamSchema = z
   .max(128)
   .regex(MEDIA_ID_PATTERN)
   .refine((value) => !value.includes('..'));
+
+export const uuidParamSchema = z.string().trim().regex(UUID_PATTERN);
+
+export const tierBoardKindParamSchema = z.enum(['list', 'template']);
+export type TierBoardKindParam = z.infer<typeof tierBoardKindParamSchema>;
+
+export const newTierBoardParamsSchema = z.object({
+  kind: tierBoardKindParamSchema.optional(),
+  fromBoardId: uuidParamSchema.optional(),
+});
 
 export const handleParamSchema = z
   .string()
@@ -64,6 +75,13 @@ export const libraryParamsSchema = z.object({
     .trim()
     .min(1)
     .max(MAX_MANUAL_TITLE_LENGTH)
+    .refine((value) => !CONTROL_CHAR_PATTERN.test(value))
+    .optional(),
+  manualNonce: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
     .refine((value) => !CONTROL_CHAR_PATTERN.test(value))
     .optional(),
 });
@@ -116,6 +134,45 @@ export function parseMediaIdParam(raw: string | string[] | undefined): string | 
   return parsed.success ? parsed.data : null;
 }
 
+export function parseUuidParam(raw: string | string[] | undefined): string | null {
+  const candidate = firstParam(raw);
+  if (candidate === undefined) {
+    return null;
+  }
+  const parsed = uuidParamSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseTierBoardIdParam(raw: string | string[] | undefined): string | null {
+  return parseUuidParam(raw);
+}
+
+export function parseShareIdParam(raw: string | string[] | undefined): string | null {
+  return parseUuidParam(raw);
+}
+
+export interface ParsedNewTierBoardRouteParams {
+  readonly kind?: TierBoardKindParam;
+  readonly fromBoardId?: string;
+}
+
+export function parseNewTierBoardRouteParams(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): ParsedNewTierBoardRouteParams {
+  const kindCandidate = firstParam(raw.kind);
+  const fromBoardIdCandidate = firstParam(raw.fromBoardId);
+
+  const parsedKind =
+    kindCandidate !== undefined ? tierBoardKindParamSchema.safeParse(kindCandidate) : null;
+  const parsedFromBoardId =
+    fromBoardIdCandidate !== undefined ? parseUuidParam(fromBoardIdCandidate) : null;
+
+  return {
+    ...(parsedKind !== null && parsedKind.success ? { kind: parsedKind.data } : {}),
+    ...(parsedFromBoardId !== null ? { fromBoardId: parsedFromBoardId } : {}),
+  };
+}
+
 export function parseHandleParam(raw: string | string[] | undefined): string | null {
   const candidate = firstParam(raw);
   if (candidate === undefined) {
@@ -153,6 +210,7 @@ export function parseDiscoverRouteParams(
 export interface ParsedLibraryRouteParams {
   readonly openManualAdd: boolean;
   readonly manualTitle?: string;
+  readonly manualNonce?: string;
 }
 
 export function parseLibraryRouteParams(
@@ -160,6 +218,7 @@ export function parseLibraryRouteParams(
 ): ParsedLibraryRouteParams {
   const rawOpen = firstParam(raw.openManualAdd);
   const rawTitle = firstParam(raw.manualTitle);
+  const rawNonce = firstParam(raw.manualNonce);
 
   const parsedOpen =
     rawOpen !== undefined ? libraryBooleanStringSchema.safeParse(rawOpen) : null;
@@ -167,11 +226,18 @@ export function parseLibraryRouteParams(
     rawTitle !== undefined
       ? libraryParamsSchema.shape.manualTitle.safeParse(rawTitle)
       : null;
+  const parsedNonce =
+    rawNonce !== undefined
+      ? libraryParamsSchema.shape.manualNonce.safeParse(rawNonce)
+      : null;
 
   return {
     openManualAdd: parsedOpen !== null && parsedOpen.success ? parsedOpen.data : false,
     ...(parsedTitle !== null && parsedTitle.success && parsedTitle.data !== undefined
       ? { manualTitle: parsedTitle.data }
+      : {}),
+    ...(parsedNonce !== null && parsedNonce.success && parsedNonce.data !== undefined
+      ? { manualNonce: parsedNonce.data }
       : {}),
   };
 }
@@ -263,6 +329,10 @@ export function resolveSafeReturnHref(rawReturnTo: string | null | undefined): H
       return '/profile/settings';
     case '/profile/statistics':
       return '/profile/statistics';
+    case '/tier-lists':
+      return '/tier-lists';
+    case '/tier-lists/new':
+      return '/tier-lists/new';
     default:
       break;
   }
@@ -286,6 +356,62 @@ export function resolveSafeReturnHref(rawReturnTo: string | null | undefined): H
       const validHandle = decodedHandle !== null ? parseHandleParam(decodedHandle) : null;
       if (validHandle !== null) {
         return { pathname: '/u/[handle]', params: { handle: validHandle } };
+      }
+    }
+    return '/';
+  }
+
+  if (normalizedPath.startsWith('/tier-lists/')) {
+    const remainder = normalizedPath.slice('/tier-lists/'.length);
+    const segments = remainder.split('/');
+    if (segments.length === 1 && segments[0] !== undefined) {
+      const decodedId = decodeSegmentSafely(segments[0]);
+      const validId = decodedId !== null ? parseTierBoardIdParam(decodedId) : null;
+      if (validId !== null) {
+        return { pathname: '/tier-lists/[id]', params: { id: validId } };
+      }
+    } else if (segments.length === 2 && segments[0] !== undefined && segments[1] === 'edit') {
+      const decodedId = decodeSegmentSafely(segments[0]);
+      const validId = decodedId !== null ? parseTierBoardIdParam(decodedId) : null;
+      if (validId !== null) {
+        return { pathname: '/tier-lists/[id]/edit', params: { id: validId } };
+      }
+    }
+    return '/';
+  }
+
+  if (normalizedPath.startsWith('/tier-templates/')) {
+    const remainder = normalizedPath.slice('/tier-templates/'.length);
+    const segments = remainder.split('/');
+    if (segments.length === 2 && segments[0] !== undefined && segments[1] === 'edit') {
+      const decodedId = decodeSegmentSafely(segments[0]);
+      const validId = decodedId !== null ? parseTierBoardIdParam(decodedId) : null;
+      if (validId !== null) {
+        return { pathname: '/tier-templates/[id]/edit', params: { id: validId } };
+      }
+    }
+    return '/';
+  }
+
+  if (normalizedPath.startsWith('/t/')) {
+    const rawShareSegment = normalizedPath.slice('/t/'.length);
+    if (!rawShareSegment.includes('/')) {
+      const decodedShareId = decodeSegmentSafely(rawShareSegment);
+      const validShareId = decodedShareId !== null ? parseShareIdParam(decodedShareId) : null;
+      if (validShareId !== null) {
+        return { pathname: '/t/[shareId]', params: { shareId: validShareId } };
+      }
+    }
+    return '/';
+  }
+
+  if (normalizedPath.startsWith('/templates/')) {
+    const rawShareSegment = normalizedPath.slice('/templates/'.length);
+    if (!rawShareSegment.includes('/')) {
+      const decodedShareId = decodeSegmentSafely(rawShareSegment);
+      const validShareId = decodedShareId !== null ? parseShareIdParam(decodedShareId) : null;
+      if (validShareId !== null) {
+        return { pathname: '/templates/[shareId]', params: { shareId: validShareId } };
       }
     }
     return '/';

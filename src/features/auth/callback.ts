@@ -34,7 +34,7 @@ export interface ParsedAuthCallback {
   readonly dedupeKey: string;
 }
 
-export type AuthCallbackRecoveryAction = 'requestNewLink' | 'backToSignIn';
+export type AuthCallbackRecoveryAction = 'requestNewLink' | 'backToSignIn' | 'retry';
 
 export type ParseAuthCallbackResult =
   | {
@@ -43,7 +43,7 @@ export type ParseAuthCallbackResult =
     }
   | {
       readonly ok: false;
-      readonly reason: 'expired' | 'malformed';
+      readonly reason: 'expired' | 'replayed' | 'malformed';
       readonly callbackType: AuthCallbackType | null;
       readonly recoveryAction: AuthCallbackRecoveryAction;
       readonly error: AppError;
@@ -75,8 +75,19 @@ function classifyCallbackErrorReason(
   errorCode: string | null,
   errorValue: string | null,
   errorDescription: string | null,
-): 'expired' | 'malformed' {
+): 'expired' | 'replayed' | 'malformed' {
   const combined = `${errorCode ?? ''} ${errorValue ?? ''} ${errorDescription ?? ''}`.toLowerCase();
+  if (
+    combined.includes('flow_state_not_found') ||
+    combined.includes('already_used') ||
+    combined.includes('already used') ||
+    combined.includes('token_already_used') ||
+    combined.includes('replayed') ||
+    combined.includes('already_confirmed') ||
+    combined.includes('already confirmed')
+  ) {
+    return 'replayed';
+  }
   if (
     combined.includes('expired') ||
     combined.includes('otp_expired') ||
@@ -178,12 +189,20 @@ export function parseAuthCallbackParams(
               messageKey: 'auth:callback.expiredBody',
               retryable: false,
             })
-          : createAppError({
-              kind: 'validation',
-              messageKey: 'auth:callback.expiredBody',
-              field: null,
-              retryable: false,
-            }),
+          : reason === 'replayed'
+            ? createAppError({
+                kind: 'conflict',
+                messageKey: 'auth:callback.replayedBody',
+                field: 'token',
+                serverRevision: 0,
+                retryable: false,
+              })
+            : createAppError({
+                kind: 'validation',
+                messageKey: 'auth:callback.expiredBody',
+                field: null,
+                retryable: false,
+              }),
     };
   }
 
@@ -255,6 +274,17 @@ export interface DeduplicatedCallbackRun<T> {
   readonly result: T;
 }
 
+const retryableErrorOutcomeSchema = z.object({
+  ok: z.literal(false),
+  error: z.object({
+    retryable: z.literal(true),
+  }),
+});
+
+function shouldCacheCallbackOutcome(result: unknown): boolean {
+  return !retryableErrorOutcomeSchema.safeParse(result).success;
+}
+
 export class CallbackDeduplicator<T> {
   private readonly completed = new Map<string, T>();
   private readonly inFlight = new Map<string, Promise<T>>();
@@ -281,7 +311,9 @@ export class CallbackDeduplicator<T> {
     this.inFlight.set(key, executionPromise);
     try {
       const result = await executionPromise;
-      this.completed.set(key, result);
+      if (shouldCacheCallbackOutcome(result)) {
+        this.completed.set(key, result);
+      }
       return {
         deduplicated: false,
         result,

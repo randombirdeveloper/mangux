@@ -62,6 +62,7 @@ import {
 } from '@/features/auth';
 import { SqliteLibraryRepository } from '@/features/library';
 import { InMemoryProfileRepository } from '@/features/profile';
+import { SqliteTierListRepository, createBoard } from '@/features/tier-lists/core';
 import { createAppQueryClient } from '@/lib/query';
 import { MemorySqliteDriver } from '@/lib/storage';
 import {
@@ -77,6 +78,11 @@ import {
   type AccountDataRemoteAdapter,
   type AccountDataRpcClient,
 } from './account-data-remote';
+import {
+  cleanupStaleExportTempFiles,
+  deliverExportJson,
+  type ExportFileSystemPort,
+} from './export-delivery';
 import {
   ACCOUNT_DELETION_CONFIRMATION_WORD,
   buildAccountDataExport,
@@ -159,12 +165,29 @@ describe('Settings account data export and deletion', () => {
 
     const exportKeys = Object.keys(aliceExport);
     expect(exportKeys.sort()).toEqual([
-      'entries',
       'exportedAt',
+      'hasUnsyncedLocalChanges',
+      'pendingOutboxCount',
+      'schemaVersion',
+      'scopeType',
+      'sections',
+      'snapshotSource',
+    ]);
+    expect(aliceExport.schemaVersion).toBe(1);
+    expect(aliceExport.scopeType).toBe('account');
+    expect(aliceExport.snapshotSource).toBe('localSqlite');
+    expect(aliceExport.hasUnsyncedLocalChanges).toBe(true);
+    expect(aliceExport.pendingOutboxCount).toBe(2);
+    expect(Object.keys(aliceExport.sections).sort()).toEqual([
+      'entries',
       'manualMedia',
-      'scopeId',
+      'preferences',
+      'profile',
+      'stats',
       'unitProgress',
     ]);
+    expect(aliceExport.sections.entries).toHaveLength(1);
+    expect(aliceExport.sections.stats.countsByKind.movie).toBe(1);
 
     const firstEntry = aliceExport.entries[0];
     expect(firstEntry).toBeDefined();
@@ -356,7 +379,10 @@ describe('Settings account data export and deletion', () => {
 
   it('validates Supabase account export and deletion RPC responses and maps RPC errors', async () => {
     const mockClient: AccountDataRpcClient = {
-      async rpc(fn: string, params?: { readonly p_confirmation: string }) {
+      async rpc(
+        fn: string,
+        params?: { readonly p_confirmation?: string; readonly p_status_token?: string },
+      ) {
         if (fn === 'request_account_export') {
           return {
             data: {
@@ -367,15 +393,64 @@ describe('Settings account data export and deletion', () => {
             error: null,
           };
         }
+        if (fn === 'get_account_deletion_status') {
+          if (params?.p_status_token === 'valid-token') {
+            return {
+              data: {
+                found: true,
+                status: 'completed',
+                requestedAt: '2026-11-26T00:01:00Z',
+                completedAt: '2026-11-26T00:05:00Z',
+                expiresAt: '2026-12-26T00:01:00Z',
+              },
+              error: null,
+            };
+          }
+          return { data: { found: false }, error: null };
+        }
         return {
           data: {
             requestId: 'del-1',
             status: 'pending',
             profileClosed: params?.p_confirmation === 'DELETE',
             requestedAt: '2026-11-26T00:01:00Z',
+            statusToken: 'valid-token',
+            statusExpiresAt: '2026-12-26T00:01:00Z',
           },
           error: null,
         };
+      },
+      from: () => ({
+        select: () => ({
+          eq: (_col, val) => ({
+            maybeSingle: async () =>
+              val === 'exp-ready'
+                ? {
+                    data: {
+                      id: 'exp-ready',
+                      status: 'completed',
+                      storage_object_path: 'user-1/exp-ready.json',
+                    },
+                    error: null,
+                  }
+                : {
+                    data: {
+                      id: val,
+                      status: 'pending',
+                      storage_object_path: null,
+                    },
+                    error: null,
+                  },
+          }),
+        }),
+      }),
+      storage: {
+        from: () => ({
+          download: async () => ({
+            data: JSON.stringify({ schemaVersion: 1, sections: {} }),
+            error: null,
+          }),
+        }),
       },
     };
 
@@ -385,11 +460,31 @@ describe('Settings account data export and deletion', () => {
       status: 'pending',
       requestedAt: '2026-11-26T00:00:00Z',
     });
+    await expect(adapter.downloadAccountExport('exp-pending')).resolves.toEqual({
+      status: 'pending',
+      exportStatus: 'pending',
+    });
+    await expect(adapter.downloadAccountExport('exp-ready')).resolves.toEqual({
+      status: 'ready',
+      payload: { schemaVersion: 1, sections: {} },
+    });
     await expect(adapter.requestDeletion('DELETE')).resolves.toEqual({
       requestId: 'del-1',
       status: 'pending',
       profileClosed: true,
       requestedAt: '2026-11-26T00:01:00Z',
+      statusToken: 'valid-token',
+      statusExpiresAt: '2026-12-26T00:01:00Z',
+    });
+    await expect(adapter.checkDeletionStatus('valid-token')).resolves.toEqual({
+      found: true,
+      status: 'completed',
+      requestedAt: '2026-11-26T00:01:00Z',
+      completedAt: '2026-11-26T00:05:00Z',
+      expiresAt: '2026-12-26T00:01:00Z',
+    });
+    await expect(adapter.checkDeletionStatus('missing')).resolves.toEqual({
+      found: false,
     });
 
     const unauthorizedClient: AccountDataRpcClient = {
@@ -617,5 +712,191 @@ describe('Settings account data export and deletion', () => {
     expect(useAuthStore.getState().status).toBe('authenticated');
 
     queryClient.clear();
+  });
+
+  it('delivers export JSON across native file share, Share.share fallback, web download, and sweeps stale temp files', async () => {
+    const files = new Map<string, string>([
+      ['file:///cache/mangux-export-old-1.json', '{}'],
+      ['file:///cache/mangux-export-old-2.json', '{}'],
+      ['file:///cache/unrelated-image.png', 'png'],
+    ]);
+
+    const fileSystemPort: ExportFileSystemPort = {
+      cacheDirectory: 'file:///cache/',
+      async writeAsStringAsync(fileUri, contents) {
+        files.set(fileUri, contents);
+      },
+      async readDirectoryAsync(dirUri) {
+        const names: string[] = [];
+        for (const key of files.keys()) {
+          if (key.startsWith(dirUri)) {
+            names.push(key.slice(dirUri.length));
+          }
+        }
+        return names;
+      },
+      async deleteAsync(fileUri) {
+        files.delete(fileUri);
+      },
+    };
+
+    const sweptCount = await cleanupStaleExportTempFiles({
+      platformOs: 'ios',
+      fileSystem: fileSystemPort,
+    });
+    expect(sweptCount).toBe(2);
+    expect(files.has('file:///cache/unrelated-image.png')).toBe(true);
+    expect(files.size).toBe(1);
+
+    const sharedUrls: string[] = [];
+    const nativeFileRes = await deliverExportJson(
+      { schemaVersion: 1, hello: 'world' },
+      {
+        platformOs: 'ios',
+        fileSystem: fileSystemPort,
+        sharing: {
+          isAvailableAsync: async () => true,
+          shareAsync: async (url) => {
+            sharedUrls.push(url);
+            expect(files.has(url)).toBe(true);
+          },
+        },
+        nowMs: () => 123456,
+      },
+    );
+    expect(nativeFileRes).toEqual({
+      delivered: true,
+      channel: 'nativeFileShare',
+      fileName: 'mangux-export-123456.json',
+    });
+    expect(sharedUrls).toEqual(['file:///cache/mangux-export-123456.json']);
+    expect(files.has('file:///cache/mangux-export-123456.json')).toBe(false);
+
+    await expect(
+      deliverExportJson(
+        { schemaVersion: 1 },
+        {
+          platformOs: 'android',
+          fileSystem: fileSystemPort,
+          sharing: {
+            isAvailableAsync: async () => true,
+            shareAsync: async () => {
+              throw new Error('Share sheet failed');
+            },
+          },
+          nowMs: () => 222222,
+        },
+      ),
+    ).rejects.toThrow('Share sheet failed');
+    expect(files.has('file:///cache/mangux-export-222222.json')).toBe(false);
+
+    const fallbackMessages: string[] = [];
+    const fallbackRes = await deliverExportJson(
+      { schemaVersion: 1, fallback: true },
+      {
+        platformOs: 'ios',
+        fileSystem: fileSystemPort,
+        sharing: {
+          isAvailableAsync: async () => false,
+          shareAsync: async () => undefined,
+        },
+        nativeShare: async (input) => {
+          fallbackMessages.push(input.message);
+        },
+        nowMs: () => 333333,
+      },
+    );
+    expect(fallbackRes.channel).toBe('nativeTextShare');
+    expect(fallbackMessages[0]).toContain('"fallback": true');
+
+    const webDownloads: Array<{ readonly json: string; readonly name: string }> = [];
+    const webRes = await deliverExportJson(
+      { schemaVersion: 1, web: true },
+      {
+        platformOs: 'web',
+        webDownload: (json, name) => {
+          webDownloads.push({ json, name });
+        },
+        nowMs: () => 444444,
+      },
+    );
+    expect(webRes).toEqual({
+      delivered: true,
+      channel: 'webDownload',
+      fileName: 'mangux-export-444444.json',
+    });
+    expect(webDownloads[0]?.json).toContain('"web": true');
+  });
+
+  it('exports and purges scope-isolated tier boards alongside account library data', async () => {
+    const sharedDriver = new MemorySqliteDriver();
+    const libraryRepo = new SqliteLibraryRepository(sharedDriver);
+    const tierRepo = new SqliteTierListRepository(sharedDriver);
+    const secureStore = createMemorySecureStore();
+    const storage = new RememberMeStorageAdapter({
+      driver: secureStore.driver,
+      initialRememberMe: true,
+    });
+    const authRepo = new LocalPrototypeAuthRepository({ storage });
+    const profileRepo = new InMemoryProfileRepository();
+    const queryClient = createAppQueryClient();
+
+    await executeSignIn({
+      email: 'demo@mangux.app',
+      password: 'password123',
+      rememberMe: true,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      queryClient,
+    });
+
+    const scopeId = useAuthStore.getState().activeScopeId;
+    const userId = useAuthStore.getState().userId;
+
+    await tierRepo.initialize();
+    const aliceDoc = createBoard({
+      kind: 'list',
+      title: 'Alice Tier Board',
+      now: () => '2026-11-26T00:00:00.000Z',
+    });
+    await tierRepo.saveBoardDraft({ scopeId, document: aliceDoc });
+
+    const otherDoc = createBoard({
+      kind: 'list',
+      title: 'Other Account Board',
+      now: () => '2026-11-26T00:00:00.000Z',
+    });
+    await tierRepo.saveBoardDraft({ scopeId: 'user:other-tier-user', document: otherDoc });
+
+    const exported = await buildAccountDataExport({
+      scopeId,
+      libraryRepository: libraryRepo,
+      tierListsRepository: tierRepo,
+    });
+
+    expect(exported.sections.tierBoards).toHaveLength(1);
+    expect(exported.sections.tierBoards?.[0]?.title).toBe('Alice Tier Board');
+    expect(
+      exported.sections.tierBoards?.some((board) => board.title === 'Other Account Board'),
+    ).toBe(false);
+
+    const deletionResult = await executeAccountDeletion({
+      confirmation: {
+        confirmed: true,
+        confirmationText: ACCOUNT_DELETION_CONFIRMATION_WORD,
+      },
+      userId,
+      activeScopeId: scopeId,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      profileRepository: profileRepo,
+      tierListsRepository: tierRepo,
+      queryClient,
+    });
+
+    expect(deletionResult.ok).toBe(true);
+    expect(await tierRepo.listBoards(scopeId)).toHaveLength(0);
+    expect(await tierRepo.listOutbox(scopeId)).toHaveLength(0);
+    expect(await tierRepo.listBoards('user:other-tier-user')).toHaveLength(1);
   });
 });

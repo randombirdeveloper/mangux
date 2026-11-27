@@ -1,4 +1,4 @@
-appId: app.mangux.mobile
+appId: ${APP_ID}
 name: Sign-In Prompt and Guest Merge Preview, Skip, and Confirm
 tags:
   - auth

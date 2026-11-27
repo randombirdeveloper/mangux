@@ -6,6 +6,7 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
+    '\\.webp$': '<rootDir>/__mocks__/image-asset.js',
   },
   transform: {
     '^.+\\.tsx?$': [

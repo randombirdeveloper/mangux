@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { getAppConfig } from '../config';
 import type { Database } from './database.types';
 import { RememberMeStorageAdapter, type SupabaseAuthStorage } from './session-storage';
 
@@ -48,12 +49,10 @@ function isForbiddenServiceRoleKey(key: string): boolean {
 }
 
 function readPublicEnvConfig(): { url: string | undefined; publishableKey: string | undefined } {
-  const url =
-    typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_SUPABASE_URL : undefined;
+  const config = getAppConfig();
+  const url = config.supabaseUrl ?? undefined;
   const publishableKey =
-    (typeof process !== 'undefined'
-      ? process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-      : undefined) ??
+    config.supabasePublishableKey ??
     (typeof process !== 'undefined' ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY : undefined);
   return { url, publishableKey };
 }

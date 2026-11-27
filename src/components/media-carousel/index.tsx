@@ -8,7 +8,6 @@ import {
   Text,
   useWindowDimensions,
   View,
-  type GestureResponderEvent,
   type ListRenderItemInfo,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -200,6 +199,223 @@ export function MediaCarousel({
       const topBadgeLabel = item.badgeLabel ?? t('catalog:home.featuredTitle');
       const actionText = inspectLabel ?? t('common:actions.open');
 
+      const backdropMedia =
+        hasImage && item.imageUrl !== null ? (
+          <Image
+            source={resolveCatalogImageSource(item.imageUrl)}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={reduceMotion ? 0 : 200}
+            cachePolicy={imagePolicy.cachePolicy}
+            onError={() => handleImageError(item.id)}
+            accessibilityLabel={item.title}
+          />
+        ) : (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <View
+              style={[
+                styles.fallbackWarmGlow,
+                { backgroundColor: colors.accent, opacity: 0.26 },
+              ]}
+            />
+            <View
+              style={[
+                styles.fallbackCoolGlow,
+                { backgroundColor: colors.accentSoft, opacity: 0.72 },
+              ]}
+            />
+          </View>
+        );
+
+      if (isSpotlight) {
+        return (
+          <View
+            style={[
+              styles.slide,
+              {
+                width: cardWidth,
+                height: cardHeight,
+                borderRadius: radii.lg,
+                backgroundColor: colors.surfaceOverlay,
+                borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
+                borderWidth: highContrast ? 2 : 1,
+                marginRight: index === items.length - 1 ? 0 : itemGap,
+              },
+            ]}
+          >
+            {backdropMedia}
+            <ScrimGradient variant="spotlight" />
+            <Pressable
+              onPress={() => onSelectItem(item)}
+              accessibilityRole="button"
+              accessibilityLabel={t('catalog:carousel.itemPosition', {
+                title: item.title,
+                index: index + 1,
+                total: items.length,
+              })}
+              style={(state) => ({
+                ...StyleSheet.absoluteFillObject,
+                backgroundColor: isPressableHovered(state) ? colors.surfaceHover : 'transparent',
+              })}
+            />
+            <View
+              pointerEvents="box-none"
+              style={[styles.spotlightContent, { padding: spacing.xl, gap: spacing.xl }]}
+            >
+              <View pointerEvents="box-none" style={[styles.spotlightEditorial, { gap: spacing.sm }]}>
+                <View pointerEvents="none" style={[styles.spotlightPillRow, { gap: spacing.xs }]}>
+                  <Badge label={topBadgeLabel} tone="accent" iconName="sparkles" />
+                  <Badge label={kindLabel} tone="overlay" />
+                  {shortScore !== null ? (
+                    <Badge label={`★ ${shortScore}`} tone="overlay" />
+                  ) : null}
+                </View>
+                <Text
+                  pointerEvents="none"
+                  style={{
+                    color: colors.onScrim,
+                    fontSize: typography.headline.fontSize,
+                    lineHeight: typography.headline.lineHeight,
+                    fontWeight: typography.headline.fontWeight,
+                    letterSpacing: -1.1,
+                  }}
+                  numberOfLines={2}
+                >
+                  {item.title}
+                </Text>
+                <Text
+                  pointerEvents="none"
+                  style={{
+                    color: colors.onScrimMuted,
+                    fontSize: typography.caption.fontSize,
+                    lineHeight: typography.caption.lineHeight,
+                    fontWeight: typography.caption.fontWeight,
+                  }}
+                  numberOfLines={1}
+                >
+                  {spotlightMetaText}
+                </Text>
+                {trimmedOverview.length > 0 ? (
+                  <Text
+                    pointerEvents="none"
+                    style={{
+                      color: colors.onScrimMuted,
+                      fontSize: typography.body.fontSize,
+                      lineHeight: typography.body.lineHeight,
+                      fontWeight: typography.body.fontWeight,
+                    }}
+                    numberOfLines={3}
+                  >
+                    {trimmedOverview}
+                  </Text>
+                ) : null}
+                <View
+                  pointerEvents="box-none"
+                  style={[
+                    styles.spotlightActionRow,
+                    { gap: spacing.sm, marginTop: spacing.xs },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => onSelectItem(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${actionText}: ${item.title}`}
+                    style={(buttonState) => {
+                      const buttonHovered = isPressableHovered(buttonState);
+                      return [
+                        styles.heroAction,
+                        {
+                          backgroundColor: colors.heroActionBg,
+                          borderRadius: radii.sm,
+                          paddingHorizontal: spacing.md,
+                          opacity: buttonState.pressed ? 0.84 : buttonHovered ? 0.94 : 1,
+                          transform: reduceMotion
+                            ? undefined
+                            : [{ scale: buttonState.pressed ? 0.98 : 1 }],
+                        },
+                      ];
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: colors.heroActionText,
+                        fontSize: typography.label.fontSize,
+                        lineHeight: typography.label.lineHeight,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {actionText}
+                    </Text>
+                    <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+                  </Pressable>
+                  {secondaryActionLabel !== undefined && onSecondaryAction !== undefined ? (
+                    <Pressable
+                      onPress={() => onSecondaryAction(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={secondaryActionLabel}
+                      style={(buttonState) => {
+                        const buttonHovered = isPressableHovered(buttonState);
+                        return [
+                          styles.secondaryAction,
+                          {
+                            backgroundColor: colors.pillOverlayBg,
+                            borderRadius: radii.sm,
+                            paddingHorizontal: spacing.md,
+                            borderWidth: highContrast ? 1.5 : 1,
+                            borderColor:
+                              buttonHovered || highContrast
+                                ? colors.onScrim
+                                : colors.borderHover,
+                            opacity: buttonState.pressed ? 0.82 : 1,
+                          },
+                        ];
+                      }}
+                    >
+                      <Ionicons name="compass-outline" size={17} color={colors.onScrim} />
+                      <Text
+                        style={{
+                          color: colors.onScrim,
+                          fontSize: typography.label.fontSize,
+                          lineHeight: typography.label.lineHeight,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {secondaryActionLabel}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              {hasPoster && item.posterUrl !== null && item.posterUrl !== undefined ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.spotlightPosterFrame,
+                    {
+                      width: cardWidth >= 960 ? 168 : 144,
+                      borderRadius: radii.md,
+                      borderColor: highContrast ? colors.onScrim : colors.borderHover,
+                      backgroundColor: colors.surfaceOverlay,
+                    },
+                  ]}
+                >
+                  <Image
+                    source={resolveCatalogImageSource(item.posterUrl)}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                    cachePolicy={imagePolicy.cachePolicy}
+                    transition={reduceMotion ? 0 : 200}
+                    onError={() => handlePosterError(item.id)}
+                    accessibilityLabel={item.title}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        );
+      }
+
       return (
         <Pressable
           onPress={() => onSelectItem(item)}
@@ -232,250 +448,74 @@ export function MediaCarousel({
             ];
           }}
         >
-          {hasImage && item.imageUrl !== null ? (
-            <Image
-              source={resolveCatalogImageSource(item.imageUrl)}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              transition={reduceMotion ? 0 : 200}
-              cachePolicy={imagePolicy.cachePolicy}
-              onError={() => handleImageError(item.id)}
-              accessibilityLabel={item.title}
-            />
-          ) : (
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {backdropMedia}
+          <ScrimGradient variant="hero" />
+          <View style={styles.heroTop}>
+            <Badge label={topBadgeLabel} tone="overlay" iconName="sparkles" />
+            {shortScore !== null ? (
+              <Badge label={`★ ${shortScore}`} tone="overlay" />
+            ) : null}
+          </View>
+          <View style={styles.heroBottom}>
+            <Text
+              style={{
+                color: colors.onScrimMuted,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+              numberOfLines={1}
+            >
+              {metaParts.join(' · ')}
+            </Text>
+            <Text
+              style={{
+                color: colors.onScrim,
+                fontSize: typography.headline.fontSize,
+                lineHeight: typography.headline.lineHeight,
+                fontWeight: typography.headline.fontWeight,
+                letterSpacing: -1.4,
+              }}
+              numberOfLines={2}
+            >
+              {item.title}
+            </Text>
+            {!compact && trimmedOverview.length > 0 ? (
+              <Text
+                style={{
+                  color: colors.onScrimMuted,
+                  fontSize: typography.caption.fontSize,
+                  lineHeight: typography.caption.lineHeight,
+                }}
+                numberOfLines={2}
+              >
+                {trimmedOverview}
+              </Text>
+            ) : null}
+            <View pointerEvents="none" accessible={false} style={styles.actionRow}>
               <View
                 style={[
-                  styles.fallbackWarmGlow,
-                  { backgroundColor: colors.accent, opacity: 0.26 },
+                  styles.heroAction,
+                  {
+                    backgroundColor: colors.heroActionBg,
+                    borderRadius: radii.sm,
+                    paddingHorizontal: spacing.md,
+                  },
                 ]}
-              />
-              <View
-                style={[
-                  styles.fallbackCoolGlow,
-                  { backgroundColor: colors.accentSoft, opacity: 0.72 },
-                ]}
-              />
+              >
+                <Text
+                  style={{
+                    color: colors.heroActionText,
+                    fontSize: typography.label.fontSize,
+                    lineHeight: typography.label.lineHeight,
+                    fontWeight: '700',
+                  }}
+                >
+                  {actionText}
+                </Text>
+                <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+              </View>
             </View>
-          )}
-
-          {isSpotlight ? (
-            <>
-              <ScrimGradient variant="spotlight" />
-              <View style={[styles.spotlightContent, { padding: spacing.xl, gap: spacing.xl }]}>
-                <View style={[styles.spotlightEditorial, { gap: spacing.sm }]}>
-                  <View style={[styles.spotlightPillRow, { gap: spacing.xs }]}>
-                    <Badge label={topBadgeLabel} tone="accent" iconName="sparkles" />
-                    <Badge label={kindLabel} tone="overlay" />
-                    {shortScore !== null ? (
-                      <Badge label={`★ ${shortScore}`} tone="overlay" />
-                    ) : null}
-                  </View>
-                  <Text
-                    style={{
-                      color: colors.onScrim,
-                      fontSize: typography.headline.fontSize,
-                      lineHeight: typography.headline.lineHeight,
-                      fontWeight: typography.headline.fontWeight,
-                      letterSpacing: -1.1,
-                    }}
-                    numberOfLines={2}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text
-                    style={{
-                      color: colors.onScrimMuted,
-                      fontSize: typography.caption.fontSize,
-                      lineHeight: typography.caption.lineHeight,
-                      fontWeight: typography.caption.fontWeight,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {spotlightMetaText}
-                  </Text>
-                  {trimmedOverview.length > 0 ? (
-                    <Text
-                      style={{
-                        color: colors.onScrimMuted,
-                        fontSize: typography.body.fontSize,
-                        lineHeight: typography.body.lineHeight,
-                        fontWeight: typography.body.fontWeight,
-                      }}
-                      numberOfLines={3}
-                    >
-                      {trimmedOverview}
-                    </Text>
-                  ) : null}
-                  <View
-                    style={[
-                      styles.spotlightActionRow,
-                      { gap: spacing.sm, marginTop: spacing.xs },
-                    ]}
-                  >
-                    <View
-                      pointerEvents="none"
-                      accessible={false}
-                      style={[
-                        styles.heroAction,
-                        {
-                          backgroundColor: colors.heroActionBg,
-                          borderRadius: radii.sm,
-                          paddingHorizontal: spacing.md,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: colors.heroActionText,
-                          fontSize: typography.label.fontSize,
-                          lineHeight: typography.label.lineHeight,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {actionText}
-                      </Text>
-                      <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
-                    </View>
-                    {secondaryActionLabel !== undefined && onSecondaryAction !== undefined ? (
-                      <Pressable
-                        onPress={(event: GestureResponderEvent) => {
-                          event.stopPropagation();
-                          onSecondaryAction(item);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={secondaryActionLabel}
-                        style={(buttonState) => {
-                          const buttonHovered = isPressableHovered(buttonState);
-                          return [
-                            styles.secondaryAction,
-                            {
-                              backgroundColor: colors.pillOverlayBg,
-                              borderRadius: radii.sm,
-                              paddingHorizontal: spacing.md,
-                              borderWidth: highContrast ? 1.5 : 1,
-                              borderColor:
-                                buttonHovered || highContrast
-                                  ? colors.onScrim
-                                  : colors.borderHover,
-                              opacity: buttonState.pressed ? 0.82 : 1,
-                            },
-                          ];
-                        }}
-                      >
-                        <Ionicons name="compass-outline" size={17} color={colors.onScrim} />
-                        <Text
-                          style={{
-                            color: colors.onScrim,
-                            fontSize: typography.label.fontSize,
-                            lineHeight: typography.label.lineHeight,
-                            fontWeight: '700',
-                          }}
-                        >
-                          {secondaryActionLabel}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-
-                {hasPoster && item.posterUrl !== null && item.posterUrl !== undefined ? (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.spotlightPosterFrame,
-                      {
-                        width: cardWidth >= 960 ? 168 : 144,
-                        borderRadius: radii.md,
-                        borderColor: highContrast ? colors.onScrim : colors.borderHover,
-                        backgroundColor: colors.surfaceOverlay,
-                      },
-                    ]}
-                  >
-                    <Image
-                      source={resolveCatalogImageSource(item.posterUrl)}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                      cachePolicy={imagePolicy.cachePolicy}
-                      transition={reduceMotion ? 0 : 200}
-                      onError={() => handlePosterError(item.id)}
-                      accessibilityLabel={item.title}
-                    />
-                  </View>
-                ) : null}
-              </View>
-            </>
-          ) : (
-            <>
-              <ScrimGradient variant="hero" />
-              <View style={styles.heroTop}>
-                <Badge label={topBadgeLabel} tone="overlay" iconName="sparkles" />
-                {shortScore !== null ? (
-                  <Badge label={`★ ${shortScore}`} tone="overlay" />
-                ) : null}
-              </View>
-              <View style={styles.heroBottom}>
-                <Text
-                  style={{
-                    color: colors.onScrimMuted,
-                    fontSize: typography.micro.fontSize,
-                    lineHeight: typography.micro.lineHeight,
-                  }}
-                  numberOfLines={1}
-                >
-                  {metaParts.join(' · ')}
-                </Text>
-                <Text
-                  style={{
-                    color: colors.onScrim,
-                    fontSize: typography.headline.fontSize,
-                    lineHeight: typography.headline.lineHeight,
-                    fontWeight: typography.headline.fontWeight,
-                    letterSpacing: -1.4,
-                  }}
-                  numberOfLines={2}
-                >
-                  {item.title}
-                </Text>
-                {!compact && trimmedOverview.length > 0 ? (
-                  <Text
-                    style={{
-                      color: colors.onScrimMuted,
-                      fontSize: typography.caption.fontSize,
-                      lineHeight: typography.caption.lineHeight,
-                    }}
-                    numberOfLines={2}
-                  >
-                    {trimmedOverview}
-                  </Text>
-                ) : null}
-                <View pointerEvents="none" accessible={false} style={styles.actionRow}>
-                  <View
-                    style={[
-                      styles.heroAction,
-                      {
-                        backgroundColor: colors.heroActionBg,
-                        borderRadius: radii.sm,
-                        paddingHorizontal: spacing.md,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: colors.heroActionText,
-                        fontSize: typography.label.fontSize,
-                        lineHeight: typography.label.lineHeight,
-                        fontWeight: '700',
-                      }}
-                    >
-                      {actionText}
-                    </Text>
-                    <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
-                  </View>
-                </View>
-              </View>
-            </>
-          )}
+          </View>
         </Pressable>
       );
     },
@@ -492,6 +532,7 @@ export function MediaCarousel({
       colors.onScrim,
       colors.onScrimMuted,
       colors.pillOverlayBg,
+      colors.surfaceHover,
       colors.surfaceOverlay,
       compact,
       failedIds,

@@ -6,8 +6,10 @@ import {
 } from '@/features/catalog/repository';
 import {
   AniListProvider,
+  applyTombstoneToDetail,
   CatalogCacheStore,
   DEFAULT_PROVIDER_POLICIES,
+  filterMediaDetailByPolicy,
   KitsuProvider,
   MalProvider,
   MangaUpdatesProvider,
@@ -62,6 +64,21 @@ function makeEnabledTmdbPolicy(overrides: Partial<ProviderPolicy> = {}): Provide
     maxTtlSeconds: 86400,
     attributionText: TMDB_ATTRIBUTION_TEXT,
     ...overrides,
+  };
+}
+
+function makeEnabledMangaUpdatesPolicy(): ProviderPolicy {
+  return {
+    ...DEFAULT_PROVIDER_POLICIES.mangaupdates,
+    policyVersion: 2,
+    killSwitch: false,
+    defaultMode: 'live',
+    fieldCapabilities: {
+      core: 'live', titles: 'live', overview: 'live', artwork: 'disabled', ratings: 'disabled', units: 'disabled', external_ids: 'live',
+    },
+    allowedKinds: ['manga', 'manhwa', 'manhua'],
+    noStore: true,
+    attributionText: 'Metadata from MangaUpdates',
   };
 }
 
@@ -411,12 +428,30 @@ describe('TMDB provider adapter and gated provider stubs', () => {
       }
     }
 
-    const enabledKitsu = new KitsuProvider({
-      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+    const enabledAniList = new AniListProvider({
+      ...DEFAULT_PROVIDER_POLICIES.anilist,
       killSwitch: false,
       defaultMode: 'live',
     });
-    const enabledRes = await enabledKitsu.search({
+    const enabledAniListRes = await enabledAniList.search({
+      query: 'One Piece',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(enabledAniListRes.ok).toBe(false);
+    if (!enabledAniListRes.ok) {
+      expect(enabledAniListRes.error.kind).toBe('unsupportedOperation');
+    }
+
+    const enabledMal = new MalProvider({
+      ...DEFAULT_PROVIDER_POLICIES.mal,
+      killSwitch: false,
+      defaultMode: 'live',
+    });
+    const enabledMalRes = await enabledMal.search({
       query: 'One Piece',
       kind: 'manga',
       locale: 'en',
@@ -424,14 +459,575 @@ describe('TMDB provider adapter and gated provider stubs', () => {
       page: 1,
       safeMode: true,
     });
-    expect(enabledRes.ok).toBe(false);
-    if (!enabledRes.ok) {
-      expect(enabledRes.error.kind).toBe('unsupportedOperation');
+    expect(enabledMalRes.ok).toBe(false);
+    if (!enabledMalRes.ok) {
+      expect(enabledMalRes.error.kind).toBe('unsupportedOperation');
+    }
+  });
+
+  it('normalizes Kitsu anime, manga, manhwa, manhua search, details with categories and episodes, discover sorts/filters, safeMode, and 429', async () => {
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+
+    const capturedUrls: string[] = [];
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      nowProvider: () => Date.parse('2026-11-27T00:00:00.000Z'),
+      fetchFn: async (url) => {
+        capturedUrls.push(url);
+        if (url.includes('/anime/42/episodes')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'ep-1',
+                  type: 'episodes',
+                  attributes: {
+                    number: 1,
+                    seasonNumber: 1,
+                    canonicalTitle: 'Departure',
+                    synopsis: 'First episode synopsis',
+                    length: 24,
+                    airdate: '2025-01-10',
+                  },
+                },
+                {
+                  id: 'ep-2',
+                  type: 'episodes',
+                  attributes: {
+                    number: 2,
+                    seasonNumber: 1,
+                    titles: { en: 'Second Horizon' },
+                    length: null,
+                    airdate: '2027-01-10',
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        if (url.includes('/anime/42')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                id: '42',
+                type: 'anime',
+                attributes: {
+                  canonicalTitle: 'Clockwork Sky',
+                  titles: { en: 'Clockwork Sky', ja_jp: '時計の空' },
+                  synopsis: 'Airship adventures',
+                  subtype: 'TV',
+                  status: 'current',
+                  startDate: '2025-01-10',
+                  averageRating: '84.5',
+                  userCount: 1500,
+                  nsfw: false,
+                  posterImage: { large: 'https://media.kitsu.app/anime/42/poster.jpg' },
+                  coverImage: { large: 'https://media.kitsu.app/anime/42/cover.jpg' },
+                  episodeCount: 12,
+                  episodeLength: 23,
+                },
+                relationships: {
+                  categories: { data: [{ id: 'cat-1', type: 'categories' }] },
+                },
+              },
+              included: [
+                { id: 'cat-1', type: 'categories', attributes: { title: 'Adventure' } },
+                { id: 'cat-2', type: 'categories', attributes: { title: 'Unlinked Genre' } },
+              ],
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        if (url.includes('/anime')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: '42',
+                  type: 'anime',
+                  attributes: {
+                    canonicalTitle: 'Clockwork Sky',
+                    titles: { en: 'Clockwork Sky', ja_jp: '時計の空' },
+                    subtype: 'TV',
+                    status: 'current',
+                    startDate: '2025-01-10',
+                    averageRating: '84.5',
+                    userCount: 1500,
+                    nsfw: false,
+                    episodeCount: 12,
+                    episodeLength: 23,
+                  },
+                },
+                {
+                  id: '43',
+                  type: 'anime',
+                  attributes: {
+                    canonicalTitle: 'Restricted Show',
+                    subtype: 'TV',
+                    nsfw: true,
+                  },
+                },
+              ],
+              meta: { count: 2 },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        if (url.includes('filter%5Bsubtype%5D=manhwa')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: '701',
+                  type: 'manga',
+                  attributes: {
+                    canonicalTitle: 'Obsidian Peak',
+                    titles: { en: 'Obsidian Peak', ko_kr: '흑요석' },
+                    subtype: 'manhwa',
+                    status: 'finished',
+                    startDate: '2022-05-01',
+                    averageRating: '81.0',
+                    userCount: 900,
+                    nsfw: false,
+                    chapterCount: 110,
+                    volumeCount: 10,
+                  },
+                },
+              ],
+              meta: { count: 1 },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        if (url.includes('filter%5Bsubtype%5D=manhua')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: '801',
+                  type: 'manga',
+                  attributes: {
+                    canonicalTitle: 'Cloud Sect',
+                    titles: { en: 'Cloud Sect', zh_cn: '云宗' },
+                    subtype: 'manhua',
+                    status: 'current',
+                    startDate: '2024-03-15',
+                    averageRating: '78.2',
+                    userCount: 640,
+                    nsfw: false,
+                    chapterCount: 85,
+                    volumeCount: 8,
+                  },
+                },
+              ],
+              meta: { count: 1 },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '501',
+                type: 'manga',
+                attributes: {
+                  canonicalTitle: 'Ink Blade',
+                  titles: { en: 'Ink Blade', ja_jp: '墨刃' },
+                  subtype: 'manga',
+                  status: 'finished',
+                  startDate: '2020-02-01',
+                  averageRating: '88.0',
+                  userCount: 2200,
+                  nsfw: false,
+                  chapterCount: 64,
+                  volumeCount: 7,
+                },
+              },
+            ],
+            meta: { count: 1 },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const animeSearch = await kitsu.search({
+      query: 'Clockwork',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(animeSearch.ok).toBe(true);
+    if (animeSearch.ok) {
+      expect(animeSearch.data.items.map((item) => item.id)).toEqual(['kitsu:anime:42']);
+      expect(animeSearch.data.items[0]?.trackingFormat).toBe('episode');
+      expect(animeSearch.data.items[0]?.totalUnits).toBe(12);
+      expect(animeSearch.data.items[0]?.sourceRating?.score).toBe(8.45);
+    }
+
+    const unsafeSearch = await kitsu.search({
+      query: 'Clockwork',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: false,
+    });
+    expect(unsafeSearch.ok).toBe(true);
+    if (unsafeSearch.ok) {
+      expect(unsafeSearch.data.items.map((item) => item.id)).toEqual([
+        'kitsu:anime:42',
+        'kitsu:anime:43',
+      ]);
+    }
+
+    const mangaSearch = await kitsu.search({
+      query: 'Ink',
+      kind: 'manga',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(mangaSearch.ok && mangaSearch.data.items[0]?.kind).toBe('manga');
+    expect(capturedUrls.some((u) => u.includes('filter%5Bsubtype%5D=manga%2Coneshot%2Cdoujin%2Coel'))).toBe(true);
+
+    const manhwaSearch = await kitsu.search({
+      query: 'Obsidian',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(manhwaSearch.ok && manhwaSearch.data.items[0]?.kind).toBe('manhwa');
+    expect(manhwaSearch.ok && manhwaSearch.data.items[0]?.totalVolumes).toBe(10);
+
+    const manhuaSearch = await kitsu.search({
+      query: 'Cloud',
+      kind: 'manhua',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(manhuaSearch.ok && manhuaSearch.data.items[0]?.kind).toBe('manhua');
+    expect(manhuaSearch.ok && manhuaSearch.data.items[0]?.totalUnits).toBe(85);
+
+    const animeDetail = await kitsu.getDetails({
+      externalId: '42',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(animeDetail.ok).toBe(true);
+    if (animeDetail.ok) {
+      expect(animeDetail.data.genres).toEqual(['Adventure']);
+      expect(animeDetail.data.units).toHaveLength(2);
+      expect(animeDetail.data.units[0]?.numberLabel).toBe('E1');
+      expect(animeDetail.data.units[0]?.isReleased).toBe(true);
+      expect(animeDetail.data.units[1]?.runtimeMinutes).toBe(23);
+      expect(animeDetail.data.units[1]?.runtimeIsEstimate).toBe(true);
+      expect(animeDetail.data.units[1]?.isReleased).toBe(false);
+    }
+
+    const discoverTopRated = await kitsu.getDiscoverPage({
+      kind: 'anime',
+      sort: 'topRated',
+      genre: 'Martial Arts',
+      year: 2025,
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(discoverTopRated.ok).toBe(true);
+    expect(
+      capturedUrls.some(
+        (u) =>
+          u.includes('sort=-averageRating') &&
+          u.includes('filter%5Bcategories%5D=martial+arts') &&
+          u.includes('filter%5BseasonYear%5D=2025'),
+      ),
+    ).toBe(true);
+
+    const discoverManhuaRelease = await kitsu.getDiscoverPage({
+      kind: 'manhua',
+      sort: 'releaseDate',
+      year: 2024,
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(discoverManhuaRelease.ok && discoverManhuaRelease.data.items[0]?.kind).toBe('manhua');
+    expect(
+      capturedUrls.some(
+        (u) =>
+          u.includes('sort=-startDate') &&
+          u.includes('filter%5Bsubtype%5D=manhua') &&
+          u.includes('filter%5Byear%5D=2024'),
+      ),
+    ).toBe(true);
+
+    const rateLimiter = new ProviderRateLimiter({
+      liveMaxRequests: 5,
+      backgroundMaxRequests: 5,
+      windowMs: 1000,
+    });
+    const rateLimitedKitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      rateLimiter,
+      nowProvider: () => 1_700_000_000_000,
+      fetchFn: async () =>
+        new Response('Rate limited', { status: 429, headers: { 'Retry-After': '17' } }),
+    });
+    const rateLimitedRes = await rateLimitedKitsu.search({
+      query: 'Clockwork',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(rateLimitedRes.ok).toBe(false);
+    if (!rateLimitedRes.ok) {
+      expect(rateLimitedRes.error).toEqual({
+        kind: 'rateLimited',
+        provider: 'kitsu',
+        retryAfterSeconds: 17,
+        retryable: true,
+      });
+    }
+    expect(rateLimiter.tryConsume('kitsu', 'live').allowed).toBe(false);
+  });
+
+  it('normalizes verified MangaUpdates search hit titles, keeps chapter totals unknown, and validates details identity', async () => {
+    const calls: { readonly url: string; readonly init: RequestInit | undefined }[] = [];
+    const record = {
+      series_id: 18965750918,
+      title: 'The Superhuman Era',
+      type: 'Manhwa',
+      year: '2018',
+      associated: [{ title: 'Era of Overman' }],
+      completed: false,
+      latest_chapter: 244,
+      genres: [{ genre: 'Action' }],
+    };
+    const fetchFn: FetchLike = async (input, init) => {
+      calls.push({ url: input, init });
+      return new Response(JSON.stringify(calls.length === 1
+        ? { total_hits: 1, page: 1, per_page: 20, results: [{ record, hit_title: 'Superhuman Era' }] }
+        : record), { status: 200, headers: { 'Cache-Control': 'no-store' } });
+    };
+    const provider = new MangaUpdatesProvider({ policy: makeEnabledMangaUpdatesPolicy(), fetchFn });
+    const search = await provider.search({ query: 'Superhuman era', kind: 'manhwa', locale: 'en', region: 'US', page: 1, safeMode: true });
+    expect(search.ok).toBe(true);
+    if (search.ok) {
+      expect(search.data.items[0]?.aliases).toEqual(['Superhuman Era', 'Era of Overman']);
+      expect(search.data.items[0]?.totalUnits).toBeNull();
+      expect(search.data.items[0]?.expiresAt).toBeNull();
+    }
+    const requestBodyRaw: unknown = JSON.parse(String(calls[0]?.init?.body));
+    const requestBody = z.object({ search: z.string(), page: z.number(), perpage: z.number(), type: z.array(z.string()), exclude_genre: z.array(z.string()) }).parse(requestBodyRaw);
+    expect(calls[0]?.url).toContain('/series/search');
+    expect(requestBody).toEqual({ search: 'Superhuman era', page: 1, perpage: 20, type: ['Manhwa'], exclude_genre: ['adult', 'hentai', 'smut', 'erotica', 'mature'] });
+    const details = await provider.getDetails({ externalId: '18965750918', kind: 'manhwa', locale: 'en', region: 'US' });
+    expect(details.ok).toBe(true);
+    const wrongIdentity = await provider.getDetails({ externalId: '12', kind: 'manhwa', locale: 'en', region: 'US' });
+    expect(wrongIdentity.ok).toBe(false);
+  });
+
+  it('normalizes the verified Mount Hua search hit without creating a title alias', async () => {
+    const provider = new MangaUpdatesProvider({
+      policy: makeEnabledMangaUpdatesPolicy(),
+      fetchFn: async () => new Response(JSON.stringify({
+        total_hits: 1,
+        page: 1,
+        per_page: 20,
+        results: [{
+          record: {
+            series_id: 27507453126,
+            title: 'Return of the Blossoming Blade',
+            type: 'Manhwa',
+            completed: false,
+            genres: [{ genre: 'Action' }],
+          },
+          hit_title: 'Return of the Mount Hua Sect',
+        }],
+      }), { status: 200 }),
+    });
+    const result = await provider.search({
+      query: 'the return of hua sect',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.items[0]?.id).toBe('mangaupdates:manhwa:27507453126');
+      expect(result.data.items[0]?.titles.original).toBe('Return of the Blossoming Blade');
+      expect(result.data.items[0]?.aliases).toEqual(['Return of the Mount Hua Sect']);
+    }
+  });
+
+  it('caps normalized MangaUpdates item expiry to a shorter upstream max-age', async () => {
+    const policy: ProviderPolicy = {
+      ...makeEnabledMangaUpdatesPolicy(),
+      defaultMode: 'index',
+      fieldCapabilities: {
+        core: 'index', titles: 'index', overview: 'index', artwork: 'disabled', ratings: 'disabled', units: 'disabled', external_ids: 'index',
+      },
+      noStore: false,
+      maxTtlSeconds: 3600,
+    };
+    const provider = new MangaUpdatesProvider({
+      policy,
+      nowProvider: () => 100_000,
+      fetchFn: async () => new Response(JSON.stringify({
+        total_hits: 1,
+        page: 1,
+        per_page: 20,
+        results: [{ record: { series_id: 18965750918, title: 'The Superhuman Era', type: 'Manhwa', genres: [{ genre: 'Action' }] } }],
+      }), { status: 200, headers: { 'Cache-Control': 'public, max-age=5' } }),
+    });
+    const result = await provider.search({ query: 'Superhuman era', kind: 'manhwa', locale: 'en', region: 'US', page: 1, safeMode: true });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.retention).toEqual({ cacheMaxAgeSeconds: 5, noStore: false });
+      expect(result.data.items[0]?.expiresAt).toBe('1970-01-01T00:01:45.000Z');
+    }
+  });
+
+  it('keeps max-age zero results visible without reusable item expiry', async () => {
+    const policy: ProviderPolicy = {
+      ...makeEnabledMangaUpdatesPolicy(),
+      defaultMode: 'index',
+      fieldCapabilities: {
+        core: 'index', titles: 'index', overview: 'index', artwork: 'disabled', ratings: 'disabled', units: 'disabled', external_ids: 'index',
+      },
+      noStore: false,
+      maxTtlSeconds: 3600,
+    };
+    const provider = new MangaUpdatesProvider({
+      policy,
+      nowProvider: () => 100_000,
+      fetchFn: async () => new Response(JSON.stringify({
+        total_hits: 1,
+        page: 1,
+        per_page: 20,
+        results: [{ record: { series_id: 18965750918, title: 'The Superhuman Era', type: 'Manhwa', genres: [{ genre: 'Action' }] } }],
+      }), { status: 200, headers: { 'Cache-Control': 'public, max-age=0' } }),
+    });
+    const result = await provider.search({ query: 'Superhuman era', kind: 'manhwa', locale: 'en', region: 'US', page: 1, safeMode: true });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.retention).toEqual({ cacheMaxAgeSeconds: 0, noStore: false });
+      expect(result.data.items[0]?.id).toBe('mangaupdates:manhwa:18965750918');
+      expect(result.data.items[0]?.expiresAt).not.toBe('1970-01-01T00:01:40.000Z');
     }
   });
 });
 
 describe('catalog-api handler and mobile contract parity', () => {
+  it('routes manhwa search and canonical details to the enabled MangaUpdates adapter', async () => {
+    const policy: ProviderPolicy = {
+      ...makeEnabledMangaUpdatesPolicy(),
+      defaultMode: 'index',
+      fieldCapabilities: {
+        core: 'index', titles: 'index', overview: 'index', artwork: 'disabled', ratings: 'disabled', units: 'disabled', external_ids: 'index',
+      },
+      noStore: false,
+      maxTtlSeconds: 3600,
+    };
+    const record = {
+      series_id: 18965750918,
+      title: 'The Superhuman Era',
+      type: 'Manhwa',
+      associated: [{ title: 'Era of Overman' }],
+      completed: false,
+      genres: [{ genre: 'Action' }],
+    };
+    let upstreamCalls = 0;
+    let indexWrites = 0;
+    const provider = new MangaUpdatesProvider({
+      policy,
+      fetchFn: async (input) => {
+        upstreamCalls += 1;
+        const payload: unknown = input.endsWith('/series/search')
+          ? { total_hits: 1, page: 1, per_page: 20, results: [{ record, hit_title: 'Superhuman Era' }] }
+          : record;
+        return new Response(JSON.stringify(payload), { status: 200, headers: { 'Cache-Control': 'no-store' } });
+      },
+    });
+    const indexRepository: CatalogIndexRepository = {
+      async getHomeShelves() { return { featured: [], shelves: [], failedShelfIds: [], snapshotVersion: 'empty', partial: false }; },
+      async discover() { return { items: [], totalCount: 0, snapshotVersion: 'empty' }; },
+      async search() { return { items: [], totalCount: 0, snapshotVersion: 'empty' }; },
+      async getMediaById() { return null; },
+      async upsertLiveItems() { indexWrites += 1; },
+    };
+    const deps = {
+      indexRepository,
+      liveProviders: [provider],
+      policies: { mangaupdates: policy },
+      cache: new CatalogCacheStore<unknown>(),
+      singleFlight: new SingleFlightGroup<Response>(),
+    };
+    const searchResponse = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/search?q=Superhuman%20era&kind=manhwa'),
+      deps,
+    );
+    expect(searchResponse.status).toBe(200);
+    const searchPage = catalogPageResponseSchema.parse(await searchResponse.json());
+    expect(searchPage.items[0]?.id).toBe('mangaupdates:manhwa:18965750918');
+    expect(searchPage.items[0]?.aliases).toContain('Superhuman Era');
+    expect(searchResponse.headers.get('Cache-Control')).toContain('no-store');
+    expect(indexWrites).toBe(0);
+    const repeatedSearchResponse = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/search?q=Superhuman%20era&kind=manhwa'),
+      deps,
+    );
+    expect(repeatedSearchResponse.status).toBe(200);
+    const repeatedPage = catalogPageResponseSchema.parse(await repeatedSearchResponse.json());
+    expect(repeatedPage.items[0]?.id).toBe('mangaupdates:manhwa:18965750918');
+    expect(repeatedSearchResponse.headers.get('Cache-Control')).toContain('no-store');
+    expect(upstreamCalls).toBe(2);
+    const detailResponse = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/media/mangaupdates%3Amanhwa%3A18965750918'),
+      deps,
+    );
+    expect(detailResponse.status).toBe(200);
+    const mediaDetail = mediaDetailResponseSchema.parse(await detailResponse.json());
+    expect(mediaDetail.item.kind).toBe('manhwa');
+    expect(mediaDetail.item.titles.original).toBe('The Superhuman Era');
+    expect(detailResponse.headers.get('Cache-Control')).toBe('no-store');
+    expect(indexWrites).toBe(0);
+    expect(upstreamCalls).toBe(3);
+  });
+
   it('validates /v1/home, /v1/discover, /v1/search, /v1/media/:id with mobile Zod schemas, mount prefixes, and legacy params', async () => {
     const items = [makeSampleMediaItem('m1'), makeSampleMediaItem('m2'), makeSampleMediaItem('m3')];
     const detail = makeSampleMediaDetail('m1');
@@ -541,6 +1137,12 @@ describe('catalog-api handler and mobile contract parity', () => {
         mal: 'disabled',
         mangaupdates: 'disabled',
       },
+      operations: [{
+        provider: 'tmdb',
+        searchKinds: ['movie', 'series'],
+        discoveryKinds: ['movie', 'series'],
+        detailKinds: ['movie', 'series'],
+      }],
     });
   });
 
@@ -1458,6 +2060,7 @@ describe('catalog-api handler and mobile contract parity', () => {
       { p_kind: 'anime', p_sort: 'popular' },
       { p_kind: 'manga', p_sort: 'popular' },
       { p_kind: 'manhwa', p_sort: 'popular' },
+      { p_kind: 'manhua', p_sort: 'popular' },
     ]);
     expect(pgHome.shelves.map((shelf) => shelf.id)).toEqual([
       'trending',
@@ -1795,6 +2398,1336 @@ describe('catalog-worker execution, retries, DLQ, policy purge, and auth', () =>
       }),
     );
     expect(authRes.status).toBe(200);
+  });
+});
+
+describe('Upgraded MangaUpdatesProvider and multi-provider catalog-api orchestration', () => {
+  it('cleans MangaUpdates HTML/BBCode overview, maps posterUrl, sourceRating, getDetails latest_chapter totalUnits, and getDiscoverPage', async () => {
+    const policy: ProviderPolicy = {
+      ...makeEnabledMangaUpdatesPolicy(),
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'disabled',
+        external_ids: 'live',
+      },
+    };
+
+    const discoverPayloads: unknown[] = [];
+    const richRecord = {
+      series_id: 9912345,
+      title: 'Mount &amp; Blade Chronicles',
+      type: 'Manhwa',
+      year: '2024',
+      description: '<p>A martial hero &amp; wanderer&#8217;s tale.<br/>[b]Season 2[/b] &mdash; ongoing&hellip;</p>',
+      genres: [{ genre: 'Action' }, { genre: 'Martial Arts' }],
+      completed: false,
+      image: { url: { original: 'https://cdn.mangaupdates.com/image/orig.jpg', thumb: 'https://cdn.mangaupdates.com/image/thumb.jpg' } },
+      bayesian_rating: 8.764,
+      rating_votes: 420,
+      latest_chapter: 148,
+    };
+
+    const mu = new MangaUpdatesProvider({
+      policy,
+      fetchFn: async (input, init) => {
+        if (input.endsWith('/series/search')) {
+          const parsedBody: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+          discoverPayloads.push(parsedBody);
+          return new Response(
+            JSON.stringify({
+              total_hits: 1,
+              page: 1,
+              per_page: 20,
+              results: [{ record: richRecord, hit_title: 'Mount Blade' }],
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return new Response(JSON.stringify(richRecord), {
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      },
+    });
+
+    const detailRes = await mu.getDetails({
+      externalId: '9912345',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(detailRes.ok).toBe(true);
+    if (detailRes.ok) {
+      expect(detailRes.data.titles.original).toBe('Mount & Blade Chronicles');
+      expect(detailRes.data.overview.en).toBe("A martial hero & wanderer’s tale.\nSeason 2 - ongoing...");
+      expect(detailRes.data.posterUrl).toBe('https://cdn.mangaupdates.com/image/orig.jpg');
+      expect(detailRes.data.sourceRating).toEqual({
+        provider: 'mangaupdates',
+        score: 8.76,
+        scale: 10,
+        voteCount: 420,
+      });
+      expect(detailRes.data.totalUnits).toBe(148);
+    }
+
+    const discoverRes = await mu.getDiscoverPage({
+      kind: 'manhwa',
+      sort: 'topRated',
+      genre: 'Martial Arts',
+      year: 2024,
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(discoverRes.ok).toBe(true);
+    if (discoverRes.ok) {
+      expect(discoverRes.data.items).toHaveLength(1);
+      expect(discoverRes.data.items[0]?.posterUrl).toBe('https://cdn.mangaupdates.com/image/orig.jpg');
+      expect(discoverRes.data.items[0]?.sourceRating?.score).toBe(8.76);
+    }
+    const discoverBody = z
+      .object({
+        type: z.array(z.string()),
+        orderby: z.string(),
+        genre: z.array(z.string()),
+        year: z.string(),
+        exclude_genre: z.array(z.string()),
+      })
+      .parse(discoverPayloads[0]);
+    expect(discoverBody).toEqual({
+      type: ['Manhwa'],
+      orderby: 'rating',
+      genre: ['Martial Arts'],
+      year: '2024',
+      exclude_genre: ['Hentai', 'Smut', 'Adult'],
+    });
+  });
+
+  it('interleaves local index movies with live anime/manga/manhwa/manhua on /v1/search even when local index has >= limit movies', async () => {
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+    const tmdbPolicy = makeEnabledTmdbPolicy();
+
+    const localMovies = Array.from({ length: 6 }, (_, index) =>
+      makeSampleMediaItem(`tmdb:movie:${100 + index}`, {
+        kind: 'movie',
+        trackingFormat: 'movie',
+        provider: 'tmdb',
+        providerExternalId: `${100 + index}`,
+        titles: { en: `Shadow Movie ${index + 1}`, original: `Shadow Movie ${index + 1}` },
+      }),
+    );
+
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async (url) => {
+        if (url.includes('/anime')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: '301',
+                  type: 'anime',
+                  attributes: { canonicalTitle: 'Shadow Anime', subtype: 'TV', nsfw: false },
+                },
+              ],
+              meta: { count: 1 },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '401',
+                type: 'manga',
+                attributes: { canonicalTitle: 'Shadow Manhwa', subtype: 'manhwa', nsfw: false },
+              },
+              {
+                id: '402',
+                type: 'manga',
+                attributes: { canonicalTitle: 'Shadow Manhua', subtype: 'manhua', nsfw: false },
+              },
+            ],
+            meta: { count: 2 },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const repo: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return { featured: [], shelves: [], snapshotVersion: 'v1', partial: false };
+      },
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: localMovies, totalCount: localMovies.length, snapshotVersion: 'v1' };
+      },
+      async getMediaById() {
+        return null;
+      },
+    };
+
+    const cache = new CatalogCacheStore<unknown>();
+    const response = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/search?q=Shadow&limit=6'),
+      {
+        indexRepository: repo,
+        liveProviders: [kitsu],
+        policies: { tmdb: tmdbPolicy, kitsu: kitsuPolicy },
+        cache,
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(cache.size()).toBe(0);
+    const page = catalogPageResponseSchema.parse(await response.json());
+    expect(page.freshness.noStore).toBe(true);
+    expect(page.items).toHaveLength(6);
+    expect(page.items[0]?.kind).toBe('movie');
+    expect(page.items.some((item) => item.kind === 'anime')).toBe(true);
+    expect(page.items.some((item) => item.kind === 'manhwa')).toBe(true);
+    expect(page.items.some((item) => item.kind === 'manhua')).toBe(true);
+  });
+
+  it('propagates partial failure and strict noStore when mixing index and live providers on /v1/search and /v1/discover', async () => {
+    const tmdbPolicy = makeEnabledTmdbPolicy();
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+    const muPolicy = makeEnabledMangaUpdatesPolicy();
+
+    const tmdb = new TmdbProvider({
+      bearerToken: 'token',
+      policy: tmdbPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            page: 1,
+            total_pages: 1,
+            results: [{ id: 11, title: 'Index Film', original_title: 'Index Film' }],
+          }),
+          { status: 200 },
+        ),
+    });
+
+    const failingKitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async () => new Response('Kitsu unavailable', { status: 503 }),
+    });
+
+    const liveMu = new MangaUpdatesProvider({
+      policy: muPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            total_hits: 1,
+            page: 1,
+            per_page: 20,
+            results: [
+              {
+                record: {
+                  series_id: 777,
+                  title: 'Live Manhwa',
+                  type: 'Manhwa',
+                  genres: [{ genre: 'Action' }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+
+    const emptyRepo: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return { featured: [], shelves: [], snapshotVersion: 'v1', partial: false };
+      },
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async getMediaById() {
+        return null;
+      },
+    };
+
+    const cache = new CatalogCacheStore<unknown>();
+    const partialDiscoverRes = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/discover?sort=popular&limit=10'),
+      {
+        indexRepository: emptyRepo,
+        liveProviders: [tmdb, liveMu, failingKitsu],
+        policies: { tmdb: tmdbPolicy, kitsu: kitsuPolicy, mangaupdates: muPolicy },
+        cache,
+      },
+    );
+
+    expect(partialDiscoverRes.status).toBe(200);
+    expect(partialDiscoverRes.headers.get('Cache-Control')).toBe('no-store');
+    expect(cache.size()).toBe(0);
+    const discoverBody = catalogPageResponseSchema.parse(await partialDiscoverRes.json());
+    expect(discoverBody.partial).toBe(true);
+    expect(discoverBody.failedProviders).toEqual(['kitsu']);
+    expect(discoverBody.freshness.noStore).toBe(true);
+    expect(discoverBody.items.some((item) => item.provider === 'tmdb')).toBe(true);
+    expect(discoverBody.items.some((item) => item.kind === 'manhwa')).toBe(true);
+  });
+
+  it('serves /v1/discover for anime, manga, manhwa, manhua, and all, and exposes /v1/capabilities for tmdb, kitsu, and mangaupdates', async () => {
+    const tmdbPolicy = makeEnabledTmdbPolicy();
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+    const muPolicy = makeEnabledMangaUpdatesPolicy();
+
+    const tmdb = new TmdbProvider({
+      bearerToken: 'token',
+      policy: tmdbPolicy,
+      fetchFn: async (url) => {
+        if (url.includes('/discover/tv')) {
+          return new Response(
+            JSON.stringify({
+              page: 1,
+              total_pages: 1,
+              results: [{ id: 202, name: 'Series One', original_name: 'Series One' }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            page: 1,
+            total_pages: 1,
+            results: [{ id: 101, title: 'Movie One', original_title: 'Movie One' }],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async (url) => {
+        if (url.includes('/anime')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: '10', type: 'anime', attributes: { canonicalTitle: 'Anime Ten', subtype: 'TV', nsfw: false } }],
+              meta: { count: 1 },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        const subtypeMatch = /filter%5Bsubtype%5D=([^&]+)/.exec(url);
+        const subtypeRaw = subtypeMatch?.[1] ?? 'manga';
+        const resolvedSubtype = subtypeRaw === 'manhwa' || subtypeRaw === 'manhua' ? subtypeRaw : 'manga';
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `k-${resolvedSubtype}`,
+                type: 'manga',
+                attributes: { canonicalTitle: `Kitsu ${resolvedSubtype}`, subtype: resolvedSubtype, nsfw: false },
+              },
+            ],
+            meta: { count: 1 },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const mu = new MangaUpdatesProvider({
+      policy: muPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({ total_hits: 0, page: 1, per_page: 20, results: [] }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+
+    const emptyRepo: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return { featured: [], shelves: [], snapshotVersion: 'v1', partial: false };
+      },
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async getMediaById() {
+        return null;
+      },
+    };
+
+    const deps = {
+      indexRepository: emptyRepo,
+      liveProviders: [tmdb, kitsu, mu],
+      policies: { tmdb: tmdbPolicy, kitsu: kitsuPolicy, mangaupdates: muPolicy },
+    };
+
+    for (const kind of ['anime', 'manga', 'manhwa', 'manhua'] as const) {
+      const res = await handleCatalogRequest(
+        new Request(`https://api.mangux.app/v1/discover?kind=${kind}&sort=popular`),
+        deps,
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      const body = catalogPageResponseSchema.parse(await res.json());
+      expect(body.items.length).toBeGreaterThanOrEqual(1);
+      expect(body.items.every((item) => item.kind === kind)).toBe(true);
+    }
+
+    const allRes = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/discover?sort=popular&limit=12'),
+      deps,
+    );
+    expect(allRes.status).toBe(200);
+    const allBody = catalogPageResponseSchema.parse(await allRes.json());
+    const allKinds = new Set(allBody.items.map((item) => item.kind));
+    expect(allKinds.has('movie')).toBe(true);
+    expect(allKinds.has('series')).toBe(true);
+    expect(allKinds.has('anime')).toBe(true);
+    expect(allKinds.has('manga')).toBe(true);
+    expect(allKinds.has('manhwa')).toBe(true);
+    expect(allKinds.has('manhua')).toBe(true);
+
+    const capsRes = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/capabilities'),
+      deps,
+    );
+    expect(capsRes.status).toBe(200);
+    const capsJson: unknown = await capsRes.json();
+    expect(capsJson).toEqual({
+      providers: {
+        tmdb: 'index',
+        anilist: 'disabled',
+        kitsu: 'live',
+        mal: 'disabled',
+        mangaupdates: 'live',
+      },
+      operations: [
+        {
+          provider: 'tmdb',
+          searchKinds: ['movie', 'series'],
+          detailKinds: ['movie', 'series'],
+          discoveryKinds: ['movie', 'series'],
+        },
+        {
+          provider: 'kitsu',
+          searchKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+          detailKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+          discoveryKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+        },
+        {
+          provider: 'mangaupdates',
+          searchKinds: ['manga', 'manhwa', 'manhua'],
+          detailKinds: ['manga', 'manhwa', 'manhua'],
+          discoveryKinds: ['manga', 'manhwa', 'manhua'],
+        },
+      ],
+    });
+  });
+});
+
+describe('Trailers, cast, episode ratings, and policy filtering (Wave 2)', () => {
+  function makeFullTmdbPolicy(overrides: Partial<ProviderPolicy> = {}): ProviderPolicy {
+    return makeEnabledTmdbPolicy({
+      fieldCapabilities: {
+        core: 'index',
+        titles: 'index',
+        overview: 'index',
+        artwork: 'index',
+        ratings: 'index',
+        units: 'index',
+        external_ids: 'index',
+        videos: 'index',
+        credits: 'index',
+      },
+      ...overrides,
+    });
+  }
+
+  function makeFullKitsuPolicy(overrides: Partial<ProviderPolicy> = {}): ProviderPolicy {
+    return {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+        videos: 'live',
+        credits: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+      ...overrides,
+    };
+  }
+
+  it('normalizes TMDB movie trailers with official/type/locale sorting, rejects invalid video keys, and maps credits.cast', async () => {
+    let capturedUrl = '';
+    const tmdb = new TmdbProvider({
+      bearerToken: 'tmdb-token',
+      policy: makeFullTmdbPolicy(),
+      fetchFn: async (input) => {
+        capturedUrl = input;
+        return new Response(
+          JSON.stringify({
+            id: 550,
+            title: 'Dövüş Kulübü',
+            original_title: 'Fight Club',
+            overview: 'Film overview',
+            poster_path: '/poster.jpg',
+            backdrop_path: '/backdrop.jpg',
+            release_date: '1999-10-15',
+            original_language: 'en',
+            runtime: 139,
+            status: 'Released',
+            genres: [{ id: 18, name: 'Drama' }],
+            vote_average: 8.43,
+            vote_count: 29000,
+            external_ids: { imdb_id: 'tt0137523' },
+            videos: {
+              results: [
+                {
+                  id: 'v-unofficial-trailer',
+                  key: 'abcDEF12345',
+                  name: 'Fan Trailer',
+                  site: 'YouTube',
+                  type: 'Trailer',
+                  official: false,
+                  iso_639_1: 'tr',
+                  published_at: '2025-06-01T00:00:00.000Z',
+                },
+                {
+                  id: 'v-en-trailer',
+                  key: 'YE7VzlLtp-4',
+                  name: 'Official EN Trailer',
+                  site: 'YouTube',
+                  type: 'Trailer',
+                  official: true,
+                  iso_639_1: 'en',
+                  published_at: '2025-05-01T00:00:00.000Z',
+                },
+                {
+                  id: 'v-tr-trailer',
+                  key: 'eRsGyueVLvQ',
+                  name: 'Resmi TR Fragman',
+                  site: 'YouTube',
+                  type: 'Trailer',
+                  official: true,
+                  iso_639_1: 'tr',
+                  published_at: '2025-04-01T00:00:00.000Z',
+                },
+                {
+                  id: 'v-vimeo-teaser',
+                  key: '123456789',
+                  name: 'Vimeo Official Teaser',
+                  site: 'Vimeo',
+                  type: 'Teaser',
+                  official: true,
+                  iso_639_1: 'en',
+                  published_at: '2025-03-01T00:00:00.000Z',
+                },
+                {
+                  id: 'v-bad-youtube-key',
+                  key: 'bad!key',
+                  name: 'Broken Key',
+                  site: 'YouTube',
+                  type: 'Trailer',
+                  official: true,
+                  iso_639_1: 'tr',
+                },
+                {
+                  id: 'v-bad-vimeo-key',
+                  key: 'not-digits',
+                  name: 'Broken Vimeo Key',
+                  site: 'Vimeo',
+                  type: 'Trailer',
+                  official: true,
+                },
+                {
+                  id: 'v-unsupported-type',
+                  key: 'aqz-KE-bpKQ',
+                  name: 'Featurette',
+                  site: 'YouTube',
+                  type: 'Featurette',
+                  official: true,
+                },
+                {
+                  id: 'v-unsupported-site',
+                  key: 'WhWc3b3KhnY',
+                  name: 'Other Host',
+                  site: 'DailyMotion',
+                  type: 'Trailer',
+                  official: true,
+                },
+              ],
+            },
+            credits: {
+              cast: [
+                {
+                  id: 202,
+                  name: 'Brad Pitt',
+                  character: 'Tyler Durden',
+                  profile_path: '/brad.jpg',
+                  order: 1,
+                },
+                {
+                  id: 201,
+                  name: 'Edward Norton',
+                  character: 'The Narrator',
+                  profile_path: '/edward.jpg',
+                  order: 0,
+                },
+                {
+                  id: 203,
+                  name: 'Helena Bonham Carter',
+                  character: 'Marla Singer',
+                  profile_path: null,
+                  order: 2,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const result = await tmdb.getDetails({
+      externalId: '550',
+      kind: 'movie',
+      locale: 'tr',
+      region: 'TR',
+    });
+
+    expect(capturedUrl).toContain('append_to_response=external_ids%2Cvideos%2Ccredits');
+    expect(capturedUrl).toContain('include_video_language=tr%2Cen%2Cnull');
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.data.trailers?.map((v) => v.id)).toEqual([
+      'v-tr-trailer',
+      'v-en-trailer',
+      'v-vimeo-teaser',
+      'v-unofficial-trailer',
+    ]);
+    expect(result.data.trailers?.[0]).toEqual({
+      id: 'v-tr-trailer',
+      site: 'youtube',
+      key: 'eRsGyueVLvQ',
+      videoType: 'trailer',
+      title: 'Resmi TR Fragman',
+      language: 'tr',
+      isOfficial: true,
+      publishedAt: '2025-04-01T00:00:00.000Z',
+      thumbnailUrl: 'https://i.ytimg.com/vi/eRsGyueVLvQ/hqdefault.jpg',
+    });
+    expect(result.data.trailers?.[2]?.site).toBe('vimeo');
+    expect(result.data.trailers?.[2]?.thumbnailUrl).toBeNull();
+
+    expect(result.data.cast).toEqual([
+      {
+        id: 'tmdb-cast-201',
+        personId: '201',
+        personName: 'Edward Norton',
+        characterName: 'The Narrator',
+        roleKind: 'cast',
+        billingOrder: 0,
+        profileUrl: 'https://image.tmdb.org/t/p/w185/edward.jpg',
+        voiceLanguage: null,
+        episodeCount: null,
+      },
+      {
+        id: 'tmdb-cast-202',
+        personId: '202',
+        personName: 'Brad Pitt',
+        characterName: 'Tyler Durden',
+        roleKind: 'cast',
+        billingOrder: 1,
+        profileUrl: 'https://image.tmdb.org/t/p/w185/brad.jpg',
+        voiceLanguage: null,
+        episodeCount: null,
+      },
+      {
+        id: 'tmdb-cast-203',
+        personId: '203',
+        personName: 'Helena Bonham Carter',
+        characterName: 'Marla Singer',
+        roleKind: 'cast',
+        billingOrder: 2,
+        profileUrl: null,
+        voiceLanguage: null,
+        episodeCount: null,
+      },
+    ]);
+  });
+
+  it('normalizes TMDB TV aggregate_credits, fetches season episodes with ratings, and tolerates partial season errors', async () => {
+    const requestedUrls: string[] = [];
+    const tmdb = new TmdbProvider({
+      bearerToken: 'tmdb-token',
+      policy: makeFullTmdbPolicy(),
+      nowProvider: () => Date.parse('2026-11-28T00:00:00.000Z'),
+      fetchFn: async (input) => {
+        requestedUrls.push(input);
+        if (input.includes('/tv/1396/season/1')) {
+          return new Response(
+            JSON.stringify({
+              id: 3572,
+              season_number: 1,
+              episodes: [
+                {
+                  id: 62085,
+                  episode_number: 1,
+                  season_number: 1,
+                  name: 'Pilot',
+                  overview: 'First episode',
+                  runtime: 58,
+                  air_date: '2008-01-20',
+                  vote_average: 8.86,
+                  vote_count: 540,
+                },
+                {
+                  id: 62086,
+                  episode_number: 2,
+                  season_number: 1,
+                  name: 'Unvoted Episode',
+                  overview: 'No votes yet',
+                  runtime: null,
+                  air_date: '2027-05-01',
+                  vote_average: 7.5,
+                  vote_count: 0,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (input.includes('/tv/1396/season/2')) {
+          return new Response('Upstream error', { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            id: 1396,
+            name: 'Breaking Bad',
+            original_name: 'Breaking Bad',
+            overview: 'Series overview',
+            first_air_date: '2008-01-20',
+            status: 'Ended',
+            number_of_episodes: 62,
+            episode_run_time: [47],
+            external_ids: { imdb_id: 'tt0903747' },
+            seasons: [
+              { id: 3571, season_number: 0, name: 'Specials', episode_count: 5 },
+              { id: 3572, season_number: 1, name: 'Season 1', episode_count: 7 },
+              { id: 3573, season_number: 2, name: 'Season 2', episode_count: 13 },
+            ],
+            videos: {
+              results: [
+                {
+                  id: 'tv-op-1',
+                  key: 'WhWc3b3KhnY',
+                  name: 'Opening Sequence',
+                  site: 'YouTube',
+                  type: 'Opening Credits',
+                  official: true,
+                  iso_639_1: 'en',
+                },
+              ],
+            },
+            aggregate_credits: {
+              cast: [
+                {
+                  id: 17419,
+                  name: 'Bryan Cranston',
+                  profile_path: '/cranston.jpg',
+                  order: 0,
+                  total_episode_count: 62,
+                  roles: [{ character: 'Walter White', episode_count: 62 }],
+                },
+                {
+                  id: 84497,
+                  name: 'Aaron Paul',
+                  profile_path: '/paul.jpg',
+                  order: 1,
+                  roles: [{ character: 'Jesse Pinkman', episode_count: 62 }],
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const result = await tmdb.getDetails({
+      externalId: '1396',
+      kind: 'series',
+      locale: 'en',
+      region: 'US',
+    });
+
+    expect(requestedUrls[0]).toContain('append_to_response=external_ids%2Cvideos%2Caggregate_credits');
+    expect(requestedUrls.some((url) => url.includes('/tv/1396/season/0'))).toBe(false);
+    expect(requestedUrls.some((url) => url.includes('/tv/1396/season/1'))).toBe(true);
+    expect(requestedUrls.some((url) => url.includes('/tv/1396/season/2'))).toBe(true);
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.data.trailers).toHaveLength(1);
+    expect(result.data.trailers?.[0]?.videoType).toBe('opening');
+    expect(result.data.cast).toEqual([
+      {
+        id: 'tmdb-cast-17419',
+        personId: '17419',
+        personName: 'Bryan Cranston',
+        characterName: 'Walter White',
+        roleKind: 'cast',
+        billingOrder: 0,
+        profileUrl: 'https://image.tmdb.org/t/p/w185/cranston.jpg',
+        voiceLanguage: null,
+        episodeCount: 62,
+      },
+      {
+        id: 'tmdb-cast-84497',
+        personId: '84497',
+        personName: 'Aaron Paul',
+        characterName: 'Jesse Pinkman',
+        roleKind: 'cast',
+        billingOrder: 1,
+        profileUrl: 'https://image.tmdb.org/t/p/w185/paul.jpg',
+        voiceLanguage: null,
+        episodeCount: 62,
+      },
+    ]);
+    expect(result.data.units).toHaveLength(2);
+    expect(result.data.units[0]?.sourceRating).toEqual({
+      provider: 'tmdb',
+      score: 8.9,
+      scale: 10,
+      voteCount: 540,
+    });
+    expect(result.data.units[1]?.sourceRating).toBeNull();
+    expect(result.data.units[1]?.isReleased).toBe(false);
+  });
+
+  it('normalizes Kitsu youtubeVideoId trailer and anime voice cast preferring ja_jp, with graceful fallback on cast error', async () => {
+    const kitsu = new KitsuProvider({
+      policy: makeFullKitsuPolicy(),
+      nowProvider: () => Date.parse('2026-11-28T00:00:00.000Z'),
+      fetchFn: async (url) => {
+        if (url.includes('/anime/42/episodes')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'ep-1',
+                  type: 'episodes',
+                  attributes: { number: 1, canonicalTitle: 'Departure', length: 24, airdate: '2025-01-10' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        if (url.includes('/anime/42/characters')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'mc-support',
+                  type: 'mediaCharacters',
+                  attributes: { role: 'supporting' },
+                  relationships: {
+                    character: { data: { id: 'char-2', type: 'characters' } },
+                    voices: { data: [{ id: 'v-en-only', type: 'characterVoices' }] },
+                  },
+                },
+                {
+                  id: 'mc-main',
+                  type: 'mediaCharacters',
+                  attributes: { role: 'main' },
+                  relationships: {
+                    character: { data: { id: 'char-1', type: 'characters' } },
+                    voices: {
+                      data: [
+                        { id: 'v-en-main', type: 'characterVoices' },
+                        { id: 'v-ja-main', type: 'characterVoices' },
+                      ],
+                    },
+                  },
+                },
+              ],
+              included: [
+                {
+                  id: 'char-1',
+                  type: 'characters',
+                  attributes: {
+                    canonicalName: 'Sora Kazama',
+                    image: { original: 'https://media.kitsu.app/characters/1/orig.jpg' },
+                  },
+                },
+                {
+                  id: 'char-2',
+                  type: 'characters',
+                  attributes: {
+                    name: 'Captain Jin',
+                    image: { original: 'https://media.kitsu.app/characters/2/orig.jpg' },
+                  },
+                },
+                {
+                  id: 'v-en-main',
+                  type: 'characterVoices',
+                  attributes: { locale: 'en_us' },
+                  relationships: { person: { data: { id: 'p-en-1', type: 'people' } } },
+                },
+                {
+                  id: 'v-ja-main',
+                  type: 'characterVoices',
+                  attributes: { locale: 'ja_jp' },
+                  relationships: { person: { data: { id: 'p-ja-1', type: 'people' } } },
+                },
+                {
+                  id: 'v-en-only',
+                  type: 'characterVoices',
+                  attributes: { locale: 'en_us' },
+                  relationships: { person: { data: { id: 'p-en-2', type: 'people' } } },
+                },
+                {
+                  id: 'p-en-1',
+                  type: 'people',
+                  attributes: { name: 'English Actor' },
+                },
+                {
+                  id: 'p-ja-1',
+                  type: 'people',
+                  attributes: {
+                    name: 'Yuki Kaji',
+                    image: { original: 'https://media.kitsu.app/people/1/orig.jpg' },
+                  },
+                },
+                {
+                  id: 'p-en-2',
+                  type: 'people',
+                  attributes: { name: 'Sam Voice' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: '42',
+              type: 'anime',
+              attributes: {
+                canonicalTitle: 'Clockwork Sky',
+                titles: { en: 'Clockwork Sky', ja_jp: '時計の空' },
+                subtype: 'TV',
+                status: 'current',
+                youtubeVideoId: 'YE7VzlLtp-4',
+                episodeCount: 12,
+                episodeLength: 24,
+              },
+            },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const detail = await kitsu.getDetails({
+      externalId: '42',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(detail.ok).toBe(true);
+    if (detail.ok) {
+      expect(detail.data.trailers).toEqual([
+        {
+          id: 'kitsu-anime-42-trailer',
+          site: 'youtube',
+          key: 'YE7VzlLtp-4',
+          videoType: 'trailer',
+          title: 'Clockwork Sky',
+          language: null,
+          isOfficial: true,
+          publishedAt: null,
+          thumbnailUrl: 'https://i.ytimg.com/vi/YE7VzlLtp-4/hqdefault.jpg',
+        },
+      ]);
+      expect(detail.data.cast).toEqual([
+        {
+          id: 'kitsu-cast-42-mc-main',
+          personId: 'p-ja-1',
+          personName: 'Yuki Kaji',
+          characterName: 'Sora Kazama',
+          roleKind: 'voice',
+          billingOrder: 0,
+          profileUrl: 'https://media.kitsu.app/people/1/orig.jpg',
+          voiceLanguage: 'ja',
+          episodeCount: null,
+        },
+        {
+          id: 'kitsu-cast-42-mc-support',
+          personId: 'p-en-2',
+          personName: 'Sam Voice',
+          characterName: 'Captain Jin',
+          roleKind: 'voice',
+          billingOrder: 1,
+          profileUrl: 'https://media.kitsu.app/characters/2/orig.jpg',
+          voiceLanguage: 'en',
+          episodeCount: null,
+        },
+      ]);
+      expect(detail.data.units[0]?.sourceRating).toBeNull();
+    }
+
+    const kitsuFailingCast = new KitsuProvider({
+      policy: makeFullKitsuPolicy(),
+      fetchFn: async (url) => {
+        if (url.includes('/characters')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        if (url.includes('/episodes')) {
+          return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: '99',
+              type: 'anime',
+              attributes: {
+                canonicalTitle: 'Silent Wind',
+                subtype: 'TV',
+                youtubeVideoId: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+              },
+            },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const fallbackDetail = await kitsuFailingCast.getDetails({
+      externalId: '99',
+      kind: 'anime',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(fallbackDetail.ok).toBe(true);
+    if (fallbackDetail.ok) {
+      expect(fallbackDetail.data.cast).toEqual([]);
+      expect(fallbackDetail.data.trailers?.[0]?.key).toBe('aqz-KE-bpKQ');
+    }
+  });
+
+  it('enforces policy filtering for videos, credits, artwork, ratings, tombstones, and handler live enrichment', async () => {
+    const richDetail: CanonicalMediaDetail = {
+      ...makeSampleMediaDetail('tmdb:tv:1396', {
+        kind: 'series',
+        trackingFormat: 'episode',
+        providerExternalId: '1396',
+      }),
+      units: [
+        {
+          id: 'tmdb:tv:1396-u1',
+          mediaId: 'tmdb:tv:1396',
+          seasonId: 'tmdb:tv:1396-s1',
+          unitType: 'episode',
+          providerUnitId: '100',
+          numberLabel: 'S1E1',
+          sortKey: 10001,
+          title: 'Pilot',
+          overview: 'Pilot overview',
+          runtimeMinutes: 45,
+          runtimeIsEstimate: false,
+          isSpecial: false,
+          isReleased: true,
+          releaseDate: '2024-01-01',
+          sourceRating: { provider: 'tmdb', score: 9.2, scale: 10, voteCount: 410 },
+        },
+      ],
+      trailers: [
+        {
+          id: 't1',
+          site: 'youtube',
+          key: 'YE7VzlLtp-4',
+          videoType: 'trailer',
+          title: 'Official Trailer',
+          language: 'en',
+          isOfficial: true,
+          publishedAt: '2024-01-01T00:00:00.000Z',
+          thumbnailUrl: 'https://i.ytimg.com/vi/YE7VzlLtp-4/hqdefault.jpg',
+        },
+      ],
+      cast: [
+        {
+          id: 'c1',
+          personId: '1',
+          personName: 'Actor One',
+          characterName: 'Lead',
+          roleKind: 'cast',
+          billingOrder: 0,
+          profileUrl: 'https://image.tmdb.org/t/p/w185/actor.jpg',
+          voiceLanguage: null,
+          episodeCount: 10,
+        },
+      ],
+    };
+
+    const noVideos = filterMediaDetailByPolicy(
+      richDetail,
+      makeFullTmdbPolicy({
+        fieldCapabilities: {
+          core: 'index',
+          titles: 'index',
+          overview: 'index',
+          artwork: 'index',
+          ratings: 'index',
+          units: 'index',
+          external_ids: 'index',
+          videos: 'disabled',
+          credits: 'index',
+        },
+      }),
+    );
+    expect(noVideos.trailers).toEqual([]);
+    expect(noVideos.cast).toHaveLength(1);
+
+    const noCredits = filterMediaDetailByPolicy(
+      richDetail,
+      makeFullTmdbPolicy({
+        fieldCapabilities: {
+          core: 'index',
+          titles: 'index',
+          overview: 'index',
+          artwork: 'index',
+          ratings: 'index',
+          units: 'index',
+          external_ids: 'index',
+          videos: 'index',
+          credits: 'disabled',
+        },
+      }),
+    );
+    expect(noCredits.cast).toEqual([]);
+    expect(noCredits.trailers).toHaveLength(1);
+
+    const noArtwork = filterMediaDetailByPolicy(
+      richDetail,
+      makeFullTmdbPolicy({
+        fieldCapabilities: {
+          core: 'index',
+          titles: 'index',
+          overview: 'index',
+          artwork: 'disabled',
+          ratings: 'index',
+          units: 'index',
+          external_ids: 'index',
+          videos: 'index',
+          credits: 'index',
+        },
+      }),
+    );
+    expect(noArtwork.trailers?.[0]?.title).toBe('Official Trailer');
+    expect(noArtwork.trailers?.[0]?.thumbnailUrl).toBeNull();
+    expect(noArtwork.cast?.[0]?.personName).toBe('Actor One');
+    expect(noArtwork.cast?.[0]?.profileUrl).toBeNull();
+
+    const noRatings = filterMediaDetailByPolicy(
+      richDetail,
+      makeFullTmdbPolicy({
+        fieldCapabilities: {
+          core: 'index',
+          titles: 'index',
+          overview: 'index',
+          artwork: 'index',
+          ratings: 'disabled',
+          units: 'index',
+          external_ids: 'index',
+          videos: 'index',
+          credits: 'index',
+        },
+      }),
+    );
+    expect(noRatings.sourceRating).toBeNull();
+    expect(noRatings.units[0]?.sourceRating).toBeNull();
+
+    const tombstoned = applyTombstoneToDetail(richDetail);
+    expect(tombstoned.trailers).toEqual([]);
+    expect(tombstoned.cast).toEqual([]);
+    expect(tombstoned.units).toEqual([]);
+    expect(tombstoned.seasons).toEqual([]);
+
+    const indexMovieWithoutMedia = makeSampleMediaDetail('tmdb:movie:550', {
+      kind: 'movie',
+      trackingFormat: 'movie',
+      provider: 'tmdb',
+      providerExternalId: '550',
+      runtimeMinutes: 139,
+      seasons: [],
+      units: [],
+      trailers: [],
+      cast: [],
+    });
+    const repo: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return { featured: [], shelves: [], snapshotVersion: 'v1', partial: false };
+      },
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async getMediaById(id) {
+        return id === 'tmdb:movie:550' ? indexMovieWithoutMedia : null;
+      },
+    };
+    const fullPolicy = makeFullTmdbPolicy();
+    const tmdb = new TmdbProvider({
+      bearerToken: 'token',
+      policy: fullPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            id: 550,
+            title: 'Fight Club',
+            original_title: 'Fight Club',
+            runtime: 139,
+            videos: {
+              results: [
+                {
+                  id: 'enr-v1',
+                  key: 'YE7VzlLtp-4',
+                  name: 'Official Trailer',
+                  site: 'YouTube',
+                  type: 'Trailer',
+                  official: true,
+                  iso_639_1: 'en',
+                },
+              ],
+            },
+            credits: {
+              cast: [{ id: 10, name: 'Edward Norton', character: 'Narrator', order: 0 }],
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+
+    const enrichedRes = await handleCatalogRequest(
+      new Request('https://api.mangux.app/v1/media/tmdb%3Amovie%3A550?locale=en&region=US'),
+      {
+        indexRepository: repo,
+        liveProviders: [tmdb],
+        policies: { tmdb: fullPolicy },
+        cache: new CatalogCacheStore<unknown>(),
+      },
+    );
+    expect(enrichedRes.status).toBe(200);
+    const enrichedBody = mediaDetailResponseSchema.parse(await enrichedRes.json());
+    expect(enrichedBody.freshness.source).toBe('live');
+    expect(enrichedBody.item.trailers).toHaveLength(1);
+    expect(enrichedBody.item.cast).toHaveLength(1);
+
+    const mu = new MangaUpdatesProvider({
+      policy: makeEnabledMangaUpdatesPolicy(),
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            series_id: 12345,
+            title: 'Sample Manga',
+            type: 'Manga',
+            completed: false,
+            latest_chapter: 50,
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+    const muDetail = await mu.getDetails({
+      externalId: '12345',
+      kind: 'manga',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(muDetail.ok).toBe(true);
+    if (muDetail.ok) {
+      expect(muDetail.data.trailers).toEqual([]);
+      expect(muDetail.data.cast).toEqual([]);
+    }
   });
 });
 

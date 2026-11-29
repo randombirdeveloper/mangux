@@ -91,26 +91,10 @@ export class AniListProvider extends GatedStubProvider {
   }
 }
 
-export class KitsuProvider extends GatedStubProvider {
-  public readonly providerId = 'kitsu';
-
-  constructor(policy: ProviderPolicy = DEFAULT_PROVIDER_POLICIES.kitsu) {
-    super(policy);
-  }
-}
-
 export class MalProvider extends GatedStubProvider {
   public readonly providerId = 'mal';
 
   constructor(policy: ProviderPolicy = DEFAULT_PROVIDER_POLICIES.mal) {
-    super(policy);
-  }
-}
-
-export class MangaUpdatesProvider extends GatedStubProvider {
-  public readonly providerId = 'mangaupdates';
-
-  constructor(policy: ProviderPolicy = DEFAULT_PROVIDER_POLICIES.mangaupdates) {
     super(policy);
   }
 }

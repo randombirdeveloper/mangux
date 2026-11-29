@@ -3,6 +3,7 @@ import { useCallback, useRef, type ReactElement } from 'react';
 
 import { useAuthStore } from '@/features/auth';
 import { SearchScreen } from '@/features/search';
+import type { PrimaryMediaKind } from '@/types';
 
 export default function SearchTabRoute(): ReactElement {
   const router = useRouter();
@@ -20,7 +21,7 @@ export default function SearchTabRoute(): ReactElement {
   );
 
   const handleOpenManualAdd = useCallback(
-    (prefillTitle?: string) => {
+    (prefillTitle?: string, prefillKind?: PrimaryMediaKind) => {
       manualNonceCounterRef.current += 1;
       const manualNonce = `${Date.now()}-${manualNonceCounterRef.current}`;
       const trimmedTitle = prefillTitle?.trim();
@@ -32,6 +33,7 @@ export default function SearchTabRoute(): ReactElement {
           ...(trimmedTitle !== undefined && trimmedTitle.length > 0
             ? { manualTitle: trimmedTitle }
             : {}),
+          ...(prefillKind !== undefined ? { manualKind: prefillKind } : {}),
         },
       });
     },

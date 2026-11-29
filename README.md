@@ -2,7 +2,7 @@
   <img src="assets/icon.png" alt="Mangux Logo" width="96" height="96" />
   <h1>Mangux</h1>
   <p>
-    <strong>Film, dizi, anime, manga ve manhwa için ortak keşif, çevrimdışı-öncelikli kişisel takip, tier listeleri ve paylaşılabilir profil sunan mobil uygulama.</strong>
+    <strong>Film, dizi, anime, manga, manhwa ve manhua için ortak keşif, fragman/kadro/bölüm puan tablosu, çevrimdışı-öncelikli kişisel takip, tier listeleri ve paylaşılabilir profil sunan mobil uygulama.</strong>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Expo-SDK%2055-000020?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 55" />
@@ -79,16 +79,45 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
   </tr>
 </table>
 
-> **Not:** Tüm görseller çalışan Android derlemesinden (`app.mangux.mobile.dev`, varsayılan `dark + black + red` teması ve Türkçe arayüz) anlık olarak alınmış gerçek ekran görüntüleridir.
+> **Not:** Mobil ekran görüntüleri çalışan Android derlemesinden (`app.mangux.mobile.dev`), aşağıdaki yeni eser detayı görüntüleri ise canlı Supabase (`catalog-api` · TMDB & Kitsu) verisine bağlı çalışan Expo Web önizlemesinden varsayılan `dark + black + red` teması ve Türkçe arayüzle alınmış gerçek ekran görüntüleridir.
+
+### Yeni Eser Detayı · Fragman, Kadro ve Bölüm Puan Tablosu (Canlı Veri)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/15-media-detail-cast-trailer.png" alt="Breaking Bad — Fragmanı izle, Özet ve Oyuncular/Karakterler" width="100%" /><br />
+      <sub><strong>Fragman &amp; Oyuncu Kadrosu (TMDB)</strong><br />Kapak altında <em>Fragmanı izle</em> eylemi (gömülü oynatıcı + YouTube’da aç), özet ve karakter/bölüm sayılı oyuncu kartları</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/16-episode-rating-table.png" alt="Breaking Bad — 7 Kademeli Bölüm Puan Tablosu" width="100%" /><br />
+      <sub><strong>Bölüm Puan Tablosu (SeriesGraph Stili)</strong><br />7 kademeli renkli lejant (<em>Başyapıt → Berbat</em>), özet metrikler ve Sezon × Bölüm ısı haritası</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/18-episode-ratings-inspector.png" alt="Sezon Ortalamaları, Spoiler Korumalı Bölüm İnceleyici ve Bölüm Puan Rozetleri" width="100%" /><br />
+      <sub><strong>Sezon Ortalamaları &amp; Bölüm İnceleyici</strong><br />Sezon ortalamaları, spoiler ayarına saygılı etkileşimli hücre inceleyici ve bölüm listesinde puan rozetleri</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/17-anime-voice-cast.png" alt="Attack on Titan — Canlı Kitsu Anime, Fragman ve Japonca Seslendirmen Kadrosu" width="100%" /><br />
+      <sub><strong>Anime Fragmanı &amp; Seslendirmenler (Kitsu)</strong><br />Canlı anime fragmanı ve <code>JP</code> dil rozetli seslendirmen/karakter kartları; bölüm puanı olmayan kaynaklarda tablo otomatik gizlenir</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Öne Çıkan Özellikler
 
-### 5 Medya Türünde Ortak Keşif ve Takip
-- **Türe özgü ilerleme modeli:** Film için ikili tamamlama; dizi ve anime için sezon/bölüm, özel bölüm (*special/OVA*) ve spoiler kontrollü birim listesi; manga ve manhwa için chapter/cilt, kesirli chapter (ör. `12.5`) ve bilinmeyen toplam (`null`) desteği.
+### 6 Medya Türünde Ortak Keşif, Zengin Eser Detayı ve Takip
+- **Çoklu kaynak canlı katalog:** Politika ve kota korumalı sunucu adaptörleriyle film ve dizilerde **TMDB**, anime ve manga ailesinde **Kitsu** (`no-store`), manga/manhwa/manhua tarafında **MangaUpdates** (`no-store`) desteği.
+- **Fragman izleme (Gömülü + Harici):** Film, dizi ve animelerde uygulama içi gömülü YouTube/Vimeo oynatıcı (`react-native-webview` / web `<iframe>`, `youtube-nocookie.com`), çoklu fragman seçici ve tek dokunuşla **YouTube’da aç** yedeği.
+- **Oyuncu / seslendirmen ve karakter kadrosu:** Özetin hemen altında portreli yatay `FlatList` kadro şeridi, karakter adları, dizilerde bölüm sayısı, animelerde seslendirme dili rozeti (`JP`/`EN`) ve **Tümünü gör** tam kadro sayfası.
+- **Bölüm bazlı puanlar ve 7 kademeli puan tablosu:** Dizi ve puanlı animelerde *Başyapıt (9,7+)*, *Efsane (9,0–9,6)*, *Harika (8,0–8,9)*, *İyi (7,0–7,9)*, *Orta (6,0–6,9)*, *Kötü (5,0–5,9)* ve *Berbat (<5,0)* renk kademeleriyle Sezon × Bölüm matrisi, tek sezonluk kompakt ızgara, sezon ortalamaları, `(i)` eşik bilgisi, spoiler korumalı bölüm inceleyici ve bölüm satırı puan rozetleri. Puan sağlamayan kaynaklarda tablo boş kalmak yerine temiz biçimde gizlenir.
+- **Türe özgü ilerleme modeli:** Film için ikili tamamlama; dizi ve anime için sezon/bölüm, özel bölüm (*special/OVA*), *buraya kadar işaretle* ve spoiler kontrollü birim listesi; manga, manhwa ve manhua için chapter/cilt, kesirli chapter (ör. `12.5`) ve bilinmeyen toplam (`null`) desteği.
 - **Tekrar turları ve geri alma:** Yeniden izleme turları (`run_id`) geçmişi koruyarak ayrı sayılır; geri alma yalnızca ilgili katkıyı tersine çevirir.
-- **Kişisel alanlar ve elle ekleme:** `0–10` yarım adımlı puan (iç ölçek `0–100` / `null`), favori, özel not, vitrin seçimi ve katalogda bulunmayan eserler için 5 türü de kapsayan özel manuel ekleme.
+- **Kişisel alanlar ve elle ekleme:** `0–10` yarım adımlı puan (iç ölçek `0–100` / `null`), favori, özel not, vitrin seçimi ve katalogda bulunmayan eserler için 6 türü de kapsayan özel manuel ekleme.
 - **İptal edilebilir arama:** ~300 ms debounce, `AbortSignal` iptali, kategori/sorgu bazlı cursor anahtarı, Türkçe `I/İ/ı/i` duyarlı indeksleme ve çevrimdışı kitaplık arama yedeği.
 
 ### Çevrimdışı-Öncelikli (Offline-First) Mimari & Senkron
@@ -119,11 +148,11 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
 | Katman | Teknolojiler |
 | --- | --- |
 | **Mobil & Yönlendirme** | Expo SDK `55`, React Native `0.83.10`, React `19.2`, Expo Router `55` (Stack + özelleştirilebilir JS Tabs), Expo Dev Client, Expo Linking |
-| **UI & Animasyon** | Semantik tema token'ları, headless UI primitive'leri, React Native Reanimated `4.2`, React Native Gesture Handler `2.30`, React Native Worklets `0.7`, Expo Image, Expo Haptics, Vector Icons |
+| **UI & Animasyon** | Semantik tema token'ları (WCAG onaylı 7 kademeli puan paleti dahil), headless UI primitive'leri, React Native Reanimated `4.2`, React Native Gesture Handler `2.30`, React Native Worklets `0.7`, React Native WebView (gömülü fragman oynatıcı), Expo Image, Expo Haptics, Vector Icons |
 | **Durum & Yerel Veri** | Zustand `5` (tercihler ve oturum UI durumu), TanStack Query `5` (sunucu okuması ve önbellek), Expo SQLite `55` (yerel kitaplık, tier panoları ve outbox), Expo SecureStore, AsyncStorage, NetInfo |
 | **Tip Güvenliği & Sözleşme** | TypeScript `5.8` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod `3.24` (çalışma zamanı doğrulama), Postgres şemasından üretilen Supabase tipleri |
 | **Yerelleştirme (i18n)** | `i18next 24`, `react-i18next 15`, `expo-localization`, 13 tipli TR/EN JSON namespace ve CI anahtar/interpolation doğrulaması |
-| **Backend & Sunucu** | Supabase Auth, Supabase Postgres (RLS, RPC, FTS + `pg_trgm`, 8 SQL migration), Supabase Edge Functions (Deno), `catalog-api`, `catalog-worker`, `public-profile`, `public-tiers`, `account-lifecycle` |
+| **Backend & Sunucu** | Supabase Auth, Supabase Postgres (RLS, RPC, FTS + `pg_trgm`, 10 SQL migration), Supabase Edge Functions (Deno), `catalog-api`, `catalog-worker`, `public-profile`, `public-tiers`, `account-lifecycle` |
 | **Test, Kalite & CI** | Jest `29` + `ts-jest`, pgTAP (`supabase test db`), Maestro E2E akışları (7 senaryo), ESLint `9`, özel mimari/i18n denetim script'leri, GitHub Actions CI, EAS Build |
 
 ---
@@ -183,13 +212,13 @@ mangux/
 │   └── __tests__/                # Uçtan uca kabul ve rota parametre testleri
 ├── supabase/
 │   ├── functions/
-│   │   ├── _shared/              # Ortak katalog adaptörleri (TMDB vb.), politika matrisi, rate limiter, env
-│   │   ├── catalog-api/          # Katalog arama, keşif, raf ve detay uçları
+│   │   ├── _shared/              # Ortak katalog adaptörleri (TMDB, Kitsu, MangaUpdates), politika matrisi, rate limiter, env
+│   │   ├── catalog-api/          # Katalog arama, keşif, raf ve zenginleştirilmiş detay (fragman, kadro, bölüm puanı) uçları
 │   │   ├── catalog-worker/       # İzinli katalog indeksleme ve yenileme işçisi
 │   │   ├── public-profile/       # Açık profil SSR HTML/JSON ve .well-known manifestleri
 │   │   ├── public-tiers/         # Paylaşılan tier listesi/şablon HTML/JSON, bildirim ve engelleme
 │   │   └── account-lifecycle/    # Hesap dışa aktarma ve silme yaşam döngüsü işçisi
-│   ├── migrations/               # 8 artımlı Postgres şema, RLS, RPC ve tier listesi migration'ı
+│   ├── migrations/               # 10 artımlı Postgres şema, RLS, RPC, tier listesi ve detay zenginleştirme migration'ı
 │   └── tests/                    # pgTAP veritabanı RLS/RPC testleri ve Edge Function testleri
 ├── .maestro/                     # 7 mobil E2E test akışı
 ├── docs/                         # Web kapsamı, sağlayıcı izin matrisi, ölçüm protokolü, sürüm runbook'u, ekran görüntüleri
@@ -270,9 +299,9 @@ npm run verify
 | `npm run lint` | ESLint 9 kod kalitesi denetimi |
 | `npm run check:rules` | Proje mimari ve kod kuralları doğrulaması (`scripts/check-code-rules.mjs`) |
 | `npm run check:i18n` | TR/EN çeviri anahtarı, değişken ve çoğul tutarlılığı (`scripts/check-i18n.mjs`) |
-| `npm test` | 31 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası (`jest --runInBand`) |
+| `npm test` | 34 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 332 test (`jest --runInBand`) |
 | `npm run export:web` | Metro web bundle üretimi (`dist/`) doğrulaması |
-| `npm run db:test` | 2 pgTAP dosyasında 161 RLS/RPC veritabanı doğrulaması (`supabase test db`) |
+| `npm run db:test` | 2 pgTAP dosyasında 172 RLS/RPC veritabanı doğrulaması (`supabase test db`) |
 | `npm run db:types` | Supabase şemasından `src/lib/supabase/database.types.ts` üretimini yeniler |
 
 ### Otomasyon ve CI Kapsamı

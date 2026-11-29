@@ -31,6 +31,7 @@ import {
 import {
   LibraryDomainError,
   assertSamePayloadHash,
+  batchSetEntryTagsInDriver,
   buildAddEntryPayload,
   buildChapterProgressPayload,
   buildCompleteMoviePayload,
@@ -49,20 +50,30 @@ import {
   findUnitProgress,
   getEntryFromDriver,
   getEntryOrThrow,
+  getLibrarySummaryFromDriver,
   getLocalMetaFlagFromDriver,
+  getMonthlyGoalsFromDriver,
   insertManualMedia,
   insertUserMedia,
   listContinueEntriesFromDriver,
   listEntriesFromDriver,
+  listEntryProgressSummariesFromDriver,
+  listEntryTagsForMediaIdsFromDriver,
+  listEntryTagsFromDriver,
   listOfflineSearchCandidatesFromDriver,
   listManualMediaFromDriver,
+  listReleaseRemindersFromDriver,
+  listScopeTagsFromDriver,
   listTrackingEventsFromDriver,
   listTrackingEventsPageFromDriver,
   listUnitProgressForMediaIdsFromDriver,
   listUnitProgressFromDriver,
   recordTrackingEventAndOutbox,
   runIdempotentEntryMutation,
+  setEntryTagsInDriver,
   setLocalMetaFlagInDriver,
+  setMonthlyGoalsInDriver,
+  setReleaseReminderInDriver,
   updateUserMedia,
   upsertUnitProgress,
 } from './sqlite/event-store';
@@ -100,14 +111,19 @@ import {
   type CreateManualMediaResult,
   type DeleteEntryInput,
   type EntryConflictRecord,
+  type EntryProgressSummary,
+  type EntryTagRecord,
   type IncrementProgressInput,
   type IncrementProgressResult,
   type LibraryListFilter,
+  type LibraryStatusSummary,
   type ManualMediaRecord,
+  type MonthlyGoalTargets,
   type MutationResult,
   type OutboxItem,
   type OutboxStatus,
   type OutboxSummary,
+  type ReleaseReminderRecord,
   type ScopeExportData,
   type ScopeSnapshot,
   type SetChapterCounterInput,
@@ -159,6 +175,20 @@ export class SqliteLibraryRepository implements LibraryRepository {
     filter: LibraryListFilter = {},
   ): Promise<readonly UserMediaEntry[]> {
     return listEntriesFromDriver(this.driver, scopeId, filter);
+  }
+
+  getLibrarySummary(
+    scopeId: string,
+    filter: LibraryListFilter = {},
+  ): Promise<LibraryStatusSummary> {
+    return getLibrarySummaryFromDriver(this.driver, scopeId, filter);
+  }
+
+  listEntryProgressSummaries(
+    scopeId: string,
+    entries: readonly Pick<UserMediaEntry, 'mediaId' | 'activeRunId'>[],
+  ): Promise<Record<string, EntryProgressSummary>> {
+    return listEntryProgressSummariesFromDriver(this.driver, scopeId, entries);
   }
 
   listOfflineSearchCandidates(
@@ -1793,6 +1823,14 @@ export class SqliteLibraryRepository implements LibraryRepository {
         'DELETE FROM user_unit_progress WHERE scope_id = ? AND media_id = ?',
         [input.scopeId, input.mediaId],
       );
+      await this.driver.run(
+        'DELETE FROM local_entry_tags WHERE scope_id = ? AND media_id = ?',
+        [input.scopeId, input.mediaId],
+      );
+      await this.driver.run(
+        'DELETE FROM local_release_reminders WHERE scope_id = ? AND media_id = ?',
+        [input.scopeId, input.mediaId],
+      );
       await this.driver.run('DELETE FROM user_media WHERE scope_id = ? AND media_id = ?', [
         input.scopeId,
         input.mediaId,
@@ -1914,5 +1952,80 @@ export class SqliteLibraryRepository implements LibraryRepository {
 
   purgeScopeData(scopeId: string): Promise<void> {
     return purgeScopeData(this.driver, scopeId);
+  }
+
+  listEntryTags(scopeId: string, mediaId?: string): Promise<readonly EntryTagRecord[]> {
+    return listEntryTagsFromDriver(this.driver, scopeId, mediaId);
+  }
+
+  listEntryTagsForMediaIds(
+    scopeId: string,
+    mediaIds: readonly string[],
+  ): Promise<Record<string, readonly EntryTagRecord[]>> {
+    return listEntryTagsForMediaIdsFromDriver(this.driver, scopeId, mediaIds);
+  }
+
+  listScopeTags(scopeId: string): Promise<readonly string[]> {
+    return listScopeTagsFromDriver(this.driver, scopeId);
+  }
+
+  setEntryTags(
+    scopeId: string,
+    mediaId: string,
+    tags: readonly string[],
+  ): Promise<readonly EntryTagRecord[]> {
+    return setEntryTagsInDriver(this.driver, this.now, scopeId, mediaId, tags);
+  }
+
+  batchSetEntryTags(
+    scopeId: string,
+    mediaIds: readonly string[],
+    addTags: readonly string[],
+    removeTags: readonly string[] = [],
+  ): Promise<void> {
+    return batchSetEntryTagsInDriver(
+      this.driver,
+      this.now,
+      scopeId,
+      mediaIds,
+      addTags,
+      removeTags,
+    );
+  }
+
+  async batchUpdateStatus(
+    scopeId: string,
+    mediaIds: readonly string[],
+    status: TrackingStatus,
+  ): Promise<void> {
+    const uniqueMediaIds = Array.from(
+      new Set(mediaIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+    );
+    for (const mediaId of uniqueMediaIds) {
+      await this.updateStatus({ scopeId, mediaId, status });
+    }
+  }
+
+  getMonthlyGoals(scopeId: string): Promise<MonthlyGoalTargets | null> {
+    return getMonthlyGoalsFromDriver(this.driver, scopeId);
+  }
+
+  setMonthlyGoals(
+    scopeId: string,
+    goals: {
+      readonly moviesTarget: number | null;
+      readonly episodesTarget: number | null;
+      readonly chaptersTarget: number | null;
+    },
+  ): Promise<MonthlyGoalTargets> {
+    return setMonthlyGoalsInDriver(this.driver, this.now, scopeId, goals);
+  }
+
+  listReleaseReminders(scopeId: string): Promise<readonly ReleaseReminderRecord[]> {
+    return listReleaseRemindersFromDriver(this.driver, scopeId);
+  }
+
+  setReleaseReminder(scopeId: string, mediaId: string, enabled: boolean): Promise<void> {
+    return setReleaseReminderInDriver(this.driver, this.now, scopeId, mediaId, enabled);
   }
 }

@@ -31,6 +31,30 @@ const episodeProgressSql = fs.readFileSync(
   'utf8',
 );
 
+const multicategorySql = fs
+  .readFileSync(
+    path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261127000009_multicategory_tracking_and_policies.sql',
+    ),
+    'utf8',
+  )
+  .replace(/\r\n/g, '\n');
+
+const detailEnrichmentSql = fs
+  .readFileSync(
+    path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261128000010_media_detail_enrichment.sql',
+    ),
+    'utf8',
+  )
+  .replace(/\r\n/g, '\n');
+
 const REQUIRED_TABLES = [
   'media',
   'media_aliases',
@@ -530,5 +554,163 @@ describe('Episode and range progress migration invariants', () => {
     );
     expect(pgTapSql).toContain('set_episode_progress');
     expect(pgTapSql).toContain('set_chapter_units');
+  });
+});
+
+describe('Multicategory tracking and policies migration invariants', () => {
+  it('updates provider_policy for kitsu, mangaupdates, and anilist across all 6 kinds with strict no_store', () => {
+    expect(multicategorySql).toContain('insert into public.provider_policy');
+    expect(multicategorySql).toContain("'mangaupdates'");
+    expect(multicategorySql).toContain("array['manga', 'manhwa', 'manhua']");
+    expect(multicategorySql).toContain("'kitsu'");
+    expect(multicategorySql).toContain("array['anime', 'manga', 'manhwa', 'manhua']");
+    expect(multicategorySql).toContain("'anilist'");
+
+    const policySectionEnd = multicategorySql.indexOf('create or replace function public.apply_tracking_action');
+    expect(policySectionEnd).toBeGreaterThan(0);
+    const policySql = multicategorySql.slice(0, policySectionEnd);
+
+    expect(policySql).toContain('allow_public_profile');
+    expect(policySql).toContain('allow_client_storage');
+    expect(policySql).toContain('allow_image_cache');
+    expect(policySql).toContain('no_store');
+    expect(policySql).not.toMatch(/no_store\s*=\s*false/i);
+    expect(policySql).not.toMatch(/allow_client_storage\s*=\s*true/i);
+    expect(policySql).not.toMatch(/allow_public_profile\s*=\s*true/i);
+
+    const kitsuSectionStart = policySql.indexOf("'kitsu'");
+    const anilistSectionStart = policySql.indexOf("'anilist'");
+    expect(kitsuSectionStart).toBeGreaterThan(0);
+    expect(anilistSectionStart).toBeGreaterThan(kitsuSectionStart);
+
+    const muBlock = policySql.slice(0, kitsuSectionStart);
+    expect(muBlock).toContain("'live'");
+    expect(muBlock).toContain('false,\n    false,\n    false,\n    true,\n    0,');
+
+    const kitsuBlock = policySql.slice(kitsuSectionStart, anilistSectionStart);
+    expect(kitsuBlock).toContain("'live'");
+    expect(kitsuBlock).toContain('false,\n    false,\n    false,\n    true,\n    0,');
+
+    const anilistBlock = policySql.slice(anilistSectionStart);
+    expect(anilistBlock).toContain('true,\n  \'disabled\'');
+    expect(anilistBlock).toContain('false,\n  false,\n  false,\n  true,\n  0,');
+  });
+
+  it('creates live-ref tracking anchors in apply_tracking_action and merge_guest_batch without touching search or shelf indexes', () => {
+    const applyStart = multicategorySql.indexOf('create or replace function public.apply_tracking_action');
+    const mergeStart = multicategorySql.indexOf('create or replace function public.merge_guest_batch');
+    expect(applyStart).toBeGreaterThan(0);
+    expect(mergeStart).toBeGreaterThan(applyStart);
+
+    const applySql = multicategorySql.slice(applyStart, mergeStart);
+    const mergeSql = multicategorySql.slice(mergeStart);
+
+    expect(multicategorySql).not.toContain('catalog_search');
+    expect(multicategorySql).not.toContain('discovery_shelves');
+
+    for (const fnSql of [applySql, mergeSql]) {
+      expect(fnSql).toContain('public.is_active_account(v_user_id)');
+      expect(fnSql).toContain('ACCOUNT_DELETED');
+      expect(fnSql).toContain('perform public.recompute_user_stats(v_user_id);');
+      expect(fnSql).toContain("('movie', 'series', 'anime', 'manga', 'manhwa', 'manhua')");
+      expect(fnSql).toContain("('tmdb', 'anilist', 'kitsu', 'mal', 'mangaupdates', 'prototype')");
+      expect(fnSql).toContain("else 'live_ref'");
+      expect(fnSql).toContain('elsif not exists (select 1 from public.media m where m.id = v_media_id) then');
+      expect(fnSql).toContain("'idempotentReplay', true");
+      expect(fnSql).toContain('poster_url');
+      expect(fnSql).toContain('is_manual');
+      expect(fnSql).toContain('owner_user_id');
+      expect(fnSql).toMatch(/false,\s+null,\s+false,\s+1/);
+    }
+
+    expect(applySql).toContain('set search_path = public, pg_temp');
+    expect(applySql).toContain('ACTION_ID_PAYLOAD_MISMATCH');
+    expect(applySql).toContain("elsif v_event_type = 'set_episode_progress' then");
+    expect(applySql).toContain("elsif v_event_type = 'set_chapter_units' then");
+    expect(applySql).toContain("p_action ->> 'externalRef'");
+
+    expect(mergeSql).toContain('set search_path = public, extensions, pg_temp');
+    expect(mergeSql).toContain('BATCH_ID_PAYLOAD_MISMATCH');
+    expect(mergeSql).toContain("v_entry ->> 'externalRef'");
+    expect(mergeSql).toContain('episode_season_number');
+    expect(mergeSql).toContain('episode_number');
+  });
+});
+
+describe('Media detail enrichment migration invariants', () => {
+  it('adds media_units rating columns, creates media_videos and media_credits with RLS and write revocations', () => {
+    expect(detailEnrichmentSql).toContain('alter table public.media_units');
+    expect(detailEnrichmentSql).toContain('add column if not exists source_rating_score numeric(6,2)');
+    expect(detailEnrichmentSql).toContain('add column if not exists source_rating_scale numeric(6,2)');
+    expect(detailEnrichmentSql).toContain('add column if not exists source_rating_votes integer');
+
+    for (const table of ['media_videos', 'media_credits']) {
+      expect(detailEnrichmentSql).toContain(`create table if not exists public.${table}`);
+      expect(detailEnrichmentSql).toContain(`alter table public.${table} enable row level security;`);
+      expect(detailEnrichmentSql).toContain(`revoke insert, update, delete on public.${table} from anon, authenticated;`);
+      expect(detailEnrichmentSql).toContain(`create policy ${table}_catalog_select on public.${table}`);
+      expect(detailEnrichmentSql).toContain(`create policy ${table}_service_role_all on public.${table}`);
+      expect(detailEnrichmentSql).toContain(`trg_${table}_updated_at`);
+    }
+
+    expect(detailEnrichmentSql).toContain("site text not null check (site in ('youtube', 'vimeo'))");
+    expect(detailEnrichmentSql).toContain(
+      "video_type text not null check (video_type in ('trailer', 'teaser', 'clip', 'opening', 'ending'))",
+    );
+    expect(detailEnrichmentSql).toContain('unique (media_id, site, video_key)');
+    expect(detailEnrichmentSql).toContain("role_kind text not null default 'cast' check (role_kind in ('cast', 'voice'))");
+    expect(detailEnrichmentSql).toContain('add constraint media_sources_field_group_check');
+    expect(detailEnrichmentSql).toContain("'videos'");
+    expect(detailEnrichmentSql).toContain("'credits'");
+  });
+
+  it('merges videos and credits provider_policy capabilities fail-closed and updates detail and purge RPCs', () => {
+    expect(detailEnrichmentSql).toContain(`'{"videos":"live","credits":"live"}'::jsonb`);
+    expect(detailEnrichmentSql).toContain("where provider = 'kitsu'");
+    expect(detailEnrichmentSql).toContain(`'{"videos":"disabled","credits":"disabled"}'::jsonb`);
+    expect(detailEnrichmentSql).toContain("where provider in ('tmdb', 'anilist', 'mal', 'mangaupdates')");
+
+    const detailStart = detailEnrichmentSql.indexOf('create or replace function public.get_catalog_media_detail');
+    const purgeStart = detailEnrichmentSql.indexOf('create or replace function public.purge_provider_content');
+    expect(detailStart).toBeGreaterThan(0);
+    expect(purgeStart).toBeGreaterThan(detailStart);
+
+    const detailSql = detailEnrichmentSql.slice(detailStart, purgeStart);
+    const purgeSql = detailEnrichmentSql.slice(purgeStart);
+
+    expect(detailSql).toContain('set search_path = public, pg_temp');
+    expect(detailSql).toContain("'sourceRating'");
+    expect(detailSql).toContain("'trailers', v_trailers");
+    expect(detailSql).toContain("'cast', v_cast");
+    expect(detailSql).toContain('order by mv.is_official desc, mv.sort_order asc, mv.id asc');
+    expect(detailSql).toContain('order by mc.billing_order asc, mc.id asc');
+    expect(detailSql).toContain('case when v_artwork_allowed then mv.thumbnail_url else null end');
+    expect(detailSql).toContain('case when v_artwork_allowed then mc.profile_url else null end');
+
+    expect(purgeSql).toContain('set search_path = public, pg_temp');
+    expect(purgeSql).toContain('update public.media_units mu');
+    expect(purgeSql).toContain('set source_rating_score = null');
+    expect(purgeSql).toContain('delete from public.media_videos mv');
+    expect(purgeSql).toContain('delete from public.media_credits mc');
+    expect(purgeSql).toContain('public.tier_publications');
+    expect(purgeSql).toContain("'removedVideoCount', v_removed_videos");
+    expect(purgeSql).toContain("'removedCreditCount', v_removed_credits");
+    expect(purgeSql).toContain("'updatedTierPublicationCount', v_updated_tier_pubs");
+    expect(purgeSql).not.toContain('delete from public.user_media');
+    expect(purgeSql).not.toContain('delete from public.user_unit_progress');
+
+    const pgTapSql = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'tests', 'database', 'rls_and_rpcs.test.sql'),
+      'utf8',
+    );
+    for (const token of [
+      'public.media_videos',
+      'public.media_credits',
+      'source_rating_score',
+      'removedVideoCount',
+      'removedCreditCount',
+    ]) {
+      expect(pgTapSql).toContain(token);
+    }
   });
 });

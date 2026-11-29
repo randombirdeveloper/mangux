@@ -101,17 +101,52 @@
   },
   "csv": {
     "title": "Import a CSV list",
-    "description": "Paste a CSV with title, kind, and optional mediaId columns.",
+    "description": "Paste or pick a CSV file with title, kind, and optional status, score, progress, notes, and tags.",
     "inputLabel": "CSV content",
-    "placeholder": "title,kind,mediaId\nSpirited Away,movie,tmdb:129",
-    "formatHint": "Use title and kind columns. mediaId is optional. Up to 500 rows and 100,000 characters.",
+    "placeholder": "title,kind,mediaId,status,score,progress,tags\nSpirited Away,movie,tmdb:129,completed,9.5,1,Weekend",
+    "formatHint": "Use title and kind columns (or map custom columns). Optional: mediaId, status, score, progress, privateNote, tags. Up to 500 rows.",
     "preview": "Preview",
     "confirm": "Import safe rows",
+    "pickFile": "Choose CSV file",
+    "filePickerUnavailable": "File picker is unavailable on this device. Paste your CSV text below.",
+    "fileReadFailed": "Could not read the selected CSV file. Paste your CSV text below.",
+    "mapping": {
+      "title": "Column mapping",
+      "summary": "{{columns}} columns · {{rows}} data rows",
+      "edit": "Edit mapping",
+      "hide": "Hide",
+      "unmapped": "Not mapped",
+      "defaultKindLabel": "Default category",
+      "fields": {
+        "title": "Title",
+        "kind": "Category",
+        "mediaId": "Media ID",
+        "status": "Status",
+        "score": "Score",
+        "progress": "Progress",
+        "privateNote": "Private note",
+        "tags": "Tags"
+      }
+    },
+    "previewCounts": {
+      "new": "{{count}} new",
+      "conflicts": "{{count}} existing",
+      "duplicateFile": "{{count}} CSV duplicates"
+    },
+    "conflictPolicy": {
+      "label": "Existing titles policy",
+      "skipExisting": "Skip existing",
+      "updateExisting": "Update existing"
+    },
+    "conflictRowAction": {
+      "skip": "Skip",
+      "update": "Update"
+    },
     "invalidRows": "{{count}} invalid row(s) will be skipped.",
     "limitReached": "The import limit was reached. Rows beyond the limit are not included in this preview.",
     "sourceUnavailable": "Some canonical IDs could not be checked. Those rows will import as private manual titles.",
-    "result": "Added {{added}}, skipped {{skipped}}, failed {{failed}}.",
-    "scopeChanged": "Account changed. Added {{added}}, skipped {{skipped}}, failed {{failed}}; remaining rows were stopped.",
+    "result": "Added {{added}}, updated {{updated}}, skipped {{skipped}}, failed {{failed}}.",
+    "scopeChanged": "Account changed. Added {{added}}, updated {{updated}}, skipped {{skipped}}, failed {{failed}}; remaining rows were stopped.",
     "status": {
       "duplicateFile": "Duplicate in CSV",
       "duplicateLibrary": "Already in your list",

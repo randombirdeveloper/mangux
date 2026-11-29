@@ -58,6 +58,8 @@ function getKindIconName(
       return 'book-outline';
     case 'manhwa':
       return 'layers-outline';
+    case 'manhua':
+      return 'book-outline';
   }
 }
 

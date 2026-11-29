@@ -5,10 +5,15 @@ import {
   ProviderRateLimiter,
   SingleFlightGroup,
   TmdbProvider,
+  KitsuProvider,
+  MangaUpdatesProvider,
+  isProviderEnabled,
   type CatalogProviderId,
   type ProviderPolicy,
   type ProviderPort,
 } from '../_shared/catalog/index.ts';
+import { OmdbEpisodeRatings } from '../_shared/catalog/providers/omdb-ratings.ts';
+import { PostgresCatalogCache } from '../_shared/catalog/persistent-cache.ts';
 import {
   createServiceMisconfiguredResponse,
   readEnv,
@@ -59,7 +64,24 @@ const emptyRepository: CatalogIndexRepository = {
 const sharedCache = new CatalogCacheStore<unknown>();
 const sharedSingleFlight = new SingleFlightGroup<Response>();
 const sharedRateLimiter = new ProviderRateLimiter();
+const sharedKitsuRateLimiter = new ProviderRateLimiter({
+  liveMaxRequests: 16,
+  backgroundMaxRequests: 4,
+  windowMs: 1000,
+});
+const sharedMangaUpdatesRateLimiter = new ProviderRateLimiter({ liveMaxRequests: 1, backgroundMaxRequests: 1, windowMs: 1000 });
 const sharedCircuitBreaker = new ProviderCircuitBreaker();
+let sharedOmdbRatings: OmdbEpisodeRatings | undefined;
+let activeOmdbKey: string | undefined;
+
+function resolveOmdbRatings(envReader: (key: string) => string | undefined, persistentCache?: PostgresCatalogCache): OmdbEpisodeRatings | undefined {
+  const apiKey = envReader('OMDB_API_KEY')?.trim();
+  if (apiKey !== activeOmdbKey) {
+    activeOmdbKey = apiKey;
+    sharedOmdbRatings = apiKey ? new OmdbEpisodeRatings({ apiKey, persistentCache }) : undefined;
+  }
+  return sharedOmdbRatings;
+}
 
 let cachedPolicies: Readonly<Partial<Record<CatalogProviderId, ProviderPolicy>>> =
   DEFAULT_PROVIDER_POLICIES;
@@ -98,10 +120,26 @@ async function resolveRuntimeDeps(
         }),
       );
     }
+    const kitsuPolicy = DEFAULT_PROVIDER_POLICIES.kitsu;
+    if (isProviderEnabled(kitsuPolicy)) {
+      devLiveProviders.push(
+        new KitsuProvider({
+          policy: kitsuPolicy,
+          rateLimiter: sharedKitsuRateLimiter,
+          circuitBreaker: sharedCircuitBreaker,
+          lane: 'live',
+        }),
+      );
+    }
+    const mangaUpdatesPolicy = DEFAULT_PROVIDER_POLICIES.mangaupdates;
+    if (isProviderEnabled(mangaUpdatesPolicy)) {
+      devLiveProviders.push(new MangaUpdatesProvider({ policy: mangaUpdatesPolicy, rateLimiter: sharedMangaUpdatesRateLimiter, circuitBreaker: sharedCircuitBreaker }));
+    }
 
     return {
       indexRepository: emptyRepository,
       liveProviders: devLiveProviders,
+      omdbRatings: resolveOmdbRatings(envReader),
       policies: DEFAULT_PROVIDER_POLICIES,
       cache: sharedCache,
       singleFlight: sharedSingleFlight,
@@ -113,6 +151,8 @@ async function resolveRuntimeDeps(
     serviceRoleKey,
     anonKey,
   });
+  const persistentCache = new PostgresCatalogCache(client);
+  const persistentOmdbRatings = resolveOmdbRatings(envReader, persistentCache);
 
   const nowMs = Date.now();
   if (nowMs - policiesLoadedAtMs >= POLICY_CACHE_TTL_MS) {
@@ -152,10 +192,27 @@ async function resolveRuntimeDeps(
       }),
     );
   }
+  const kitsuPolicy = cachedPolicies.kitsu ?? DEFAULT_PROVIDER_POLICIES.kitsu;
+  if (isProviderEnabled(kitsuPolicy)) {
+    liveProviders.push(
+      new KitsuProvider({
+        policy: kitsuPolicy,
+        rateLimiter: sharedKitsuRateLimiter,
+        circuitBreaker: sharedCircuitBreaker,
+        lane: 'live',
+      }),
+    );
+  }
+  const mangaUpdatesPolicy = cachedPolicies.mangaupdates ?? DEFAULT_PROVIDER_POLICIES.mangaupdates;
+  if (isProviderEnabled(mangaUpdatesPolicy)) {
+    liveProviders.push(new MangaUpdatesProvider({ policy: mangaUpdatesPolicy, rateLimiter: sharedMangaUpdatesRateLimiter, circuitBreaker: sharedCircuitBreaker }));
+  }
 
   return {
     indexRepository: new PostgresCatalogIndexRepository(client),
+    persistentCache,
     liveProviders,
+    omdbRatings: persistentOmdbRatings,
     policies: cachedPolicies,
     cache: sharedCache,
     singleFlight: sharedSingleFlight,

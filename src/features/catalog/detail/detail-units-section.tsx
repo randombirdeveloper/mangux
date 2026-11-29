@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +14,7 @@ import {
   SymbolBlock,
   type IoniconName,
 } from '@/components/ui';
-import { formatDurationMinutes } from '@/i18n';
+import { formatDurationMinutes, formatLocalizedNumber } from '@/i18n';
 import { useTheme } from '@/theme';
 import type { MediaSeason, MediaUnit, UiLanguage } from '@/types';
 
@@ -45,7 +46,7 @@ export function DetailUnitsSection({
   uiLanguage,
 }: DetailUnitsSectionProps): ReactElement | null {
   const { t } = useTranslation(['common', 'catalog']);
-  const { colors, typography, highContrast } = useTheme();
+  const { colors, radii, typography, highContrast } = useTheme();
 
   const sortedSeasons = useMemo(
     () => [...seasons].sort((a, b) => a.seasonNumber - b.seasonNumber),
@@ -200,6 +201,44 @@ export function DetailUnitsSection({
                   </Text>
                 ) : null}
               </View>
+              {unit.sourceRating !== null && unit.sourceRating !== undefined ? (
+                <View
+                  accessible
+                  accessibilityRole="text"
+                  accessibilityLabel={t('catalog:detail.episodeRatingA11y', {
+                    score: formatLocalizedNumber(unit.sourceRating.score, uiLanguage, {
+                      maximumFractionDigits: 1,
+                    }),
+                    scale: unit.sourceRating.scale,
+                  })}
+                  testID={`detail-unit-rating-${unit.id}`}
+                  style={[
+                    styles.ratingPill,
+                    {
+                      backgroundColor: colors.surfaceRaised,
+                      borderColor: highContrast ? colors.border : colors.borderSubtle,
+                      borderWidth: highContrast ? 1.5 : 1,
+                      borderRadius: radii.xs,
+                    },
+                  ]}
+                >
+                  <Ionicons name="star" size={13} color={colors.warning} />
+                  <Text
+                    style={{
+                      color: colors.text,
+                      fontSize: typography.micro.fontSize,
+                      lineHeight: typography.micro.lineHeight,
+                      fontWeight: '700',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {formatLocalizedNumber(unit.sourceRating.score, uiLanguage, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}
+                  </Text>
+                </View>
+              ) : null}
               {unit.runtimeMinutes !== null ? (
                 <Text
                   style={{
@@ -283,5 +322,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+  },
+  ratingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    flexShrink: 0,
   },
 });

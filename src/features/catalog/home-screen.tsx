@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactElement,
 } from 'react';
@@ -37,7 +36,11 @@ import {
   computeEntryProgressPercent,
   formatEntryProgressText,
 } from '@/features/library';
-import { useContinueTracking } from '@/features/library/use-library';
+import {
+  useContinueTracking,
+  useLibrary,
+  useReleaseReminders,
+} from '@/features/library/use-library';
 import {
   resolveQuickProgressDescriptor,
   useProgressSummaryTranslator,
@@ -47,7 +50,6 @@ import {
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
 import type {
-  CatalogMediaDetail,
   DiscoverSort,
   PrimaryMediaKind,
   UserMediaEntry,
@@ -57,7 +59,13 @@ import { HomeShelfSection } from './home-shelf-section';
 import { deduplicateCatalogItems, resolveMediaOverview, resolveMediaTitle } from './normalizer';
 import { getEnabledDiscoveryCategories } from './provider-registry';
 import type { CatalogRepository, HomeShelf } from './repository';
+import {
+  RELEASE_CALENDAR_MAX_TRACKED_ITEMS,
+  selectActiveCalendarMediaIds,
+} from './release-calendar';
+import { ReleaseCalendarSheet } from './release-calendar-sheet';
 import { useHomeShelves } from './use-home-shelves';
+import { useBatchMediaDetails } from './use-media-details';
 
 export interface HomeDiscoverNavigationParams {
   readonly category?: PrimaryMediaKind | 'all' | undefined;
@@ -74,7 +82,6 @@ export interface HomeScreenProps {
 }
 
 const CONTINUE_LIMIT = 12;
-const MAX_CONTINUE_DETAIL_CACHE = 30;
 const SKELETON_SHELF_KEYS: readonly string[] = ['shelf-sk-1', 'shelf-sk-2'];
 const CHEVRON_FORWARD_ICON: IoniconName = 'chevron-forward';
 const CATEGORY_CHIP_ICONS: Readonly<Record<PrimaryMediaKind, IoniconName>> = {
@@ -83,6 +90,7 @@ const CATEGORY_CHIP_ICONS: Readonly<Record<PrimaryMediaKind, IoniconName>> = {
   anime: 'sparkles-outline',
   manga: 'book-outline',
   manhwa: 'layers-outline',
+  manhua: 'book-outline',
 };
 
 interface ToastState {
@@ -131,7 +139,18 @@ export function HomeScreen({
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
-  const enabledCategories = getEnabledDiscoveryCategories(repository.getProviderCapabilities());
+  const [capabilities, setCapabilities] = useState(() => repository.getProviderCapabilities());
+
+  useEffect(() => {
+    setCapabilities(repository.getProviderCapabilities());
+    const unsubscribe = repository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(repository.getProviderCapabilities());
+    });
+    void repository.refreshProviderCapabilities?.();
+    return unsubscribe;
+  }, [repository]);
+
+  const enabledCategories = getEnabledDiscoveryCategories(capabilities);
 
   const {
     featured,
@@ -152,6 +171,8 @@ export function HomeScreen({
   });
 
   const continueTracking = useContinueTracking(scopeId, CONTINUE_LIMIT);
+  const trackedLibrary = useLibrary(scopeId);
+  const releaseReminders = useReleaseReminders(scopeId);
   const {
     completeMovie,
     completeUnit,
@@ -162,13 +183,55 @@ export function HomeScreen({
     isMutating,
   } = useTrackProgress(scopeId);
 
-  const [continueDetails, setContinueDetails] = useState<
-    Readonly<Record<string, CatalogMediaDetail>>
-  >({});
-  const detailCacheRef = useRef<Map<string, CatalogMediaDetail>>(new Map());
-  const inFlightDetailIdsRef = useRef<Set<string>>(new Set());
-  const failedDetailIdsRef = useRef<Set<string>>(new Set());
-  const noStoreDetailIdsRef = useRef<Set<string>>(new Set());
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+
+  const continueDetailMediaIds = useMemo(
+    () =>
+      continueTracking.entries
+        .filter(
+          (entry) =>
+            !entry.isManual &&
+            entry.trackingFormat !== 'movie' &&
+            !(entry.trackingFormat === 'chapter' && entry.chapterProgress.mode === 'label'),
+        )
+        .slice(0, CONTINUE_LIMIT)
+        .map((entry) => entry.mediaId),
+    [continueTracking.entries],
+  );
+
+  const { detailsByMediaId: continueDetails } = useBatchMediaDetails({
+    repository,
+    mediaIds: continueDetailMediaIds,
+    contentLanguage,
+    region: discoveryRegion,
+    maxItems: CONTINUE_LIMIT,
+  });
+
+  const calendarMediaIds = useMemo(
+    () =>
+      selectActiveCalendarMediaIds(
+        trackedLibrary.entries,
+        RELEASE_CALENDAR_MAX_TRACKED_ITEMS,
+      ),
+    [trackedLibrary.entries],
+  );
+
+  const { detailsByMediaId: calendarDetails } = useBatchMediaDetails({
+    repository,
+    mediaIds: calendarMediaIds,
+    contentLanguage,
+    region: discoveryRegion,
+    maxItems: RELEASE_CALENDAR_MAX_TRACKED_ITEMS,
+    enabled: isCalendarOpen && calendarMediaIds.length > 0,
+  });
+
+  const resolvedCalendarDetails = useMemo(
+    () => ({
+      ...continueDetails,
+      ...calendarDetails,
+    }),
+    [calendarDetails, continueDetails],
+  );
 
   const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
   const [completionPromptMediaId, setCompletionPromptMediaId] = useState<string | null>(null);
@@ -178,90 +241,6 @@ export function HomeScreen({
     message: '',
     actionId: null,
   });
-
-  useEffect(() => {
-    return () => {
-      for (const noStoreId of noStoreDetailIdsRef.current) {
-        detailCacheRef.current.delete(noStoreId);
-      }
-      noStoreDetailIdsRef.current.clear();
-    };
-  }, []);
-
-  useEffect(() => {
-    detailCacheRef.current.clear();
-    inFlightDetailIdsRef.current.clear();
-    failedDetailIdsRef.current.clear();
-    noStoreDetailIdsRef.current.clear();
-    setContinueDetails({});
-  }, [repository, contentLanguage, discoveryRegion]);
-
-  useEffect(() => {
-    let active = true;
-    const neededIds = continueTracking.entries
-      .filter(
-        (entry) =>
-          !entry.isManual &&
-          entry.trackingFormat !== 'movie' &&
-          !(entry.trackingFormat === 'chapter' && entry.chapterProgress.mode === 'label') &&
-          !detailCacheRef.current.has(entry.mediaId) &&
-          !inFlightDetailIdsRef.current.has(entry.mediaId) &&
-          !failedDetailIdsRef.current.has(entry.mediaId),
-      )
-      .slice(0, CONTINUE_LIMIT)
-      .map((entry) => entry.mediaId);
-
-    if (neededIds.length === 0) {
-      return;
-    }
-
-    for (const id of neededIds) {
-      inFlightDetailIdsRef.current.add(id);
-    }
-
-    const fetchDetails = async (): Promise<void> => {
-      await Promise.allSettled(
-        neededIds.map(async (id) => {
-          try {
-            const response = await repository.getMediaDetails({
-              mediaId: id,
-              contentLanguage,
-              region: discoveryRegion,
-            });
-            if (response.freshness.noStore) {
-              noStoreDetailIdsRef.current.add(id);
-            }
-            if (detailCacheRef.current.size >= MAX_CONTINUE_DETAIL_CACHE) {
-              const oldestKey = detailCacheRef.current.keys().next().value;
-              if (oldestKey !== undefined) {
-                detailCacheRef.current.delete(oldestKey);
-              }
-            }
-            detailCacheRef.current.set(id, response.item);
-          } catch {
-            failedDetailIdsRef.current.add(id);
-          } finally {
-            inFlightDetailIdsRef.current.delete(id);
-          }
-        }),
-      );
-
-      if (!active) {
-        return;
-      }
-      const nextRecord: Record<string, CatalogMediaDetail> = {};
-      for (const [id, detail] of detailCacheRef.current.entries()) {
-        nextRecord[id] = detail;
-      }
-      setContinueDetails(nextRecord);
-    };
-
-    void fetchDetails();
-
-    return () => {
-      active = false;
-    };
-  }, [continueTracking.entries, contentLanguage, discoveryRegion, repository]);
 
   const editingEntry = useMemo(
     () =>
@@ -303,8 +282,13 @@ export function HomeScreen({
   const continueCardWidth = layout.resumeCardWidth;
 
   const handleRefresh = useCallback(() => {
-    void Promise.all([refetch(), continueTracking.refresh()]);
-  }, [continueTracking, refetch]);
+    void Promise.all([
+      refetch(),
+      continueTracking.refresh(),
+      trackedLibrary.refresh(),
+      releaseReminders.refresh(),
+    ]);
+  }, [continueTracking, refetch, releaseReminders, trackedLibrary]);
 
   const handleSelectCarousel = useCallback(
     (item: MediaCarouselItem) => {
@@ -656,6 +640,21 @@ export function HomeScreen({
         </ChipRow>
       </View>
 
+      {trackedLibrary.entries.length > 0 ? (
+        <View
+          style={{ paddingHorizontal: layout.horizontalInset, alignItems: 'flex-start' }}
+          testID="home-release-calendar-entry"
+        >
+          <Chip
+            iconName="calendar-outline"
+            label={t('catalog:releaseCalendar.openAction')}
+            accessibilityLabel={t('catalog:releaseCalendar.openActionA11y')}
+            onPress={() => setIsCalendarOpen(true)}
+            testID="home-release-calendar-button"
+          />
+        </View>
+      ) : null}
+
       {partial && failedShelfIds.length > 0 ? (
         <View style={{ paddingHorizontal: layout.horizontalInset }}>
           <ErrorBanner
@@ -877,6 +876,19 @@ export function HomeScreen({
         entry={editingEntry}
         catalogDetail={editingEntry !== null ? (continueDetails[editingEntry.mediaId] ?? null) : null}
         onClose={() => setEditingMediaId(null)}
+      />
+
+      <ReleaseCalendarSheet
+        visible={isCalendarOpen}
+        onClose={() => setIsCalendarOpen(false)}
+        entries={trackedLibrary.entries}
+        detailsByMediaId={resolvedCalendarDetails}
+        reminders={releaseReminders.reminders}
+        onToggleReminder={(mediaId, nextEnabled) =>
+          releaseReminders.setReminder(mediaId, nextEnabled)
+        }
+        onOpenMedia={onOpenMedia}
+        contentLanguage={contentLanguage}
       />
 
       <Dialog

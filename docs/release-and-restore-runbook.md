@@ -58,6 +58,27 @@ Bir Postgres yedeğinden (PITR veya snapshot) geri dönüş yapıldığında, ye
 
 ### B. Edge Function Geri Alma (Edge Rollback)
 
+28 Kasım 2026 kalıcı katalog önbelleği: `20261128000011_catalog_response_cache.sql` yalnız yeni cache tablosu, servis RPC'leri ve geçersiz kılma trigger'ları eklenerek `hxhgmeembvxzzjlunyba` üretim projesine uygulandı. `catalog-api` sürüm 18 `ACTIVE`. Önceki sürümün sunucu kaynakları `.expo/deploy-backups/catalog-api-before-persistent-cache` altında saklandı. Geri almada bu yedek kaynaklar dağıtılabilir; yeni tabloyu kaldırmak zorunlu değildir, eski sürüm tabloyu kullanmaz. Cache temizliği yalnız `catalog_response_cache` içeriğini etkiler; kişisel takip verisine dokunmaz. Detay TTL en fazla 24 saat, OMDb sezonu 1 saat, başarısız sezon sonucu 60 saniyedir. Anahtar eksikliği, kota veya ağ hatasında mevcut TMDB puanı kullanılır; UI gerçek kaynağı gösterir. IMDb içeren istemci yanıtları `no-store` kalır. Canlı kontrolde Fight Club'ın ikinci çağrısı ve yeni dağıtımla boşalan Edge belleğinde ilk çağrısı `cache` döndü; Breaking Bad IMDb sezonları önceki `fetchedAt` zamanını korudu. DB'deki 3 TMDB detay ve 6 OMDb sezon kaydının zamanları yeni dağıtım sonrasında değişmedi. Anonim doğrudan cache erişimi `401` ile reddedildi. Yerelde `npm run verify` 368 testle geçti; Docker bulunmadığından pgTAP komutu yerine ek PostgreSQL/PGlite migration ve yetki doğrulaması çalıştırıldı.
+
+28 Kasım 2026 IMDb bölüm puanı dağıtımı: `catalog-api` sürüm 16 `ACTIVE`. `OMDB_API_KEY` Supabase Secrets üzerinden kullanıcı tarafından eklendi; değer okunmadı veya kaynak koda yazılmadı. Dağıtım mevcut `--use-api --import-map supabase/functions/deno.json` komutuyla yapıldı. IMDb puanı yalnız `episodeRatings=imdb` isteyen güncel istemcilere döner; eski istemci sözleşmesi korunur. Güncel istemcinin detay Query anahtarı `imdb-episodes` sürüm bileşeniyle eski TMDB tablo önbelleğinden ayrılır. Kod değişiminden önceki sunucu kaynağı `.expo/deploy-backups/catalog-api-v14-20261128` altında tutulur; geri alma için aşağıdaki komutta bu dizin seçilir. Anahtar kaldırıldığında sonraki sunucu istekleri OMDb zenginleştirmesi yapmaz.
+
+Canlı kontrol: 62 bölüm `ready` / `no-store`; One Minute 9,6, Face Off 9,9, Ozymandias 10,0. OMDb sezon yanıtı Pilot için 9,0 verir; IMDb sitesindeki veya eski görseldeki puanla güncelleme farkı olabilir. Masaüstü/mobil tarayıcıda gerçek yeni API, kaynak etiketi, tüm bölümleri açma ve hücre değerleri doğrulandı; OMDb'ye tarayıcıdan doğrudan istek yoktur. Genel eser puanı TMDB kaynağında kalır.
+
+28 Kasım 2026 oyuncu detayı dağıtımı: `mangux` / `hxhgmeembvxzzjlunyba` üretim projesinde `catalog-api` sürüm 13'ten 14'e yükseltildi. CLI 3.4.0 ile sunucuda paketlemede `zod` çözümlemesi için import map açıkça verilmelidir:
+
+```powershell
+supabase functions deploy catalog-api --remote=hxhgmeembvxzzjlunyba --use-api --import-map supabase/functions/deno.json --yes
+```
+
+Yalnız `catalog-api` dağıtıldı; mevcut `verify_jwt = false` ayarı korundu. Veritabanı migration'ı veya gizli anahtar değişikliği uygulanmadı. Sürüm 13'ün indirilen kaynakları ve Supabase konfigürasyonu yerel `.expo/deploy-backups/catalog-api-v13-20261128` dizinindedir; bu dizin Git'e alınmaz. Bu yedekten geri dağıtmak için:
+
+```powershell
+$backupDirectory = (Resolve-Path -LiteralPath '.expo/deploy-backups/catalog-api-v13-20261128').Path
+supabase functions deploy catalog-api --remote=hxhgmeembvxzzjlunyba --use-api --workdir $backupDirectory --import-map (Join-Path $backupDirectory 'supabase/functions/deno.json') --yes
+```
+
+Canlı kabul: `/v1/people/tmdb/17419` TR/EN `200`, biyografi ve 216 yapım, `Cache-Control: no-store`; mevcut Breaking Bad detayında 62 bölüm korundu. Kitsu kişi `455` yanıtı `200`, filmografi uçlarındaki kaynak `500` nedeniyle `partial = true`. Güncel Expo istemcisinde gerçek canlı API üzerinden oyuncu kartı → kişi detayı → film filtresi → Drive detayı, mobil taşma ve tarayıcı hatası kontrolü geçti.
+
 1. Hatalı Edge Function (`catalog-api`, `catalog-worker`, `account-worker`, `public-profile`) için son başarılı Git etiketindeki sürümü yeniden dağıtın:
 
    ```bash

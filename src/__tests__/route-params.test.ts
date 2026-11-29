@@ -70,6 +70,7 @@ import {
   parseHandleParam,
   parseLibraryRouteParams,
   parseMediaIdParam,
+  parsePersonRouteParams,
   parseNewTierBoardRouteParams,
   parseResetPasswordRouteParams,
   parseReturnToParam,
@@ -97,6 +98,16 @@ describe('firstParam', () => {
 });
 
 describe('mediaIdParamSchema and parseMediaIdParam', () => {
+  test('person routes validate the provider namespace and its identifier', () => {
+    expect(parsePersonRouteParams({ provider: 'tmdb', id: '17419' })).toEqual({ provider: 'tmdb', personId: '17419' });
+    expect(parsePersonRouteParams({ provider: 'prototype', id: 'proto-person-101' })).toEqual({ provider: 'prototype', personId: 'proto-person-101' });
+    expect(parsePersonRouteParams({ provider: 'kitsu', id: '455' })).toEqual({ provider: 'kitsu', personId: '455' });
+    for (const id of ['../17419', '0', '-2', '1.5', '001', 'tmdb:17419', 'https://evil.invalid']) {
+      expect(parsePersonRouteParams({ provider: 'tmdb', id })).toBeNull();
+    }
+    expect(parsePersonRouteParams({ provider: 'imdb', id: '17419' })).toBeNull();
+    expect(parsePersonRouteParams({})).toBeNull();
+  });
   it('accepts prototype, UUID, and manual media IDs', () => {
     expect(mediaIdParamSchema.safeParse('proto-movie-istanbul-100').success).toBe(true);
     expect(mediaIdParamSchema.safeParse('550e8400-e29b-41d4-a716-446655440000').success).toBe(true);

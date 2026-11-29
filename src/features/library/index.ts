@@ -26,6 +26,8 @@ export type {
   CreateManualMediaResult,
   DeleteEntryInput,
   EntryConflictRecord,
+  EntryProgressSummary,
+  EntryTagRecord,
   FieldConflict,
   GuestConflictChoice,
   GuestMergeConflict,
@@ -35,11 +37,15 @@ export type {
   IncrementProgressInput,
   IncrementProgressResult,
   LibraryListFilter,
+  LibrarySmartFilter,
+  LibraryStatusSummary,
   ManualMediaInput,
   ManualMediaRecord,
+  MonthlyGoalTargets,
   MutationResult,
   OutboxItem,
   OutboxStatus,
+  ReleaseReminderRecord,
   ScopeExportData,
   ScopeSnapshot,
   SetChapterCounterInput,
@@ -132,8 +138,23 @@ export {
   useLibrary,
   useLibraryOutboxSummary,
   useLibraryRepository,
+  useLibraryTags,
+  useMonthlyGoals,
+  usePaginatedLibrary,
+  useReleaseReminders,
+  useScopeTrackingEvents,
+  useTrackingHistory,
 } from './use-library';
-export type { LibraryRepositoryProviderProps, UseLibraryState } from './use-library';
+export type {
+  LibraryRepositoryProviderProps,
+  UseLibraryState,
+  UseLibraryTagsState,
+  UseMonthlyGoalsState,
+  UsePaginatedLibraryOptions,
+  UsePaginatedLibraryState,
+  UseReleaseRemindersState,
+  UseScopeTrackingEventsState,
+} from './use-library';
 export { useTrackProgress } from './use-track-progress';
 export type { UseTrackProgressActions } from './use-track-progress';
 export { useGuestMerge } from './use-guest-merge';
@@ -146,6 +167,64 @@ export { TrackingEditorSheet } from './tracking-editor-sheet';
 export type { TrackingEditorSheetProps } from './tracking-editor-sheet';
 export { LibraryScreen } from './library-screen';
 export type { LibraryScreenProps } from './library-screen';
+export { WhatNextSheet } from './what-next-sheet';
+export type { WhatNextSheetProps } from './what-next-sheet';
+export {
+  classifyEntryDurationBucket,
+  filterWhatNextCandidates,
+  matchesWhatNextCategory,
+  pickWhatNext,
+} from './what-next';
+export type {
+  WhatNextCandidate,
+  WhatNextCategoryFilter,
+  WhatNextDurationBucket,
+  WhatNextEntryBucket,
+  WhatNextFilterOptions,
+  WhatNextPick,
+  WhatNextPickOptions,
+} from './what-next';
+export {
+  CSV_IMPORT_LIMITS,
+  CSV_MAPPED_FIELDS,
+  createCsvTitleKey,
+  createEmptyCsvColumnMapping,
+  detectCsvColumnMapping,
+  findDuplicateCsvRowNumbers,
+  inspectCsvHeadersAndRows,
+  normalizeCsvMediaId,
+  normalizeCsvMediaKind,
+  normalizeCsvScore,
+  normalizeCsvTrackingStatus,
+  parseCsvProgressValue,
+  parseCsvTagsList,
+  parseLibraryCsv,
+  pickCsvFileContent,
+} from './csv-import';
+export type {
+  CsvColumnMapping,
+  CsvFilePickResult,
+  CsvImportIssue,
+  CsvImportIssueReason,
+  CsvImportParseResult,
+  CsvImportRow,
+  CsvInspectionResult,
+  CsvMappedField,
+  ParseLibraryCsvOptions,
+  ParsedCsvProgressValue,
+  PickCsvFilePort,
+} from './csv-import';
+export { resolveEffectiveConflictAction, useCsvImport } from './use-csv-import';
+export type {
+  CsvConflictPolicy,
+  CsvImportResult,
+  CsvPreviewRow,
+  CsvPreviewStatus,
+  CsvRowResolution,
+  UseCsvImportOptions,
+} from './use-csv-import';
+export { CsvImportSheet } from './csv-import-sheet';
+export type { CsvImportSheetProps } from './csv-import-sheet';
 export {
   SupabaseOutboxSyncAdapter,
   createDefaultOutboxSyncAdapter,

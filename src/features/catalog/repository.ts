@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   catalogMediaDetailSchema,
   catalogMediaItemSchema,
+  catalogPersonSchema,
   createAppError,
   discoverSortSchema,
   primaryMediaKindSchema,
@@ -63,6 +64,20 @@ export const mediaDetailResponseSchema = z.object({
 });
 export type MediaDetailResponse = z.infer<typeof mediaDetailResponseSchema>;
 
+export const personDetailResponseSchema = z.object({
+  person: catalogPersonSchema,
+});
+export type PersonDetailResponse = z.infer<typeof personDetailResponseSchema>;
+
+export interface PersonDetailsRequest {
+  readonly provider: 'tmdb' | 'kitsu' | 'prototype';
+  readonly personId: string;
+  readonly contentLanguage: ContentLanguage;
+  readonly region: string;
+  readonly page?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface HomeShelvesRequest {
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
@@ -95,6 +110,7 @@ export interface MediaDetailsRequest {
   readonly mediaId: string;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly episodeRatings?: 'imdb' | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -104,7 +120,10 @@ export interface CatalogRepository {
   getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse>;
   search(request: SearchRequest): Promise<CatalogPageResponse>;
   getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse>;
+  getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse>;
   getProviderCapabilities(): readonly ProviderCapabilityDescriptor[];
+  subscribeProviderCapabilities?(listener: () => void): () => void;
+  refreshProviderCapabilities?(): Promise<void>;
   getAttributions(): readonly ProviderAttribution[];
 }
 

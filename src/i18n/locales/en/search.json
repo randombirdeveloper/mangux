@@ -1,12 +1,14 @@
 {
   "title": "Search",
-  "placeholder": "Search movies, series, anime, manga, or external ID...",
+  "placeholder": "Search movies, series, anime, manga, manhwa, manhua, or an external ID...",
   "inputA11y": "Catalog search input",
   "minQueryHint": "Enter at least 2 characters or a supported external ID to search.",
   "resultsCount_one": "{{count}} result found",
   "resultsCount_other": "{{count}} results found",
   "emptyTitle": "No results for \"{{query}}\"",
   "emptyDescription": "Check the spelling, try another category, or add the title manually to your list.",
+  "coverageUnavailableDescription": "Catalog search currently covers: {{categories}}. Other categories can be added manually.",
+  "coverageNoneDescription": "Catalog search is currently unavailable. You can add a title manually.",
   "partialTitle": "Partial results",
   "partialDescription": "Some catalog sources could not be reached. Showing available results.",
   "offlineTitle": "Offline search",
@@ -20,6 +22,20 @@
   "outsideCatalogTitle": "Not in the catalog?",
   "manualAddTitle": "Add title manually",
   "manualAddSubtitle": "Create your own movie, series, or reading entry.",
-  "placeholderShort": "Search movies, series, anime, manga",
-  "itemCount": "{{count}} works"
+  "placeholderShort": "Search movies, series, anime, manga, manhwa, manhua",
+  "itemCount": "{{count}} works",
+  "filters": "Filters",
+  "activeFilterCount_one": "{{count}} active filter",
+  "activeFilterCount_other": "{{count}} active filters",
+  "statusLabel": "Release status",
+  "allStatuses": "All statuses",
+  "sortLabel": "Sort by",
+  "sort": {
+    "relevance": "Relevance",
+    "newest": "Newest",
+    "topRated": "Top rated"
+  },
+  "filteredEmptyTitle": "No results match these filters",
+  "filteredEmptyDescription": "Clear your release status or sort filters to see all matching search results.",
+  "clearFilters": "Clear filters"
 }

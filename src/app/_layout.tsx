@@ -42,7 +42,15 @@ import {
   type TierListsRepository,
 } from '@/features/tier-lists/core';
 import { ensureI18nInitialized, initI18n } from '@/i18n';
+import { appConfig } from '@/lib/config';
 import { startNetworkMonitoring, stopNetworkMonitoring } from '@/lib/network';
+import {
+  createDefaultObservabilitySink,
+  getObservabilitySink,
+  hydrateBetaTelemetryOptIn,
+  reportTechnicalHealthEvent,
+  setObservabilitySink,
+} from '@/lib/observability';
 import { appQueryClient } from '@/lib/query';
 import {
   DeferredNativeSqliteDriver,
@@ -56,6 +64,8 @@ import type { AppError } from '@/types';
 import { resolveSafeReturnHref } from './route-params';
 
 ensureI18nInitialized();
+
+const appBootStartedAtMs = Date.now();
 
 let platformSqliteDriver: SqliteDriver | null = null;
 let platformLibraryRepository: LibraryRepository | null = null;
@@ -195,6 +205,7 @@ function RootNavigatorShell(): ReactElement {
       >
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="media/[id]" />
+        <Stack.Screen name="people/[provider]/[id]" />
         <Stack.Screen name="auth/sign-in" />
         <Stack.Screen name="auth/sign-up" />
         <Stack.Screen name="auth/callback" />
@@ -235,6 +246,29 @@ export default function RootLayout(): ReactElement {
   const authRepository = getDefaultAuthRepository();
   const profileRepository = getDefaultProfileRepository();
   const tierListsRepository = getPlatformTierListsRepository();
+
+  useEffect(() => {
+    const sink = createDefaultObservabilitySink({
+      endpointUrl: appConfig.telemetryUrl,
+    });
+    setObservabilitySink(sink);
+    let cancelled = false;
+    void hydrateBetaTelemetryOptIn().then(() => {
+      if (!cancelled) {
+        const durationMs = Math.max(0, Date.now() - appBootStartedAtMs);
+        reportTechnicalHealthEvent('storage', 'app_boot_ready', { durationMs });
+      }
+    });
+    return () => {
+      cancelled = true;
+      void sink.flush().finally(() => {
+        sink.dispose();
+      });
+      if (getObservabilitySink() === sink) {
+        setObservabilitySink(null);
+      }
+    };
+  }, []);
 
   return (
     <GestureHandlerRootView style={styles.root}>

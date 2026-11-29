@@ -12,7 +12,13 @@ jest.mock('react-native', () => ({
 }));
 
 import { AppState } from 'react-native';
-import { setObservabilitySink, type ObservabilitySink } from '@/lib/observability';
+import {
+  createDefaultObservabilitySink,
+  getActiveTelemetryHealthSnapshot,
+  setBetaTelemetryOptIn,
+  setObservabilitySink,
+  type ObservabilitySink,
+} from '@/lib/observability';
 import { createAppQueryClient } from '@/lib/query';
 import { MemorySqliteDriver, isValidUuid } from '@/lib/storage';
 import { createManguxSupabaseClient } from '@/lib/supabase';
@@ -43,6 +49,7 @@ import {
 import { LibrarySyncOrchestrator, computeSyncBackoffMs } from './sync-orchestrator';
 import { useSyncStore } from './sync-store';
 import { resolveEffectiveMergeBatchId } from './use-guest-merge';
+import { collectAndReportSyncQueueMetrics } from './use-library-sync';
 import {
   GUEST_SCOPE_ID,
   createUserScopeId,
@@ -195,6 +202,7 @@ function createMockSupabaseClient(
 
 describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
   afterEach(() => {
+    setBetaTelemetryOptIn(false);
     setObservabilitySink(null);
     jest.useRealTimers();
     jest.clearAllMocks();
@@ -1662,14 +1670,244 @@ describe('Wave 2A Supabase sync adapters, pull sync, and orchestrator', () => {
           mediaId: toSupabaseUuid('media-ep-pull'),
           episodeSeasonNumber: 3,
           episodeNumber: 12,
+          externalRef: 'media-ep-pull',
         }),
         expect.objectContaining({
           mediaId: toSupabaseUuid('media-ep-null'),
           episodeSeasonNumber: null,
           episodeNumber: null,
+          externalRef: 'media-ep-null',
         }),
       ],
     });
+  });
+
+  it('preserves manhua media_kind in SupabaseLibraryPullAdapter and forwards externalRef in SupabaseGuestMergeAdapter', async () => {
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+    const scopeId = createUserScopeId('user-manhua-pull');
+
+    const pullClient = createMockSupabaseClient({
+      fromSelect: async (table) => {
+        if (table === 'user_media') {
+          return {
+            data: [
+              {
+                id: 'um-manhua-1',
+                media_id: 'kitsu:manhua:801',
+                media_kind: 'manhua',
+                tracking_format: 'chapter',
+                status: 'inProgress',
+                score: 85,
+                is_favorite: false,
+                private_note: null,
+                show_in_showcase: false,
+                active_run_id: 'run-manhua-1',
+                run_count: 1,
+                chapter_progress_mode: 'counter',
+                chapter_counter: 12.5,
+                chapter_last_label: null,
+                volume_count: 2,
+                episode_season_number: null,
+                episode_number: null,
+                is_manual: false,
+                snapshot_title: 'Cloud Sect',
+                snapshot_poster_url: null,
+                revision: 2,
+                updated_at: '2026-03-01T02:00:00.000Z',
+              },
+            ],
+            error: null,
+          };
+        }
+        return { data: [], error: null };
+      },
+    });
+
+    const pullRes = await pullAccountSnapshot(
+      repo,
+      scopeId,
+      new SupabaseLibraryPullAdapter(pullClient),
+    );
+    expect(pullRes.status).toBe('applied');
+    const pulledManhua = await repo.getEntry(scopeId, 'kitsu:manhua:801');
+    expect(pulledManhua?.mediaKind).toBe('manhua');
+    expect(pulledManhua?.trackingFormat).toBe('chapter');
+    expect(pulledManhua?.chapterProgress).toEqual({
+      mode: 'counter',
+      chapterCount: 12.5,
+      volumeCount: 2,
+    });
+
+    const mergePayloads: Array<Record<string, unknown>> = [];
+    const mergeAdapter = new SupabaseGuestMergeAdapter(
+      createMockSupabaseClient({
+        rpc: async (_fn, args) => {
+          if (args !== undefined) {
+            mergePayloads.push(args);
+          }
+          return {
+            data: {
+              batchId: toSupabaseUuid('batch-manhua'),
+              mergedCount: 1,
+              conflictCount: 0,
+              conflicts: [],
+              idempotentReplay: false,
+            },
+            error: null,
+          };
+        },
+      }),
+    );
+
+    const manhuaEntry: UserMediaEntry = {
+      id: 'um-manhua-guest',
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'mangaupdates:manhua:980101',
+      mediaKind: 'manhua',
+      trackingFormat: 'chapter',
+      status: 'inProgress',
+      score: null,
+      isFavorite: false,
+      privateNote: null,
+      showInShowcase: false,
+      activeRunId: 'run-guest-manhua',
+      runCount: 1,
+      chapterProgress: { mode: 'counter', chapterCount: 12.5, volumeCount: 3 },
+      episodeProgress: null,
+      revision: 1,
+      updatedAt: '2026-03-01T02:00:00.000Z',
+      syncState: 'local',
+      isManual: false,
+      snapshotTitle: 'Cloud River',
+      snapshotPosterUrl: null,
+      snapshotTotalUnits: 120,
+      snapshotReleaseStatus: 'ongoing',
+      snapshotRuntimeMinutes: null,
+    };
+
+    const mergeRes = await mergeAdapter.commitBatch({
+      accountScopeId: scopeId,
+      batchId: 'batch-manhua',
+      entries: [manhuaEntry],
+      unitProgress: [],
+      manualMedia: [],
+    });
+    expect(mergeRes.status).toBe('committed');
+    expect(mergePayloads[0]?.p_payload).toMatchObject({
+      entries: [
+        expect.objectContaining({
+          mediaId: toSupabaseUuid('mangaupdates:manhua:980101'),
+          mediaKind: 'manhua',
+          externalRef: 'mangaupdates:manhua:980101',
+          chapterProgressMode: 'counter',
+          chapterCounter: 12.5,
+          volumeCount: 3,
+        }),
+      ],
+    });
+  });
+
+  it('emits sync cycle telemetry, queue age metrics, and sanitized sync errors to ManagedObservabilitySink', async () => {
+    const sink = createDefaultObservabilitySink({ endpointUrl: null });
+    setObservabilitySink(sink);
+    setBetaTelemetryOptIn(true);
+
+    const startMs = Date.parse('2026-03-01T00:00:00.000Z');
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), {
+      now: makeClock(startMs),
+    });
+    await repo.initialize();
+
+    const scopeId = createUserScopeId('user-telemetry-sync');
+    await repo.addOrGetEntry({
+      scopeId,
+      media: makeMediaSnapshot({ mediaId: 'media-telemetry-1', title: 'Secret Sync Title' }),
+    });
+
+    const summaryBefore = await collectAndReportSyncQueueMetrics(
+      repo,
+      scopeId,
+      () => startMs + 15_000,
+    );
+    expect(summaryBefore).toEqual({
+      pendingCount: 1,
+      failedCount: 0,
+      conflictCount: 0,
+    });
+
+    let snapshot = getActiveTelemetryHealthSnapshot();
+    expect(snapshot?.syncQueue).toEqual({
+      lastPendingCount: 1,
+      lastFailedCount: 0,
+      lastConflictCount: 0,
+      lastOldestPendingAgeMs: 14_000,
+      maxObservedQueueAgeMs: 14_000,
+    });
+
+    let currentClockMs = 1_000;
+    const failingOrchestrator = new LibrarySyncOrchestrator({
+      repository: repo,
+      outboxAdapter: {
+        pushAction: async () => {
+          currentClockMs += 45;
+          return {
+            status: 'retryableError',
+            error: createAppError({
+              kind: 'network',
+              messageKey: 'errors:network',
+              retryable: true,
+            }),
+          };
+        },
+      },
+      pullAdapter: {
+        pullSnapshot: async (s) => ({
+          status: 'ok',
+          entries: await repo.listEntries(s),
+          unitProgress: await repo.listUnitProgress(s),
+        }),
+      },
+      isOnline: () => true,
+      nowMs: () => currentClockMs,
+    });
+
+    failingOrchestrator.setScope(scopeId, true);
+    const networkRes = await failingOrchestrator.triggerFullSync();
+    expect(networkRes.status).toBe('networkError');
+    failingOrchestrator.stop();
+
+    const buffered = sink.getBufferedRecords();
+    const cycleEvent = buffered.find(
+      (record) => record.kind === 'event' && record.name === 'health.sync.cycle_completed',
+    );
+    expect(cycleEvent).toBeDefined();
+    if (cycleEvent?.kind === 'event') {
+      expect(cycleEvent.metadata).toMatchObject({
+        domain: 'sync',
+        status: 'networkError',
+        durationMs: 45,
+        failureCount: 1,
+        conflictCount: 0,
+        failedCount: 0,
+      });
+    }
+
+    const syncErrorRecord = buffered.find(
+      (record) => record.kind === 'error' && record.context === 'sync.cycle',
+    );
+    expect(syncErrorRecord).toBeDefined();
+    if (syncErrorRecord?.kind === 'error') {
+      expect(syncErrorRecord.metadata).toEqual({
+        status: 'networkError',
+        errorKind: 'network',
+      });
+    }
+
+    snapshot = getActiveTelemetryHealthSnapshot();
+    expect(snapshot?.totalRequests).toBeGreaterThanOrEqual(1);
+    expect(snapshot?.errorCount).toBe(1);
+    sink.dispose();
   });
 });
 

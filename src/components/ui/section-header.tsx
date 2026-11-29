@@ -15,6 +15,8 @@ import type { IoniconName } from './brand-mark';
 
 export interface SectionHeaderProps {
   readonly title: string;
+  readonly iconName?: IoniconName;
+  readonly iconColor?: string;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
   readonly actionIconName?: IoniconName;
@@ -26,6 +28,8 @@ export interface SectionHeaderProps {
 
 export function SectionHeader({
   title,
+  iconName,
+  iconColor,
   actionLabel,
   onAction,
   actionIconName,
@@ -38,21 +42,32 @@ export function SectionHeader({
 
   return (
     <View testID={testID} style={[styles.container, style]}>
-      <Text
-        accessibilityRole="header"
-        style={[
-          styles.title,
-          {
-            color: colors.text,
-            fontSize: typography.sectionTitle.fontSize,
-            lineHeight: typography.sectionTitle.lineHeight,
-            fontWeight: typography.sectionTitle.fontWeight,
-          },
-        ]}
-        numberOfLines={1}
-      >
-        {title}
-      </Text>
+      <View style={styles.titleRow}>
+        {iconName !== undefined ? (
+          <Ionicons
+            name={iconName}
+            size={20}
+            color={iconColor ?? colors.accentText}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          />
+        ) : null}
+        <Text
+          accessibilityRole="header"
+          style={[
+            styles.title,
+            {
+              color: colors.text,
+              fontSize: typography.sectionTitle.fontSize,
+              lineHeight: typography.sectionTitle.lineHeight,
+              fontWeight: typography.sectionTitle.fontWeight,
+            },
+          ]}
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
+      </View>
       {rightSlot !== undefined ? (
         <View style={styles.right}>{rightSlot}</View>
       ) : actionLabel !== undefined && onAction !== undefined ? (
@@ -109,8 +124,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  title: {
+  titleRow: {
     flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  title: {
+    flexShrink: 1,
     minWidth: 0,
     letterSpacing: -0.5,
   },

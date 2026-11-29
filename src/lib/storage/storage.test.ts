@@ -709,7 +709,7 @@ describe('SQLite v3 tier list tables and transaction serialization gate', () => 
     );
 
     const upgraded = await runMigrations(v3Driver);
-    expect(upgraded).toBe(4);
+    expect(upgraded).toBe(CURRENT_SCHEMA_VERSION);
     const v4Row = z
       .object({
         id: z.string(),
@@ -722,6 +722,34 @@ describe('SQLite v3 tier list tables and transaction serialization gate', () => 
       snapshot_title: 'V3 Series',
       episode_progress_json: null,
     });
+
+    await v3Driver.run(
+      `INSERT INTO local_entry_tags (scope_id, media_id, tag_name, normalized_tag, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ['guest', 'series-v3', 'Weekend', 'weekend', '2026-03-02T00:00:00.000Z'],
+    );
+    await v3Driver.run(
+      `INSERT INTO local_goals (scope_id, movies_target, episodes_target, chapters_target, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ['guest', 4, 20, null, '2026-03-02T00:00:00.000Z'],
+    );
+    await v3Driver.run(
+      `INSERT INTO local_release_reminders (scope_id, media_id, enabled, updated_at)
+       VALUES (?, ?, ?, ?)`,
+      ['guest', 'series-v3', 1, '2026-03-02T00:00:00.000Z'],
+    );
+    const tagRow = countRowSchema.parse(
+      await v3Driver.getFirst('SELECT COUNT(*) AS total FROM local_entry_tags'),
+    );
+    const goalRow = countRowSchema.parse(
+      await v3Driver.getFirst('SELECT COUNT(*) AS total FROM local_goals'),
+    );
+    const reminderRow = countRowSchema.parse(
+      await v3Driver.getFirst('SELECT COUNT(*) AS total FROM local_release_reminders'),
+    );
+    expect(tagRow.total).toBe(1);
+    expect(goalRow.total).toBe(1);
+    expect(reminderRow.total).toBe(1);
   });
 
   it('serializes outside queries behind active tx-scoped transaction and hides rolled-back writes', async () => {

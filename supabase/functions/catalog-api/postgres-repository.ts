@@ -54,6 +54,8 @@ const providerPolicyRowSchema = z.object({
       ratings: fieldCapabilityModeSchema.default('disabled'),
       units: fieldCapabilityModeSchema.default('disabled'),
       external_ids: fieldCapabilityModeSchema.default('disabled'),
+      videos: fieldCapabilityModeSchema.default('disabled'),
+      credits: fieldCapabilityModeSchema.default('disabled'),
     })
     .default({
       core: 'disabled',
@@ -63,6 +65,8 @@ const providerPolicyRowSchema = z.object({
       ratings: 'disabled',
       units: 'disabled',
       external_ids: 'disabled',
+      videos: 'disabled',
+      credits: 'disabled',
     }),
   allowed_kinds: z.array(catalogMediaKindSchema).default([]),
   allow_public_profile: z.boolean().default(false),
@@ -118,6 +122,7 @@ const DEFAULT_HOME_SHELF_KINDS: readonly PrimaryMediaKind[] = [
   'anime',
   'manga',
   'manhwa',
+  'manhua',
 ];
 
 function buildDefaultHomeShelfQueries(): readonly DefaultHomeShelfQuery[] {
@@ -164,7 +169,7 @@ function resolveShelfTitleKey(kind: CatalogMediaKind | null | undefined, sort: D
     case 'manhwa':
       return 'catalog.shelves.manhwa';
     case 'manhua':
-      return 'catalog.shelves.manga';
+      return 'catalog.shelves.manhua';
     default:
       return sort === 'topRated' ? 'catalog.shelves.topRated' : 'catalog.shelves.popular';
   }
@@ -613,6 +618,8 @@ export class PostgresCatalogIndexRepository implements CatalogIndexRepository {
       isTombstoned: true,
       seasons: [],
       units: [],
+      trailers: [],
+      cast: [],
     };
   }
 

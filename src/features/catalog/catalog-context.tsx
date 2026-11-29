@@ -18,6 +18,8 @@ import {
   type HomeShelvesResponse,
   type MediaDetailResponse,
   type MediaDetailsRequest,
+  type PersonDetailResponse,
+  type PersonDetailsRequest,
   type SearchRequest,
 } from './repository';
 
@@ -47,6 +49,10 @@ export class MisconfiguredCatalogRepository implements CatalogRepository {
   }
 
   async getMediaDetails(_request: MediaDetailsRequest): Promise<MediaDetailResponse> {
+    throw this.createUnavailableError();
+  }
+
+  async getPersonDetails(_request: PersonDetailsRequest): Promise<PersonDetailResponse> {
     throw this.createUnavailableError();
   }
 

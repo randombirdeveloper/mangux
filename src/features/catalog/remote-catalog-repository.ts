@@ -1,11 +1,16 @@
 import { z } from 'zod';
+import { reportTechnicalHealthEvent } from '@/lib/observability';
 import {
+  primaryMediaKindSchema,
+  providerCapabilityModeSchema,
+  providerIdSchema,
   catalogMediaItemSchema,
   createAppError,
   type AppError,
   type CatalogMediaItem,
   type DiscoverSort,
   type PrimaryMediaKind,
+  type ProviderId,
 } from '@/types';
 import {
   deduplicateCatalogItems,
@@ -29,6 +34,9 @@ import {
   homeShelfSchema,
   isAbortError,
   mediaDetailResponseSchema,
+  personDetailResponseSchema,
+  type PersonDetailsRequest,
+  type PersonDetailResponse,
   type CatalogFreshness,
   type CatalogPageResponse,
   type CatalogRepository,
@@ -51,6 +59,21 @@ export interface RemoteCatalogRepositoryConfig {
 }
 
 const DEFAULT_TIMEOUT_MS = 8000;
+const runtimeCapabilitiesSchema = z.object({
+  providers: z.object({
+    tmdb: providerCapabilityModeSchema,
+    anilist: providerCapabilityModeSchema,
+    kitsu: providerCapabilityModeSchema,
+    mal: providerCapabilityModeSchema,
+    mangaupdates: providerCapabilityModeSchema,
+  }),
+  operations: z.array(z.object({
+    provider: providerIdSchema,
+    searchKinds: z.array(primaryMediaKindSchema),
+    discoveryKinds: z.array(primaryMediaKindSchema),
+    detailKinds: z.array(primaryMediaKindSchema),
+  })).optional(),
+});
 const NO_STORE_PATTERN = /\bno-store\b/i;
 const HOME_MIN_SHELF_ITEMS = 6;
 const HOME_MAX_SHELF_ITEMS = 12;
@@ -63,6 +86,7 @@ const REMOTE_CATEGORY_TITLE_KEYS: Readonly<Record<PrimaryMediaKind, string>> = {
   anime: 'catalog.shelves.anime',
   manga: 'catalog.shelves.manga',
   manhwa: 'catalog.shelves.manhwa',
+  manhua: 'catalog.shelves.manhua',
 };
 
 interface SupplementalHomeSlot {
@@ -136,11 +160,13 @@ function getRemoteHomeShelfOrder(shelf: HomeShelf): number {
       return 5;
     case 'manhwa':
       return 6;
+    case 'manhua':
+      return 7;
     case null:
       if (shelf.id === 'top-rated' || shelf.sort === 'topRated') {
-        return 7;
+        return 8;
       }
-      return 8;
+      return 9;
   }
 }
 
@@ -275,6 +301,16 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '');
 }
 
+function normalizeTelemetryEndpoint(path: string): string {
+  if (path.startsWith('/v1/media/')) {
+    return '/v1/media';
+  }
+  if (path.startsWith('/v1/people/')) {
+    return '/v1/people';
+  }
+  return path;
+}
+
 function createValidationError(field: string | null): CatalogRepositoryError {
   return new CatalogRepositoryError(
     createAppError({
@@ -299,7 +335,8 @@ export class RemoteCatalogRepository implements CatalogRepository {
   private readonly apiKey: string | undefined;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
-  private readonly capabilities: readonly ProviderCapabilityDescriptor[];
+  private capabilities: readonly ProviderCapabilityDescriptor[];
+  private readonly capabilityListeners = new Set<() => void>();
   private readonly now: () => Date;
 
   constructor(config: RemoteCatalogRepositoryConfig) {
@@ -313,6 +350,49 @@ export class RemoteCatalogRepository implements CatalogRepository {
 
   getProviderCapabilities(): readonly ProviderCapabilityDescriptor[] {
     return this.capabilities;
+  }
+
+  subscribeProviderCapabilities(listener: () => void): () => void {
+    this.capabilityListeners.add(listener);
+    return () => this.capabilityListeners.delete(listener);
+  }
+
+  async refreshProviderCapabilities(): Promise<void> {
+    try {
+      const response = await this.requestJson('/v1/capabilities', new URLSearchParams());
+      const parsed = runtimeCapabilitiesSchema.safeParse(response.data);
+      if (!parsed.success) return;
+      const modes = parsed.data.providers;
+      const operations = parsed.data.operations ?? (modes.tmdb === 'disabled' ? [] : [{
+        provider: 'tmdb' as const,
+        searchKinds: ['movie', 'series'] as const,
+        discoveryKinds: ['movie', 'series'] as const,
+        detailKinds: ['movie', 'series'] as const,
+      }]);
+      const providerModes: Readonly<Record<ProviderId, keyof typeof modes | 'manual' | 'prototype'>> = {
+        tmdb: 'tmdb', anilist: 'anilist', kitsu: 'kitsu', mal: 'mal', mangaupdates: 'mangaupdates', manual: 'manual', prototype: 'prototype',
+      };
+      this.capabilities = this.capabilities.map((capability) => {
+        const modeKey = providerModes[capability.provider];
+        if (modeKey === 'manual' || modeKey === 'prototype') return capability;
+        const operation = operations.find((entry) => entry.provider === capability.provider);
+        const searchKinds = operation?.searchKinds ?? [];
+        const discoveryKinds = operation?.discoveryKinds ?? [];
+        const detailKinds = operation?.detailKinds ?? [];
+        return {
+          ...capability,
+          mode: modes[modeKey],
+          categories: [...new Set([...searchKinds, ...discoveryKinds])],
+          supportsSearch: searchKinds.length > 0,
+          supportsLiveDiscovery: discoveryKinds.length > 0,
+          supportsExternalIdLookup: detailKinds.length > 0,
+          manualFallbackRecommended: searchKinds.length === 0,
+        };
+      });
+      for (const listener of this.capabilityListeners) listener();
+    } catch {
+      return;
+    }
   }
 
   getAttributions(): readonly ProviderAttribution[] {
@@ -360,6 +440,9 @@ export class RemoteCatalogRepository implements CatalogRepository {
       controller.abort();
     }, this.timeoutMs);
 
+    const endpoint = normalizeTelemetryEndpoint(path);
+    const startedAtMs = Date.now();
+
     let response: Response;
     try {
       const fetchFn = this.fetchImpl;
@@ -378,6 +461,21 @@ export class RemoteCatalogRepository implements CatalogRepository {
           }),
         );
       }
+      const durationMs = Math.max(0, Date.now() - startedAtMs);
+      const errorKind = timedOut ? 'timeout' : 'network';
+      reportTechnicalHealthEvent('catalog', 'api_latency', {
+        endpoint,
+        status: null,
+        durationMs,
+        ok: false,
+      });
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint,
+        status: null,
+        durationMs,
+        outcome: 'error',
+        errorKind,
+      });
       if (timedOut) {
         throw new CatalogRepositoryError(
           createAppError({
@@ -399,8 +497,28 @@ export class RemoteCatalogRepository implements CatalogRepository {
       signal?.removeEventListener('abort', onCallerAbort);
     }
 
+    const durationMs = Math.max(0, Date.now() - startedAtMs);
+
     if (!response.ok) {
-      await this.throwHttpError(response);
+      try {
+        await this.throwHttpError(response);
+      } catch (error) {
+        const appError = extractAppError(error);
+        reportTechnicalHealthEvent('catalog', 'api_latency', {
+          endpoint,
+          status: response.status,
+          durationMs,
+          ok: false,
+        });
+        reportTechnicalHealthEvent('catalog', 'api_error', {
+          endpoint,
+          status: response.status,
+          durationMs,
+          outcome: 'error',
+          errorKind: appError.kind,
+        });
+        throw error;
+      }
     }
 
     const noStore = hasNoStoreDirective(response.headers.get('cache-control'));
@@ -409,8 +527,28 @@ export class RemoteCatalogRepository implements CatalogRepository {
     try {
       data = await response.json();
     } catch {
+      reportTechnicalHealthEvent('catalog', 'api_latency', {
+        endpoint,
+        status: response.status,
+        durationMs,
+        ok: false,
+      });
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint,
+        status: response.status,
+        durationMs,
+        outcome: 'error',
+        errorKind: 'validation',
+      });
       throw createValidationError(null);
     }
+
+    reportTechnicalHealthEvent('catalog', 'api_latency', {
+      endpoint,
+      status: response.status,
+      durationMs,
+      ok: true,
+    });
 
     return { data, noStore };
   }
@@ -551,6 +689,11 @@ export class RemoteCatalogRepository implements CatalogRepository {
     const { data, noStore } = await this.requestJson('/v1/home', query, request.signal);
     const envelope = rawHomeEnvelopeSchema.safeParse(data);
     if (!envelope.success) {
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint: '/v1/home',
+        outcome: 'error',
+        errorKind: 'validation',
+      });
       throw createValidationError('home');
     }
 
@@ -692,6 +835,12 @@ export class RemoteCatalogRepository implements CatalogRepository {
       }
     }
 
+    reportTechnicalHealthEvent('catalog', 'cache_usage', {
+      endpoint: '/v1/home',
+      source: freshness.source,
+      noStore: freshness.noStore,
+    });
+
     return {
       featured,
       shelves,
@@ -725,13 +874,25 @@ export class RemoteCatalogRepository implements CatalogRepository {
     const { data, noStore } = await this.requestJson('/v1/discover', query, request.signal);
     const parsed = catalogPageResponseSchema.safeParse(data);
     if (!parsed.success) {
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint: '/v1/discover',
+        outcome: 'error',
+        errorKind: 'validation',
+      });
       throw createValidationError('discover');
     }
+
+    const freshness = applyNoStoreToFreshness(parsed.data.freshness, noStore);
+    reportTechnicalHealthEvent('catalog', 'cache_usage', {
+      endpoint: '/v1/discover',
+      source: freshness.source,
+      noStore: freshness.noStore,
+    });
 
     return {
       ...parsed.data,
       items: this.filterActiveItems(parsed.data.items),
-      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+      freshness,
     };
   }
 
@@ -767,13 +928,25 @@ export class RemoteCatalogRepository implements CatalogRepository {
     const { data, noStore } = await this.requestJson('/v1/search', query, request.signal);
     const parsed = catalogPageResponseSchema.safeParse(data);
     if (!parsed.success) {
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint: '/v1/search',
+        outcome: 'error',
+        errorKind: 'validation',
+      });
       throw createValidationError('search');
     }
+
+    const freshness = applyNoStoreToFreshness(parsed.data.freshness, noStore);
+    reportTechnicalHealthEvent('catalog', 'cache_usage', {
+      endpoint: '/v1/search',
+      source: freshness.source,
+      noStore: freshness.noStore,
+    });
 
     return {
       ...parsed.data,
       items: this.filterActiveItems(parsed.data.items),
-      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+      freshness,
     };
   }
 
@@ -791,10 +964,37 @@ export class RemoteCatalogRepository implements CatalogRepository {
     }
   }
 
+  async getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse> {
+    const query = new URLSearchParams({ region: request.region, page: String(request.page ?? 1) });
+    appendLocaleQueryParams(query, request.contentLanguage);
+    const { data } = await this.requestJson(
+      `/v1/people/${encodeURIComponent(request.provider)}/${encodeURIComponent(request.personId)}`,
+      query, request.signal,
+    );
+    const parsed = personDetailResponseSchema.safeParse(data);
+    if (!parsed.success || parsed.data.person.id !== request.personId || parsed.data.person.provider !== request.provider) {
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint: '/v1/people',
+        outcome: 'error',
+        errorKind: 'validation',
+      });
+      throw createValidationError('person');
+    }
+    return {
+      person: {
+        ...parsed.data.person,
+        credits: parsed.data.person.credits.filter((credit) => !shouldStripProviderFields(credit.media, { now: this.now() })),
+      },
+    };
+  }
+
   async getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse> {
     const query = new URLSearchParams();
     appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
+    if (request.episodeRatings === 'imdb') {
+      query.set('episodeRatings', 'imdb');
+    }
 
     const encodedId = encodeURIComponent(request.mediaId);
     const { data, noStore } = await this.requestJson(
@@ -804,12 +1004,24 @@ export class RemoteCatalogRepository implements CatalogRepository {
     );
     const parsed = mediaDetailResponseSchema.safeParse(data);
     if (!parsed.success) {
+      reportTechnicalHealthEvent('catalog', 'api_error', {
+        endpoint: '/v1/media',
+        outcome: 'error',
+        errorKind: 'validation',
+      });
       throw createValidationError('media');
     }
 
+    const freshness = applyNoStoreToFreshness(parsed.data.freshness, noStore);
+    reportTechnicalHealthEvent('catalog', 'cache_usage', {
+      endpoint: '/v1/media',
+      source: freshness.source,
+      noStore: freshness.noStore,
+    });
+
     return {
       item: sanitizeCatalogMediaDetail(parsed.data.item, { now: this.now() }),
-      freshness: applyNoStoreToFreshness(parsed.data.freshness, noStore),
+      freshness,
     };
   }
 }
@@ -828,6 +1040,12 @@ const DEFAULT_FALLBACK_ERROR_KINDS: readonly AppError['kind'][] = [
 
 export class FallbackCatalogRepository implements CatalogRepository {
   readonly mode: CatalogMode;
+
+  getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse> {
+    return request.provider === 'prototype'
+      ? this.fallback.getPersonDetails(request)
+      : this.primary.getPersonDetails(request);
+  }
   private readonly primary: CatalogRepository;
   private readonly fallback: CatalogRepository;
   private readonly fallbackKinds: ReadonlySet<AppError['kind']>;

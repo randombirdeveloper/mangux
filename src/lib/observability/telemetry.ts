@@ -16,7 +16,13 @@ export type BetaProductEventName =
 
 export type TechnicalHealthDomain = 'sync' | 'catalog' | 'storage' | 'auth';
 
+export interface TelemetryPreferenceStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
 export const BETA_ID_TTL_MS = 24 * 60 * 60 * 1000;
+const BETA_TELEMETRY_OPT_IN_STORAGE_KEY = 'mangux.telemetry.betaOptIn.v1';
 
 interface BetaIdState {
   readonly id: string;
@@ -26,6 +32,51 @@ interface BetaIdState {
 let activeSink: ObservabilitySink | null = null;
 let betaTelemetryOptedIn = false;
 let betaIdState: BetaIdState | null = null;
+let optInMutationEpoch = 0;
+let cachedPreferenceStorage: TelemetryPreferenceStorage | null | undefined = undefined;
+
+function isJestEnvironment(): boolean {
+  return typeof process !== 'undefined' && Boolean(process.env.JEST_WORKER_ID);
+}
+
+function isTelemetryPreferenceStorage(value: unknown): value is TelemetryPreferenceStorage {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return (
+    typeof Reflect.get(value, 'getItem') === 'function' &&
+    typeof Reflect.get(value, 'setItem') === 'function'
+  );
+}
+
+async function loadTelemetryPreferenceStorage(): Promise<TelemetryPreferenceStorage | null> {
+  if (cachedPreferenceStorage !== undefined) {
+    return cachedPreferenceStorage;
+  }
+  if (isJestEnvironment()) {
+    cachedPreferenceStorage = null;
+    return null;
+  }
+  try {
+    const mod: unknown = await import('@react-native-async-storage/async-storage');
+    if (typeof mod === 'object' && mod !== null && 'default' in mod) {
+      const defaultExport = Reflect.get(mod, 'default');
+      if (isTelemetryPreferenceStorage(defaultExport)) {
+        cachedPreferenceStorage = defaultExport;
+        return cachedPreferenceStorage;
+      }
+    }
+    if (isTelemetryPreferenceStorage(mod)) {
+      cachedPreferenceStorage = mod;
+      return cachedPreferenceStorage;
+    }
+  } catch {
+    cachedPreferenceStorage = null;
+    return null;
+  }
+  cachedPreferenceStorage = null;
+  return null;
+}
 
 function createRotatingBetaId(): string {
   const hasCrypto = typeof globalThis.crypto === 'object' && globalThis.crypto !== null;
@@ -54,15 +105,61 @@ export function setObservabilitySink(sink: ObservabilitySink | null): void {
   activeSink = sink;
 }
 
+export function getObservabilitySink(): ObservabilitySink | null {
+  return activeSink;
+}
+
 export function isBetaTelemetryOptedIn(): boolean {
   return betaTelemetryOptedIn;
 }
 
+export async function persistBetaTelemetryOptIn(
+  enabled: boolean,
+  storage?: TelemetryPreferenceStorage,
+): Promise<void> {
+  try {
+    const target = storage ?? (await loadTelemetryPreferenceStorage());
+    if (target === null) {
+      return;
+    }
+    await target.setItem(BETA_TELEMETRY_OPT_IN_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    return;
+  }
+}
+
+export async function hydrateBetaTelemetryOptIn(
+  storage?: TelemetryPreferenceStorage,
+): Promise<boolean> {
+  const epochBeforeAwait = optInMutationEpoch;
+  try {
+    const target = storage ?? (await loadTelemetryPreferenceStorage());
+    if (target === null) {
+      return betaTelemetryOptedIn;
+    }
+    const stored = await target.getItem(BETA_TELEMETRY_OPT_IN_STORAGE_KEY);
+    if (optInMutationEpoch !== epochBeforeAwait) {
+      return betaTelemetryOptedIn;
+    }
+    if (stored === 'true') {
+      betaTelemetryOptedIn = true;
+    } else if (stored === 'false') {
+      betaTelemetryOptedIn = false;
+      betaIdState = null;
+    }
+    return betaTelemetryOptedIn;
+  } catch {
+    return betaTelemetryOptedIn;
+  }
+}
+
 export function setBetaTelemetryOptIn(enabled: boolean): void {
+  optInMutationEpoch += 1;
   betaTelemetryOptedIn = enabled;
   if (!enabled) {
     betaIdState = null;
   }
+  void persistBetaTelemetryOptIn(enabled);
 }
 
 export function getOrRotateBetaId(now: number = Date.now()): string | null {

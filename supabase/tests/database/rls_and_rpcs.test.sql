@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions, pg_temp;
 
-select plan(122);
+select plan(133);
 
 create temp table pg_temp.rpc_results (
   step_key text primary key,
@@ -1982,6 +1982,278 @@ select is(
   (select public.claim_catalog_worker_job('worker-cat-1', 'tmdb') ->> 'provider'),
   'tmdb',
   'claim_catalog_worker_job claims idle checkpoint for enabled provider'
+);
+
+-- 10. Media detail enrichment: media_videos, media_credits, episode ratings, RLS, and purge
+select ok(
+  (
+    select
+      (select field_capabilities ->> 'videos' from public.provider_policy where provider = 'kitsu') = 'live'
+      and (select field_capabilities ->> 'credits' from public.provider_policy where provider = 'kitsu') = 'live'
+      and (select field_capabilities ->> 'videos' from public.provider_policy where provider = 'tmdb') = 'disabled'
+      and (select field_capabilities ->> 'credits' from public.provider_policy where provider = 'tmdb') = 'disabled'
+      and (select field_capabilities ->> 'videos' from public.provider_policy where provider = 'mangaupdates') = 'disabled'
+      and (select field_capabilities ->> 'credits' from public.provider_policy where provider = 'mangaupdates') = 'disabled'
+  ),
+  'provider_policy includes videos and credits capabilities (kitsu live, others disabled)'
+);
+
+update public.media_units
+set source_rating_score = 8.70,
+    source_rating_scale = 10.00,
+    source_rating_votes = 420
+where id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3';
+
+insert into public.media_videos (
+  media_id,
+  provider,
+  provider_video_id,
+  site,
+  video_key,
+  video_type,
+  title,
+  language,
+  is_official,
+  published_at,
+  thumbnail_url,
+  sort_order,
+  policy_version,
+  expires_at
+) values
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'vid-teaser',
+    'youtube',
+    'teaserKey01',
+    'teaser',
+    'Teaser Clip',
+    'en',
+    false,
+    now() - interval '2 days',
+    'https://img.youtube.com/vi/teaserKey01/hqdefault.jpg',
+    0,
+    2,
+    now() + interval '1 day'
+  ),
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'vid-official',
+    'youtube',
+    'officialKey01',
+    'trailer',
+    'Official Trailer',
+    'en',
+    true,
+    now() - interval '1 day',
+    'https://img.youtube.com/vi/officialKey01/hqdefault.jpg',
+    1,
+    2,
+    now() + interval '1 day'
+  ),
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'vid-expired',
+    'vimeo',
+    'expiredKey01',
+    'clip',
+    'Expired Clip',
+    'en',
+    true,
+    now() - interval '10 days',
+    'https://i.vimeocdn.com/video/expiredKey01.jpg',
+    2,
+    2,
+    now() - interval '1 hour'
+  );
+
+insert into public.media_credits (
+  media_id,
+  provider,
+  provider_person_id,
+  person_name,
+  character_name,
+  role_kind,
+  billing_order,
+  profile_url,
+  voice_language,
+  episode_count,
+  policy_version,
+  expires_at
+) values
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'p-2',
+    'Second Actor',
+    'Navigator',
+    'cast',
+    1,
+    'https://image.tmdb.org/t/p/w185/second.jpg',
+    null,
+    8,
+    2,
+    now() + interval '1 day'
+  ),
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'p-1',
+    'Lead Actor',
+    'Captain',
+    'cast',
+    0,
+    'https://image.tmdb.org/t/p/w185/lead.jpg',
+    null,
+    10,
+    2,
+    now() + interval '1 day'
+  ),
+  (
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    'tmdb',
+    'p-expired',
+    'Expired Actor',
+    'Guest',
+    'cast',
+    2,
+    'https://image.tmdb.org/t/p/w185/expired.jpg',
+    null,
+    1,
+    2,
+    now() - interval '1 hour'
+  );
+
+select ok(
+  (
+    select
+      jsonb_array_length(detail -> 'trailers') = 0
+      and jsonb_array_length(detail -> 'cast') = 0
+      and (detail -> 'units' -> 0 -> 'sourceRating') = 'null'::jsonb
+    from (
+      select public.get_catalog_media_detail('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'::uuid, 'tr', 'TR', true) as detail
+    ) s
+  ),
+  'get_catalog_media_detail strips trailers, cast, and unit sourceRating when capabilities are disabled'
+);
+
+update public.provider_policy
+set field_capabilities = field_capabilities || '{"videos":"index","credits":"index","ratings":"index","artwork":"disabled"}'::jsonb
+where provider = 'tmdb';
+
+select ok(
+  (
+    select
+      jsonb_array_length(detail -> 'trailers') = 2
+      and (detail -> 'trailers' -> 0 ->> 'key') = 'officialKey01'
+      and (detail -> 'trailers' -> 0 -> 'thumbnailUrl') = 'null'::jsonb
+      and jsonb_array_length(detail -> 'cast') = 2
+      and (detail -> 'cast' -> 0 ->> 'personName') = 'Lead Actor'
+      and (detail -> 'cast' -> 0 -> 'profileUrl') = 'null'::jsonb
+      and (detail -> 'units' -> 0 -> 'sourceRating' ->> 'provider') = 'tmdb'
+      and (detail -> 'units' -> 0 -> 'sourceRating' ->> 'score')::numeric = 8.70
+      and (detail -> 'units' -> 0 -> 'sourceRating' ->> 'scale')::numeric = 10.00
+      and (detail -> 'units' -> 0 -> 'sourceRating' ->> 'voteCount')::integer = 420
+    from (
+      select public.get_catalog_media_detail('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'::uuid, 'tr', 'TR', true) as detail
+    ) s
+  ),
+  'get_catalog_media_detail returns ordered non-expired trailers, cast, and unit sourceRating while stripping artwork URLs when artwork is disabled'
+);
+
+update public.provider_policy
+set field_capabilities = field_capabilities || '{"artwork":"index"}'::jsonb
+where provider = 'tmdb';
+
+select ok(
+  (
+    select
+      (detail -> 'trailers' -> 0 ->> 'thumbnailUrl') = 'https://img.youtube.com/vi/officialKey01/hqdefault.jpg'
+      and (detail -> 'cast' -> 0 ->> 'profileUrl') = 'https://image.tmdb.org/t/p/w185/lead.jpg'
+    from (
+      select public.get_catalog_media_detail('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'::uuid, 'tr', 'TR', true) as detail
+    ) s
+  ),
+  'get_catalog_media_detail includes trailer thumbnailUrl and cast profileUrl when artwork capability is enabled'
+);
+
+set local role anon;
+set local request.jwt.claim.role = 'anon';
+set local request.jwt.claims = '{"role":"anon"}';
+
+select is(
+  (select count(*) from public.media_videos where media_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'),
+  2::bigint,
+  'anon can select only non-expired media_videos for active non-manual media'
+);
+
+select is(
+  (select count(*) from public.media_credits where media_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'),
+  2::bigint,
+  'anon can select only non-expired media_credits for active non-manual media'
+);
+
+select throws_ok(
+  $$insert into public.media_videos (media_id, provider, site, video_key, video_type, title) values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', 'tmdb', 'youtube', 'badKey', 'trailer', 'Blocked')$$,
+  '42501',
+  null,
+  'anon cannot insert into media_videos'
+);
+
+select throws_ok(
+  $$insert into public.media_credits (media_id, provider, person_name) values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', 'tmdb', 'Blocked')$$,
+  '42501',
+  null,
+  'anon cannot insert into media_credits'
+);
+
+set local role authenticated;
+set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+set local request.jwt.claim.role = 'authenticated';
+set local request.jwt.claims = '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+
+select throws_ok(
+  $$insert into public.media_videos (media_id, provider, site, video_key, video_type, title) values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', 'tmdb', 'youtube', 'badKeyAuth', 'trailer', 'Blocked')$$,
+  '42501',
+  null,
+  'authenticated cannot insert into media_videos'
+);
+
+select throws_ok(
+  $$delete from public.media_credits where media_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'$$,
+  '42501',
+  null,
+  'authenticated cannot delete from media_credits'
+);
+
+set local role service_role;
+set local request.jwt.claim.role = 'service_role';
+set local request.jwt.claims = '{"role":"service_role"}';
+
+insert into pg_temp.rpc_results (step_key, payload)
+values ('purge_tmdb_enrichment', public.purge_provider_content('tmdb', 3));
+
+select ok(
+  (
+    select
+      (payload ->> 'removedVideoCount')::integer >= 3
+      and (payload ->> 'removedCreditCount')::integer >= 3
+      and not exists (select 1 from public.media_videos where media_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1')
+      and not exists (select 1 from public.media_credits where media_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1')
+      and exists (
+        select 1
+        from public.media_units mu
+        where mu.id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3'
+          and mu.source_rating_score is null
+          and mu.source_rating_scale is null
+          and mu.source_rating_votes is null
+      )
+    from pg_temp.rpc_results
+    where step_key = 'purge_tmdb_enrichment'
+  ),
+  'purge_provider_content deletes media_videos and media_credits and nulls media_units source ratings'
 );
 
 select * from finish();

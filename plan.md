@@ -23,11 +23,11 @@ Mangux, film, dizi, anime, manga ve manhwa keşfini kişisel ilerleme takibiyle 
 
 | Teslim | Gösterilen katalog | Gerekli koşul |
 | --- | --- | --- |
-| Yerel prototip | Beş kategoride açıkça etiketlenmiş kurgusal veri. | Ara/Keşfet → eser → liste → ilerleme → yeniden açılış çalışır. Oturum ve dış sağlayıcı kurulumu bağımsız ilerleyebilir. |
+| Yerel prototip | Altı kategoride açıkça etiketlenmiş kurgusal veri. | Ara/Keşfet → eser → liste → ilerleme → yeniden açılış çalışır. Oturum ve dış sağlayıcı kurulumu bağımsız ilerleyebilir. |
 | Kapalı beta | İzinli canlı kaynaklar ve açılmış kategoriler. Demo verisi ayrı test ortamında. | Misafir ve hesaplı takip, senkron, profil, TR/EN ve hata senaryoları staging’de doğrulanır. |
-| Kullanıcıya açık ilk sürüm | Film ve dizide çalışan, izinli katalog. Anime, manga ve manhwa için canlı keşif her kategoriye ait onay ve veri kalitesiyle açılır. Beş türün kişisel takibi kullanılabilir. | [Yayın kararı](#yayın-kararı) ve kaynak koşulları geçilir. Katalog kapsamı uygulamada ve yayın açıklamasında doğru belirtilir. |
+| Kullanıcıya açık ilk sürüm | Film ve dizide çalışan, izinli katalog. Anime, manga, manhwa ve manhua için canlı keşif her kategoriye ait onay ve veri kalitesiyle açılır. Altı türün kişisel takibi kullanılabilir. | [Yayın kararı](#yayın-kararı) ve kaynak koşulları geçilir. Katalog kapsamı uygulamada ve yayın açıklamasında doğru belirtilir. |
 
-TMDB film ve dizi için ilk adaydır. Canlı manhwa kataloğu hazır değilse manhwa kullanıcıya özel elle ekleme ve chapter takibiyle çalışır. Anime ve manga için aynı davranış geçerlidir. Keşfet ve Ara filtreleri kullanılabilir katalog kategorilerini gösterir. Listeler’deki elle ekleme eylemi beş türü de destekler. Ara sonuç vermediğinde aynı form açılabilir. Sağlayıcı izinleri [research.md](research.md) içindedir.
+TMDB film ve dizi için ilk adaydır. Canlı manhwa kataloğu hazır değilse manhwa kullanıcıya özel elle ekleme ve chapter takibiyle çalışır. Anime, manga ve manhua için aynı davranış geçerlidir. Keşfet ve Ara filtreleri kullanılabilir katalog kategorilerini gösterir. Listeler’deki elle ekleme eylemi altı türü de destekler. Ara sonuç vermediğinde aynı form açılabilir. Sağlayıcı izinleri [research.md](research.md) içindedir.
 
 ## Gezinme ve ekranlar
 
@@ -40,6 +40,7 @@ Sekme sırası Ana Sayfa, Keşfet, Ara, Listeler, Profil. Expo Router seçili se
 | Ara | Eser adı, alternatif ad veya desteklenen kimlikle bulmak | Yazma anında görünür. Sorgu ve kategori birlikte sayfalama anahtarını oluşturur. Geçerli, boş, kısmi, çevrimdışı ve hatalı sonuçlar ayrı durumdur. Uygun durumda elle ekleme yolu sunulur. |
 | Listeler | Takip durumunu görmek ve ilerlemeyi değiştirmek | Tek kişisel liste durum ve türe göre süzülür. Kartta ilerleme, `+1` veya film tamamlama ve düzenleme erişimi. Eylem lokal transaction sonucu görünür. Bekleyen ve çakışan senkron belirgindir. |
 | Eser detayı | Eseri tanımak ve takibe almak | İzinli başlık, özet, poster, kaynak, puan ve kategori. Bilinmeyen alanlarda uygun yedek görünüm. Bölüm/chapter adları ve özetleri spoiler durumuna göre açılır. Listeye ekleme, favori, puan ve ilerleme tek editör akışını kullanır. |
+| Oyuncu detayı | Oyuncuyu tanımak ve diğer yapımlarına geçmek | Oyuncu kartı ve tüm oyuncular listesi, sağlayıcı kişi kimliğiyle açılır. İzinli fotoğraf, biyografi, doğum/ölüm tarihi, doğum yeri, bilinen alanı ve diğer adları gösterilir. Film/dizi filtreli filmografi karakter adlarını taşır; yapım kartı mevcut eser detayına gider. Bilinmeyen bilgiler uydurulmaz. Eksik filmografi, hata ve yeniden deneme görünümü oyuncu bilgisini korur. |
 | Profil | İstatistik ve görünür vitrini yönetmek | Misafirde yerel özet ve giriş yolu. Hesapta ad, kullanıcı adı, avatar, öne çıkanlar, izleme süresi, okunan chapter, içerik sayaçları ve paylaşım önizlemesi. |
 | Oturum | Hesap açmak, girmek veya erişimi geri almak | Kayıt, e-posta doğrulama, Beni Hatırla, parola sıfırlama, misafir devam. Başarılı giriş yerel kayıt varsa aktarım kararına götürür. |
 | Ayarlar | Tercihleri ve hesap verisini yönetmek | Arayüz dili, başlık dili ve bölge, tema ve hareket, gizlilik, kaynak atıfları, dışa aktarma, çıkış ve hesap silme. |

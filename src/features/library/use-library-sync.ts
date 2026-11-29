@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { subscribeSyncLifecycle } from '@/lib/network/sync-lifecycle';
+import { reportTechnicalHealthEvent } from '@/lib/observability';
 import type { AppError } from '@/types';
 import type { OutboxSyncAdapter } from './outbox';
+import type { LibraryRepository } from './repository';
 import {
   createDefaultLibraryPullAdapter,
   type LibraryPullAdapter,
@@ -9,7 +11,7 @@ import {
 import { createDefaultOutboxSyncAdapter } from './supabase-outbox-adapter';
 import { LibrarySyncOrchestrator, type SyncCycleResult } from './sync-orchestrator';
 import { useSyncStore } from './sync-store';
-import { isGuestScope } from './types';
+import { isGuestScope, type OutboxSummary } from './types';
 import {
   notifyLibraryScopeChanged,
   subscribeLibraryScope,
@@ -23,6 +25,32 @@ export interface UseLibrarySyncOptions {
   readonly onAccountDeleted?: ((scopeId: string) => void | Promise<void>) | undefined;
   readonly outboxAdapter?: OutboxSyncAdapter | null | undefined;
   readonly pullAdapter?: LibraryPullAdapter | null | undefined;
+}
+
+export async function collectAndReportSyncQueueMetrics(
+  repository: LibraryRepository,
+  scopeId: string,
+  nowMs: () => number = () => Date.now(),
+): Promise<OutboxSummary> {
+  const [summary, pendingItems] = await Promise.all([
+    repository.getOutboxSummary(scopeId),
+    repository.listOutbox(scopeId, 'pending'),
+  ]);
+  const currentMs = nowMs();
+  let oldestPendingAgeMs = 0;
+  for (const item of pendingItems) {
+    const createdAtMs = Date.parse(item.createdAt);
+    if (Number.isFinite(createdAtMs)) {
+      oldestPendingAgeMs = Math.max(oldestPendingAgeMs, Math.max(0, currentMs - createdAtMs));
+    }
+  }
+  reportTechnicalHealthEvent('sync', 'queue_metrics', {
+    pendingCount: summary.pendingCount,
+    failedCount: summary.failedCount,
+    conflictCount: summary.conflictCount,
+    oldestPendingAgeMs,
+  });
+  return summary;
 }
 
 export function useLibrarySync(options: UseLibrarySyncOptions): void {
@@ -69,7 +97,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): void {
         return;
       }
       try {
-        const summary = await repository.getOutboxSummary(scopeId);
+        const summary = await collectAndReportSyncQueueMetrics(repository, scopeId);
         if (!disposed && latestScopeRef.current.scopeId === scopeId) {
           useSyncStore.getState().setCounts(summary);
         }
@@ -175,8 +203,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): void {
         conflictCount: 0,
       });
     } else {
-      void repository
-        .getOutboxSummary(options.activeScopeId)
+      void collectAndReportSyncQueueMetrics(repository, options.activeScopeId)
         .then((summary) => {
           if (latestScopeRef.current.scopeId === options.activeScopeId) {
             useSyncStore.getState().setCounts(summary);

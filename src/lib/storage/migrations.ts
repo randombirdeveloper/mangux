@@ -172,6 +172,35 @@ export const STORAGE_MIGRATIONS: readonly StorageMigration[] = [
     version: 4,
     statements: ['ALTER TABLE user_media ADD COLUMN episode_progress_json TEXT'],
   },
+  {
+    version: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS local_entry_tags (
+        scope_id TEXT NOT NULL,
+        media_id TEXT NOT NULL,
+        tag_name TEXT NOT NULL,
+        normalized_tag TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (scope_id, media_id, normalized_tag)
+      )`,
+      'CREATE INDEX IF NOT EXISTS idx_local_entry_tags_scope_tag ON local_entry_tags (scope_id, normalized_tag, media_id)',
+      `CREATE TABLE IF NOT EXISTS local_goals (
+        scope_id TEXT PRIMARY KEY,
+        movies_target INTEGER,
+        episodes_target INTEGER,
+        chapters_target INTEGER,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS local_release_reminders (
+        scope_id TEXT NOT NULL,
+        media_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope_id, media_id)
+      )`,
+      'CREATE INDEX IF NOT EXISTS idx_local_release_reminders_scope ON local_release_reminders (scope_id, enabled)',
+    ],
+  },
 ];
 
 const metaRowSchema = z.object({

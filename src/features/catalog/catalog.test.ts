@@ -7,6 +7,10 @@ import {
 } from '@/types';
 import type { AppConfig } from '@/lib/config';
 import {
+  setBetaTelemetryOptIn,
+  setObservabilitySink,
+} from '@/lib/observability';
+import {
   MisconfiguredCatalogRepository,
   resolveAppErrorTranslation,
   resolveCatalogRepositoryForConfig,
@@ -49,7 +53,7 @@ function createMockResponse(options: {
 }
 
 describe('catalog prototype dataset and normalizer', () => {
-  test('all prototype items satisfy Zod schema and cover all 5 primary categories', () => {
+  test('all prototype items satisfy Zod schema and cover all 6 primary categories', () => {
     expect(PROTOTYPE_CATALOG_DETAILS.length).toBeGreaterThanOrEqual(15);
     const categories = new Set<PrimaryMediaKind>();
 
@@ -63,7 +67,8 @@ describe('catalog prototype dataset and normalizer', () => {
         detail.kind === 'series' ||
         detail.kind === 'anime' ||
         detail.kind === 'manga' ||
-        detail.kind === 'manhwa'
+        detail.kind === 'manhwa' ||
+        detail.kind === 'manhua'
       ) {
         categories.add(detail.kind);
       }
@@ -72,6 +77,7 @@ describe('catalog prototype dataset and normalizer', () => {
     expect(Array.from(categories).sort()).toEqual([
       'anime',
       'manga',
+      'manhua',
       'manhwa',
       'movie',
       'series',
@@ -1065,6 +1071,41 @@ describe('RemoteCatalogRepository and FallbackCatalogRepository', () => {
 });
 
 describe('provider registry and query key scoping', () => {
+  test('runtime capabilities expose a search-only category and update subscribers', async () => {
+    const repo = new RemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.app',
+      capabilities: createLiveProviderCapabilities({ kitsuMode: 'index' }),
+      fetchImpl: async () => new Response(JSON.stringify({
+        providers: { tmdb: 'disabled', anilist: 'disabled', kitsu: 'index', mal: 'disabled', mangaupdates: 'disabled' },
+        operations: [{ provider: 'kitsu', searchKinds: ['manga'], discoveryKinds: [], detailKinds: ['manga'] }],
+      }), { status: 200 }),
+    });
+    let notificationCount = 0;
+    repo.subscribeProviderCapabilities(() => { notificationCount += 1; });
+    await repo.refreshProviderCapabilities();
+    const manga = getCategoryAvailability(repo.getProviderCapabilities()).find((entry) => entry.category === 'manga');
+    expect(notificationCount).toBe(1);
+    expect(manga?.searchEnabled).toBe(true);
+    expect(manga?.liveDiscoveryEnabled).toBe(false);
+    expect(manga?.supportedSorts).toEqual([]);
+  });
+
+  test('legacy runtime capabilities keep the known TMDB-only scope', async () => {
+    const repo = new RemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.app',
+      capabilities: createLiveProviderCapabilities({ tmdbMode: 'index' }),
+      fetchImpl: async () => new Response(JSON.stringify({
+        providers: { tmdb: 'index', anilist: 'disabled', kitsu: 'disabled', mal: 'disabled', mangaupdates: 'disabled' },
+      }), { status: 200 }),
+    });
+    await repo.refreshProviderCapabilities();
+    const availability = new Map(getCategoryAvailability(repo.getProviderCapabilities()).map((entry) => [entry.category, entry]));
+    expect(availability.get('movie')?.searchEnabled).toBe(true);
+    expect(availability.get('series')?.searchEnabled).toBe(true);
+    expect(availability.get('manga')?.searchEnabled).toBe(false);
+    expect(availability.get('manhua')?.searchEnabled).toBe(false);
+  });
+
   test('reflects TMDB attribution and manual-fallback flags for unapproved categories', () => {
     const capabilities = createLiveProviderCapabilities({ tmdbMode: 'cache' });
     const availability = getCategoryAvailability(capabilities);
@@ -1120,7 +1161,245 @@ describe('provider registry and query key scoping', () => {
       contentLanguage: 'en',
       region: 'TR',
     });
+    const detailKeyBase = createMediaDetailsQueryKey({
+      catalogMode: 'remote',
+      mediaId: 'proto-movie-istanbul-100',
+      contentLanguage: 'tr',
+      region: 'TR',
+      episodeRatings: 'base',
+    });
+    const detailKeyImdb = createMediaDetailsQueryKey({
+      catalogMode: 'remote',
+      mediaId: 'proto-movie-istanbul-100',
+      contentLanguage: 'tr',
+      region: 'TR',
+      episodeRatings: 'imdb',
+    });
     expect(detailKeyA).not.toEqual(detailKeyB);
+    expect(detailKeyA).toEqual(detailKeyBase);
+    expect(detailKeyA[detailKeyA.length - 1]).toBe('base');
+    expect(detailKeyImdb[detailKeyImdb.length - 1]).toBe('imdb');
+    expect(detailKeyBase).not.toEqual(detailKeyImdb);
+  });
+
+  test('RemoteCatalogRepository.getMediaDetails omits episodeRatings by default and sends episodeRatings=imdb when requested', async () => {
+    const sampleDetail = PROTOTYPE_CATALOG_DETAILS[0];
+    expect(sampleDetail).toBeDefined();
+    if (sampleDetail === undefined) {
+      return;
+    }
+
+    const capturedUrls: URL[] = [];
+    const repo = createRemoteCatalogRepository({
+      baseUrl: 'https://api.mangux.invalid',
+      fetchImpl: async (input) => {
+        const rawUrl =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        capturedUrls.push(new URL(rawUrl));
+        return createMockResponse({
+          status: 200,
+          body: {
+            item: sampleDetail,
+            freshness: {
+              source: 'cache',
+              fetchedAt: '2026-11-28T10:00:00.000Z',
+              expiresAt: '2026-11-28T11:00:00.000Z',
+              stale: false,
+              noStore: false,
+            },
+          },
+        });
+      },
+    });
+
+    await repo.getMediaDetails({
+      mediaId: 'tmdb:tv:1396',
+      contentLanguage: 'en',
+      region: 'US',
+    });
+
+    await repo.getMediaDetails({
+      mediaId: 'tmdb:tv:1396',
+      contentLanguage: 'en',
+      region: 'US',
+      episodeRatings: 'imdb',
+    });
+
+    expect(capturedUrls).toHaveLength(2);
+    expect(capturedUrls[0]?.pathname).toBe('/v1/media/tmdb%3Atv%3A1396');
+    expect(capturedUrls[0]?.searchParams.has('episodeRatings')).toBe(false);
+    expect(capturedUrls[1]?.pathname).toBe('/v1/media/tmdb%3Atv%3A1396');
+    expect(capturedUrls[1]?.searchParams.get('episodeRatings')).toBe('imdb');
+  });
+
+  test('RemoteCatalogRepository emits api_latency, cache_usage, and error telemetry without leaking query or title PII', async () => {
+    const sampleDetail = PROTOTYPE_CATALOG_DETAILS[0];
+    const sampleItem = PROTOTYPE_CATALOG_ITEMS[0];
+    expect(sampleDetail).toBeDefined();
+    expect(sampleItem).toBeDefined();
+    if (sampleDetail === undefined || sampleItem === undefined) {
+      return;
+    }
+
+    const capturedEvents: Array<{
+      readonly name: string;
+      readonly metadata: Record<string, unknown> | undefined;
+    }> = [];
+
+    setBetaTelemetryOptIn(true);
+    setObservabilitySink({
+      captureError: () => undefined,
+      captureEvent: (name, metadata) => {
+        capturedEvents.push({ name, metadata });
+      },
+    });
+
+    try {
+      const repo = createRemoteCatalogRepository({
+        baseUrl: 'https://api.mangux.invalid',
+        fetchImpl: async (input) => {
+          const rawUrl =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (rawUrl.includes('/v1/search')) {
+            return createMockResponse({
+              status: 200,
+              headers: { 'Cache-Control': 'no-store' },
+              body: {
+                items: [sampleItem],
+                nextCursor: null,
+                totalEstimate: 1,
+                partial: false,
+                failedProviders: [],
+                freshness: {
+                  source: 'live',
+                  fetchedAt: '2026-11-28T10:00:00.000Z',
+                  expiresAt: '2026-11-28T11:00:00.000Z',
+                  stale: false,
+                  noStore: false,
+                },
+              },
+            });
+          }
+          if (rawUrl.includes('/v1/media/secret-fail')) {
+            return createMockResponse({
+              status: 503,
+              body: {
+                code: 'provider_disabled',
+                provider: 'tmdb',
+              },
+            });
+          }
+          return createMockResponse({
+            status: 200,
+            body: {
+              item: sampleDetail,
+              freshness: {
+                source: 'index',
+                fetchedAt: '2026-11-28T10:00:00.000Z',
+                expiresAt: '2026-11-28T11:00:00.000Z',
+                stale: false,
+                noStore: false,
+              },
+            },
+          });
+        },
+      });
+
+      await repo.search({
+        query: 'Private User Search Term',
+        category: 'all',
+        cursor: null,
+        contentLanguage: 'tr',
+        region: 'TR',
+      });
+
+      await repo.getMediaDetails({
+        mediaId: 'tmdb:tv:1396',
+        contentLanguage: 'tr',
+        region: 'TR',
+      });
+
+      await expect(
+        repo.getMediaDetails({
+          mediaId: 'secret-fail',
+          contentLanguage: 'tr',
+          region: 'TR',
+        }),
+      ).rejects.toMatchObject({
+        appError: { kind: 'providerDisabled' },
+      });
+
+      const latencyEvents = capturedEvents.filter(
+        (event) => event.name === 'health.catalog.api_latency',
+      );
+      const cacheEvents = capturedEvents.filter(
+        (event) => event.name === 'health.catalog.cache_usage',
+      );
+      const errorEvents = capturedEvents.filter(
+        (event) => event.name === 'health.catalog.api_error',
+      );
+
+      expect(latencyEvents).toHaveLength(3);
+      expect(latencyEvents[0]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/search',
+        status: 200,
+        ok: true,
+      });
+      expect(typeof latencyEvents[0]?.metadata?.durationMs).toBe('number');
+      expect(latencyEvents[1]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/media',
+        status: 200,
+        ok: true,
+      });
+      expect(latencyEvents[2]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/media',
+        status: 503,
+        ok: false,
+      });
+
+      expect(cacheEvents).toHaveLength(2);
+      expect(cacheEvents[0]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/search',
+        source: 'live',
+        noStore: true,
+      });
+      expect(cacheEvents[1]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/media',
+        source: 'index',
+        noStore: false,
+      });
+
+      expect(errorEvents).toHaveLength(1);
+      expect(errorEvents[0]?.metadata).toMatchObject({
+        domain: 'catalog',
+        endpoint: '/v1/media',
+        status: 503,
+        outcome: 'error',
+        errorKind: 'providerDisabled',
+      });
+
+      const serialized = JSON.stringify(capturedEvents);
+      expect(serialized).not.toContain('Private User Search Term');
+      expect(serialized).not.toContain('tmdb:tv:1396');
+      expect(serialized).not.toContain('secret-fail');
+      expect(serialized).not.toContain(sampleDetail.titles.original);
+    } finally {
+      setBetaTelemetryOptIn(false);
+      setObservabilitySink(null);
+    }
   });
 
   test('invokes fetchImpl without binding this to the repository instance', async () => {

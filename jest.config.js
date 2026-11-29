@@ -7,6 +7,7 @@ module.exports = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
     '\\.webp$': '<rootDir>/__mocks__/image-asset.js',
+    '^react-native-webview$': '<rootDir>/__mocks__/react-native-webview.js',
   },
   transform: {
     '^.+\\.tsx?$': [

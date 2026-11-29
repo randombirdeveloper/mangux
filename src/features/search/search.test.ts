@@ -131,6 +131,7 @@ describe('SearchController behavior, cancellation, and late page-2 rejection', (
       getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
       search: searchSpy,
       getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+      getPersonDetails: (req) => baseRepo.getPersonDetails(req),
       getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
       getAttributions: () => baseRepo.getAttributions(),
     };
@@ -189,6 +190,7 @@ describe('SearchController behavior, cancellation, and late page-2 rejection', (
       getHomeShelves: (request) => baseRepo.getHomeShelves(request),
       getDiscoverPage: (request) => baseRepo.getDiscoverPage(request),
       getMediaDetails: (request) => baseRepo.getMediaDetails(request),
+      getPersonDetails: (request) => baseRepo.getPersonDetails(request),
       getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
       getAttributions: () => baseRepo.getAttributions(),
       search,
@@ -266,6 +268,7 @@ describe('SearchController behavior, cancellation, and late page-2 rejection', (
       getHomeShelves: (req) => baseRepo.getHomeShelves(req),
       getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
       getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+      getPersonDetails: (req) => baseRepo.getPersonDetails(req),
       getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
       getAttributions: () => baseRepo.getAttributions(),
       search: (request: SearchRequest): Promise<CatalogPageResponse> => {
@@ -373,6 +376,7 @@ describe('SearchController behavior, cancellation, and late page-2 rejection', (
       getHomeShelves: (req) => baseRepo.getHomeShelves(req),
       getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
       getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+      getPersonDetails: (req) => baseRepo.getPersonDetails(req),
       getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
       getAttributions: () => baseRepo.getAttributions(),
       search: async (request: SearchRequest): Promise<CatalogPageResponse> => ({
@@ -466,6 +470,7 @@ describe('SearchController behavior, cancellation, and late page-2 rejection', (
       getHomeShelves: (req) => baseRepo.getHomeShelves(req),
       getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
       getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+      getPersonDetails: (req) => baseRepo.getPersonDetails(req),
       getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
       getAttributions: () => baseRepo.getAttributions(),
       search: async (request: SearchRequest): Promise<CatalogPageResponse> => {
@@ -669,5 +674,619 @@ describe('Search top-3 accuracy suite', () => {
     const adaptTop3 = adaptRes.items.slice(0, 3).map((item) => item.id);
     expect(adaptTop3).toContain('extra-adapt-iron-lotus-manga');
     expect(adaptTop3).toContain('extra-adapt-iron-lotus-anime');
+  });
+});
+
+interface MockReactElement {
+  readonly type: unknown;
+  readonly props: Record<string, unknown>;
+  readonly key?: string | number | null | undefined;
+}
+
+function isMockReactElement(node: unknown): node is MockReactElement {
+  return typeof node === 'object' && node !== null && 'props' in node && 'type' in node;
+}
+
+function findElements(
+  root: unknown,
+  predicate: (el: MockReactElement) => boolean,
+): MockReactElement[] {
+  const matches: MockReactElement[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        visit(child);
+      }
+      return;
+    }
+    if (!isMockReactElement(node)) {
+      return;
+    }
+    if (predicate(node)) {
+      matches.push(node);
+    }
+    if ('children' in node.props) {
+      visit(node.props.children);
+    }
+    for (const key of ['ListHeaderComponent', 'ListEmptyComponent', 'ListFooterComponent', 'footer']) {
+      if (key in node.props) {
+        visit(node.props[key]);
+      }
+    }
+  };
+  visit(root);
+  return matches;
+}
+
+function readPropFn(
+  element: MockReactElement | undefined,
+  propName: string,
+): ((...args: readonly unknown[]) => unknown) | undefined {
+  if (element === undefined) {
+    return undefined;
+  }
+  const candidate = element.props[propName];
+  if (typeof candidate !== 'function') {
+    return undefined;
+  }
+  return (...args: readonly unknown[]) => Reflect.apply(candidate, undefined, args);
+}
+
+function readFlatListIds(element: MockReactElement | undefined): readonly string[] {
+  if (element === undefined || !Array.isArray(element.props.data)) {
+    return [];
+  }
+  const ids: string[] = [];
+  for (const item of element.props.data) {
+    if (typeof item === 'object' && item !== null && 'id' in item) {
+      const idVal: unknown = Reflect.get(item, 'id');
+      if (typeof idVal === 'string') {
+        ids.push(idVal);
+      }
+    }
+  }
+  return ids;
+}
+
+describe('Multi-category search, SearchScreen refinements, prefillKind, and offline manhwa/manhua search', () => {
+  test('searches across all 6 categories including anime, manga, manhwa, and manhua', async () => {
+    const repo = createPrototypeCatalogRepository();
+    const controller = new SearchController({
+      repository: repo,
+      contentLanguage: 'en',
+      region: 'US',
+      debounceMs: 0,
+    });
+
+    const cases: ReadonlyArray<{
+      readonly category: 'all' | 'movie' | 'series' | 'anime' | 'manga' | 'manhwa' | 'manhua';
+      readonly query: string;
+      readonly expectedId: string;
+    }> = [
+      { category: 'all', query: 'Cloud River', expectedId: 'proto-manhua-cloud-river' },
+      { category: 'movie', query: 'Istanbul', expectedId: 'proto-movie-istanbul-100' },
+      { category: 'series', query: 'Galata', expectedId: 'proto-series-galata' },
+      { category: 'anime', query: 'Clockwork', expectedId: 'proto-anime-crimson-clockwork' },
+      { category: 'manga', query: 'Ink Blade', expectedId: 'proto-manga-ink-blade' },
+      { category: 'manhwa', query: 'Obsidian', expectedId: 'proto-manhwa-obsidian-tower' },
+      { category: 'manhua', query: 'Jade Pavilion', expectedId: 'proto-manhua-jade-pavilion' },
+    ];
+
+    for (const testCase of cases) {
+      controller.setCategory(testCase.category);
+      controller.setQuery(testCase.query);
+      await controller.submit();
+      const state = controller.getState();
+      expect(state.status).toBe('results');
+      expect(state.items.some((item) => item.id === testCase.expectedId)).toBe(true);
+      if (testCase.category !== 'all') {
+        expect(state.items.every((item) => item.kind === testCase.category)).toBe(true);
+      }
+    }
+
+    controller.dispose();
+  });
+
+  test('runs SearchScreen refinement filters, Clear Filters CTA on filtered-empty state, prefillKind forwarding, and offline manhwa/manhua search', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const states: unknown[] = [];
+      const refs: Array<{ current: unknown }> = [];
+      const effects: Array<{
+        readonly deps: readonly unknown[] | undefined;
+        cleanup?: (() => void) | void;
+      }> = [];
+      const pendingEffects: Array<{ readonly index: number; readonly fn: () => void | (() => void) }> = [];
+      let stateCursor = 0;
+      let refCursor = 0;
+      let effectCursor = 0;
+      let stateChanged = false;
+
+      const makeElement = (
+        type: unknown,
+        rawProps: Record<string, unknown> | null,
+        ...children: unknown[]
+      ): MockReactElement => {
+        const props = rawProps === null ? {} : { ...rawProps };
+        if (children.length === 1) {
+          props.children = children[0];
+        } else if (children.length > 1) {
+          props.children = children;
+        }
+        return { type, props };
+      };
+
+      const reactMock = {
+        Fragment: 'Fragment',
+        createElement: makeElement,
+        useState: (initial: unknown): [unknown, (next: unknown) => void] => {
+          const index = stateCursor;
+          stateCursor += 1;
+          if (!(index in states)) {
+            states[index] = typeof initial === 'function' ? Reflect.apply(initial, undefined, []) : initial;
+          }
+          const setState = (next: unknown): void => {
+            const prev = states[index];
+            const nextVal = typeof next === 'function' ? Reflect.apply(next, undefined, [prev]) : next;
+            if (!Object.is(prev, nextVal)) {
+              states[index] = nextVal;
+              stateChanged = true;
+            }
+          };
+          return [states[index], setState];
+        },
+        useRef: (initial: unknown): { current: unknown } => {
+          const index = refCursor;
+          refCursor += 1;
+          const existing = refs[index];
+          if (existing === undefined) {
+            const created = { current: initial };
+            refs[index] = created;
+            return created;
+          }
+          return existing;
+        },
+        useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]): void => {
+          const index = effectCursor;
+          effectCursor += 1;
+          const prev = effects[index];
+          const changed =
+            prev === undefined ||
+            deps === undefined ||
+            prev.deps === undefined ||
+            deps.length !== prev.deps.length ||
+            deps.some((dep, i) => !Object.is(dep, prev.deps?.[i]));
+          if (changed) {
+            effects[index] = { deps, cleanup: prev?.cleanup };
+            pendingEffects.push({ index, fn });
+          }
+        },
+        useCallback: <T extends (...args: never[]) => unknown>(fn: T): T => fn,
+        useMemo: <T,>(factory: () => T): T => factory(),
+        useSyncExternalStore: (
+          subscribe: (onStoreChange: () => void) => () => void,
+          getSnapshot: () => unknown,
+        ): unknown => {
+          const index = effectCursor;
+          effectCursor += 1;
+          if (effects[index] === undefined) {
+            effects[index] = { deps: undefined };
+            pendingEffects.push({
+              index,
+              fn: () =>
+                subscribe(() => {
+                  stateChanged = true;
+                }),
+            });
+          }
+          return getSnapshot();
+        },
+        createContext: <T,>(defaultValue: T) => ({
+          Provider: 'Provider',
+          Consumer: 'Consumer',
+          _currentValue: defaultValue,
+        }),
+        useContext: <T,>(ctx: { readonly _currentValue: T }): T => ctx._currentValue,
+      };
+
+      jest.doMock('react', () => reactMock);
+      jest.doMock('react/jsx-runtime', () => ({
+        Fragment: 'Fragment',
+        jsx: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+        jsxs: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+      }));
+      jest.doMock('expo-image', () => ({ Image: 'Image' }));
+      jest.doMock('expo-secure-store', () => ({
+        getItemAsync: jest.fn(async () => null),
+        setItemAsync: jest.fn(async () => undefined),
+        deleteItemAsync: jest.fn(async () => undefined),
+      }));
+      jest.doMock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+      jest.doMock('react-native', () => ({
+        FlatList: 'FlatList',
+        ScrollView: 'ScrollView',
+        StyleSheet: { create: <T,>(styles: T): T => styles },
+        Text: 'Text',
+        View: 'View',
+      }));
+      jest.doMock('react-i18next', () => ({
+        useTranslation: () => ({
+          t: (key: string, vars?: Record<string, unknown>) =>
+            vars === undefined ? key : `${key}:${JSON.stringify(vars)}`,
+        }),
+      }));
+      jest.doMock('@/theme', () => ({
+        useTheme: () => ({
+          colors: {
+            surface: '#000',
+            text: '#fff',
+            muted: '#888',
+          },
+          radii: { md: 8 },
+          spacing: { sm: 8, md: 12, lg: 16, xxl: 32 },
+          typography: {
+            headline: { fontSize: 28, lineHeight: 32, fontWeight: '700' },
+            body: { fontSize: 14, lineHeight: 20 },
+            caption: { fontSize: 12, lineHeight: 16 },
+            label: { fontSize: 13, lineHeight: 18 },
+          },
+        }),
+      }));
+      jest.doMock('@/components/head-bar', () => ({ HeadBar: 'HeadBar' }));
+      jest.doMock('@/components/media-card', () => ({ MediaCard: 'MediaCard' }));
+      jest.doMock('@/components/ui', () => ({
+        ActionCard: 'ActionCard',
+        Badge: 'Badge',
+        Button: 'Button',
+        Chip: 'Chip',
+        ChipRow: 'ChipRow',
+        EmptyState: 'EmptyState',
+        ErrorBanner: 'ErrorBanner',
+        SectionHeader: 'SectionHeader',
+        Sheet: 'Sheet',
+        Skeleton: 'Skeleton',
+        TextInput: 'TextInput',
+      }));
+      jest.doMock('@/i18n', () => ({
+        useLanguagePreferencesStore: (selector: (s: { contentLanguage: 'en'; discoveryRegion: 'US' }) => unknown) =>
+          selector({ contentLanguage: 'en', discoveryRegion: 'US' }),
+      }));
+
+      const { MemorySqliteDriver } = await import('@/lib/storage');
+      const { SqliteLibraryRepository } = await import('@/features/library/sqlite-library-repository');
+      const { GUEST_SCOPE_ID } = await import('@/features/library/types');
+      const sqliteRepo = new SqliteLibraryRepository(new MemorySqliteDriver(), {
+        now: () => '2026-11-27T00:00:00.000Z',
+      });
+      await sqliteRepo.initialize();
+      await sqliteRepo.addOrGetEntry({
+        scopeId: GUEST_SCOPE_ID,
+        media: {
+          mediaId: 'local-manhwa-1',
+          mediaKind: 'manhwa',
+          trackingFormat: 'chapter',
+          title: 'Cloud Blade Manhwa',
+          posterUrl: null,
+          totalUnits: 50,
+          releaseStatus: 'ongoing',
+          runtimeMinutes: null,
+          isManual: false,
+        },
+      });
+      await sqliteRepo.addOrGetEntry({
+        scopeId: GUEST_SCOPE_ID,
+        media: {
+          mediaId: 'local-manhua-1',
+          mediaKind: 'manhua',
+          trackingFormat: 'chapter',
+          title: 'Cloud River Manhua',
+          posterUrl: null,
+          totalUnits: 120,
+          releaseStatus: 'ongoing',
+          runtimeMinutes: null,
+          isManual: false,
+        },
+      });
+
+      const libraryListeners = new Set<(scopeId: string) => void>();
+      jest.doMock('@/features/library', () => ({
+        subscribeLibraryScope: (listener: (scopeId: string) => void) => {
+          libraryListeners.add(listener);
+          return () => libraryListeners.delete(listener);
+        },
+        useLibraryRepository: () => sqliteRepo,
+      }));
+
+      const catalogCore = await import('@/features/catalog/core');
+      jest.doMock('@/features/catalog', () => ({
+        ...catalogCore,
+        useCatalogRepository: () => createPrototypeCatalogRepository(),
+      }));
+
+      const { SearchScreen } = await import('./search-screen');
+      const { useOfflineLibrarySearch } = await import('./use-offline-library-search');
+
+      const baseRepo = createPrototypeCatalogRepository();
+      const cloudManhua = PROTOTYPE_CATALOG_ITEMS.find((i) => i.id === 'proto-manhua-cloud-river');
+      const jadeManhua = PROTOTYPE_CATALOG_ITEMS.find((i) => i.id === 'proto-manhua-jade-pavilion');
+      const mMovie = PROTOTYPE_CATALOG_ITEMS.find((i) => i.id === 'proto-movie-m');
+      expect(cloudManhua).toBeDefined();
+      expect(jadeManhua).toBeDefined();
+      expect(mMovie).toBeDefined();
+      if (cloudManhua === undefined || jadeManhua === undefined || mMovie === undefined) {
+        return;
+      }
+
+      const customRepo: CatalogRepository = {
+        mode: 'prototype',
+        getHomeShelves: (req) => baseRepo.getHomeShelves(req),
+        getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
+        getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+        getPersonDetails: (req) => baseRepo.getPersonDetails(req),
+        getProviderCapabilities: () => baseRepo.getProviderCapabilities(),
+        getAttributions: () => baseRepo.getAttributions(),
+        search: async (req) => {
+          if (req.query.includes('missing')) {
+            return {
+              items: [],
+              nextCursor: null,
+              totalEstimate: 0,
+              partial: false,
+              failedProviders: [],
+              freshness: {
+                source: 'prototype',
+                fetchedAt: '2026-11-27T00:00:00.000Z',
+                expiresAt: null,
+                stale: false,
+                noStore: false,
+              },
+            };
+          }
+          const fixtures: typeof cloudManhua[] = [
+            {
+              ...jadeManhua,
+              releaseYear: 2021,
+              releaseStatus: 'completed',
+              sourceRating: { provider: 'prototype', score: 9.4, scale: 10, voteCount: 100 },
+            },
+            {
+              ...cloudManhua,
+              releaseYear: 2025,
+              releaseStatus: 'ongoing',
+              sourceRating: { provider: 'prototype', score: 8.1, scale: 10, voteCount: 500 },
+            },
+            {
+              ...mMovie,
+              releaseYear: 2019,
+              releaseStatus: 'completed',
+              sourceRating: { provider: 'prototype', score: 7.5, scale: 10, voteCount: 200 },
+            },
+          ];
+          const items =
+            req.category === 'all'
+              ? fixtures
+              : fixtures.filter((item) => item.kind === req.category);
+          return {
+            items,
+            nextCursor: null,
+            totalEstimate: items.length,
+            partial: false,
+            failedProviders: [],
+            freshness: {
+              source: 'prototype',
+              fetchedAt: '2026-11-27T00:00:00.000Z',
+              expiresAt: null,
+              stale: false,
+              noStore: false,
+            },
+          };
+        },
+      };
+
+      const onOpenMedia = jest.fn();
+      const onOpenManualAdd = jest.fn();
+      let tree: MockReactElement = { type: 'View', props: {} };
+      const flushEffects = (): void => {
+        const batch = pendingEffects.splice(0, pendingEffects.length);
+        for (const effect of batch) {
+          const slot = effects[effect.index];
+          if (slot !== undefined && typeof slot.cleanup === 'function') {
+            slot.cleanup();
+          }
+          const nextCleanup = effect.fn();
+          if (slot !== undefined) {
+            slot.cleanup = nextCleanup;
+          }
+        }
+      };
+      const renderScreen = (): MockReactElement => {
+        for (let pass = 0; pass < 10; pass += 1) {
+          stateCursor = 0;
+          refCursor = 0;
+          effectCursor = 0;
+          stateChanged = false;
+          const rendered: unknown = SearchScreen({
+            scopeId: GUEST_SCOPE_ID,
+            onOpenMedia,
+            onOpenManualAdd,
+            repository: customRepo,
+          });
+          if (isMockReactElement(rendered)) {
+            tree = rendered;
+          }
+          flushEffects();
+          if (!stateChanged && pendingEffects.length === 0) {
+            break;
+          }
+        }
+        return tree;
+      };
+
+      renderScreen();
+      await flushMicrotasks();
+
+      const categoryChips = findElements(
+        tree,
+        (el) =>
+          el.type === 'Chip' &&
+          typeof el.props.label === 'string' &&
+          el.props.label.startsWith('common:mediaKinds.'),
+      );
+      expect(categoryChips.map((chip) => chip.props.label)).toEqual([
+        'common:mediaKinds.all',
+        'common:mediaKinds.movie',
+        'common:mediaKinds.series',
+        'common:mediaKinds.anime',
+        'common:mediaKinds.manga',
+        'common:mediaKinds.manhwa',
+        'common:mediaKinds.manhua',
+      ]);
+
+      const manhuaChip = categoryChips.find(
+        (chip) => chip.props.label === 'common:mediaKinds.manhua',
+      );
+      expect(manhuaChip).toBeDefined();
+      readPropFn(manhuaChip, 'onPress')?.();
+      renderScreen();
+
+      const textInput = findElements(tree, (el) => el.type === 'TextInput')[0];
+      expect(textInput).toBeDefined();
+      readPropFn(textInput, 'onChangeText')?.('Missing Chronicle');
+      renderScreen();
+
+      const idleManualBtn = findElements(
+        tree,
+        (el) => el.props.testID === 'search-idle-manual-add-button',
+      )[0];
+      readPropFn(idleManualBtn, 'onPress')?.();
+      expect(onOpenManualAdd).toHaveBeenLastCalledWith('Missing Chronicle', 'manhua');
+
+      const submitInput = findElements(tree, (el) => el.type === 'TextInput')[0];
+      await readPropFn(submitInput, 'onSubmitEditing')?.();
+      await flushMicrotasks();
+      renderScreen();
+
+      const emptyManualBtn = findElements(
+        tree,
+        (el) => el.props.testID === 'search-empty-manual-add-button',
+      )[0];
+      readPropFn(emptyManualBtn, 'onPress')?.();
+      expect(onOpenManualAdd).toHaveBeenLastCalledWith('Missing Chronicle', 'manhua');
+
+      const allChip = findElements(
+        tree,
+        (el) => el.type === 'Chip' && el.props.label === 'common:mediaKinds.all',
+      )[0];
+      readPropFn(allChip, 'onPress')?.();
+      renderScreen();
+
+      const queryInput = findElements(tree, (el) => el.type === 'TextInput')[0];
+      readPropFn(queryInput, 'onChangeText')?.('Cloud');
+      renderScreen();
+      const queryInputAfter = findElements(tree, (el) => el.type === 'TextInput')[0];
+      await readPropFn(queryInputAfter, 'onSubmitEditing')?.();
+      await flushMicrotasks();
+      renderScreen();
+
+      const sortNewestChip = findElements(
+        tree,
+        (el) => el.props.testID === 'search-sort-option-newest',
+      )[0];
+      readPropFn(sortNewestChip, 'onPress')?.();
+      renderScreen();
+      const flatListNewest = findElements(tree, (el) => el.type === 'FlatList')[0];
+      expect(readFlatListIds(flatListNewest)).toEqual([
+        'proto-manhua-cloud-river',
+        'proto-manhua-jade-pavilion',
+        'proto-movie-m',
+      ]);
+
+      const sortTopRatedChip = findElements(
+        tree,
+        (el) => el.props.testID === 'search-sort-option-topRated',
+      )[0];
+      readPropFn(sortTopRatedChip, 'onPress')?.();
+      renderScreen();
+      const flatListTopRated = findElements(tree, (el) => el.type === 'FlatList')[0];
+      expect(readFlatListIds(flatListTopRated)).toEqual([
+        'proto-manhua-jade-pavilion',
+        'proto-manhua-cloud-river',
+        'proto-movie-m',
+      ]);
+
+      const completedStatusChip = findElements(
+        tree,
+        (el) => el.props.testID === 'search-status-filter-completed',
+      )[0];
+      readPropFn(completedStatusChip, 'onPress')?.();
+      renderScreen();
+      const flatListCompleted = findElements(tree, (el) => el.type === 'FlatList')[0];
+      expect(readFlatListIds(flatListCompleted)).toEqual([
+        'proto-manhua-jade-pavilion',
+        'proto-movie-m',
+      ]);
+
+      const hiatusStatusChip = findElements(
+        tree,
+        (el) => el.props.testID === 'search-status-filter-hiatus',
+      )[0];
+      readPropFn(hiatusStatusChip, 'onPress')?.();
+      renderScreen();
+      const flatListEmpty = findElements(tree, (el) => el.type === 'FlatList')[0];
+      expect(flatListEmpty?.props.data).toEqual([]);
+      const filteredEmptyState = findElements(
+        flatListEmpty?.props.ListEmptyComponent,
+        (el) => el.props.testID === 'search-filtered-empty-state',
+      )[0];
+      expect(filteredEmptyState).toBeDefined();
+      const clearAction = filteredEmptyState?.props.primaryAction;
+      expect(typeof clearAction === 'object' && clearAction !== null).toBe(true);
+      if (
+        typeof clearAction === 'object' &&
+        clearAction !== null &&
+        'label' in clearAction &&
+        'onPress' in clearAction &&
+        typeof clearAction.onPress === 'function'
+      ) {
+        expect(clearAction.label).toBe('search:clearFilters');
+        Reflect.apply(clearAction.onPress, undefined, []);
+      }
+      renderScreen();
+
+      const flatListRestored = findElements(tree, (el) => el.type === 'FlatList')[0];
+      expect(readFlatListIds(flatListRestored)).toHaveLength(3);
+
+      states.length = 0;
+      refs.length = 0;
+      effects.length = 0;
+      pendingEffects.length = 0;
+
+      let offlineMatches: readonly { readonly mediaId: string; readonly mediaKind: string }[] = [];
+      const runOfflineHook = (category: 'all' | 'manhwa' | 'manhua'): void => {
+        stateCursor = 0;
+        refCursor = 0;
+        effectCursor = 0;
+        offlineMatches = useOfflineLibrarySearch(GUEST_SCOPE_ID, true, 'cloud', category);
+        flushEffects();
+      };
+
+      runOfflineHook('manhwa');
+      await flushMicrotasks();
+      runOfflineHook('manhwa');
+      expect(offlineMatches.map((m) => [m.mediaKind, m.mediaId])).toEqual([
+        ['manhwa', 'local-manhwa-1'],
+      ]);
+
+      runOfflineHook('manhua');
+      await flushMicrotasks();
+      runOfflineHook('manhua');
+      expect(offlineMatches.map((m) => [m.mediaKind, m.mediaId])).toEqual([
+        ['manhua', 'local-manhua-1'],
+      ]);
+
+      runOfflineHook('all');
+      await flushMicrotasks();
+      runOfflineHook('all');
+      expect(offlineMatches.map((m) => m.mediaKind).sort()).toEqual(['manhua', 'manhwa']);
+    });
   });
 });

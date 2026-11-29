@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import { handlePersonDetails } from './person-handler.ts';
+import { canonicalMediaDetailSchema, getFieldCapability } from '../_shared/catalog/index.ts';
+import { OmdbEpisodeRatings } from '../_shared/catalog/providers/omdb-ratings.ts';
+import type { PostgresCatalogCache } from '../_shared/catalog/persistent-cache.ts';
+import type { CacheLookupResult } from '../_shared/catalog/cache.ts';
 import {
   applyTombstoneToDetail,
   buildCatalogCacheKey,
@@ -6,6 +11,7 @@ import {
   canPersistToIndex,
   CatalogCacheStore,
   catalogMediaKindSchema,
+  primaryMediaKindSchema,
   catalogProviderIdSchema,
   computeEffectiveTtlSeconds,
   DEFAULT_PROVIDER_POLICIES,
@@ -85,6 +91,7 @@ const opaqueCursorSchema = z.object({
   sort: z.string().min(1),
   snapshotVersion: z.string().min(1),
   policyVersion: z.number().int().nonnegative(),
+  livePage: z.number().int().positive().optional(),
 });
 
 export type OpaqueCursorPayload = z.infer<typeof opaqueCursorSchema>;
@@ -179,6 +186,8 @@ export interface CatalogIndexRepository {
 }
 
 export interface CatalogApiDeps {
+  readonly persistentCache?: PostgresCatalogCache | undefined;
+  readonly omdbRatings?: OmdbEpisodeRatings | undefined;
   readonly indexRepository: CatalogIndexRepository;
   readonly liveProviders?: readonly ProviderPort[] | undefined;
   readonly policies?: Readonly<Partial<Record<CatalogProviderId, ProviderPolicy>>> | undefined;
@@ -464,6 +473,15 @@ function buildFreshness(
   };
 }
 
+const ALL_PRIMARY_KINDS: readonly PrimaryMediaKind[] = [
+  'movie',
+  'series',
+  'anime',
+  'manga',
+  'manhwa',
+  'manhua',
+];
+
 function selectSingleLiveProvider(
   providers: readonly ProviderPort[] | undefined,
   kind: CatalogMediaKind | undefined,
@@ -484,6 +502,76 @@ function selectSingleLiveProvider(
     }
   }
   return null;
+}
+
+function selectLiveProvidersForSearch(
+  providers: readonly ProviderPort[] | undefined,
+  kind: CatalogMediaKind | undefined,
+  representedKinds: ReadonlySet<CatalogMediaKind>,
+): ProviderPort[] {
+  if (providers === undefined || providers.length === 0) {
+    return [];
+  }
+  if (kind !== undefined) {
+    const match = selectSingleLiveProvider(providers, kind);
+    return match === null ? [] : [match];
+  }
+
+  const enabledProviders = providers.filter((provider) => isProviderEnabled(provider.getPolicy()));
+  if (enabledProviders.length === 0) {
+    return [];
+  }
+
+  const uncoveredKinds = new Set<PrimaryMediaKind>(
+    ALL_PRIMARY_KINDS.filter((primaryKind) => !representedKinds.has(primaryKind)),
+  );
+  if (uncoveredKinds.size === 0) {
+    return [];
+  }
+
+  const selected: ProviderPort[] = [];
+  const usedIndices = new Set<number>();
+
+  while (uncoveredKinds.size > 0) {
+    let bestIndex = -1;
+    let bestCovered: PrimaryMediaKind[] = [];
+
+    for (let index = 0; index < enabledProviders.length; index += 1) {
+      if (usedIndices.has(index)) {
+        continue;
+      }
+      const candidate = enabledProviders[index];
+      if (candidate === undefined) {
+        continue;
+      }
+      const policy = candidate.getPolicy();
+      const coveredByCandidate: PrimaryMediaKind[] = [];
+      for (const uncovered of uncoveredKinds) {
+        if (isKindAllowedByPolicy(policy, uncovered)) {
+          coveredByCandidate.push(uncovered);
+        }
+      }
+      if (coveredByCandidate.length > bestCovered.length) {
+        bestIndex = index;
+        bestCovered = coveredByCandidate;
+      }
+    }
+
+    if (bestIndex === -1 || bestCovered.length === 0) {
+      break;
+    }
+
+    const chosen = enabledProviders[bestIndex];
+    if (chosen !== undefined) {
+      selected.push(chosen);
+    }
+    usedIndices.add(bestIndex);
+    for (const coveredKind of bestCovered) {
+      uncoveredKinds.delete(coveredKind);
+    }
+  }
+
+  return selected;
 }
 
 function findLiveProviderById(
@@ -522,12 +610,8 @@ function parseLiveMediaRef(
   if (!providerParsed.success || rawKind === undefined || rawExtId === undefined) {
     return null;
   }
-  const normalizedKind: PrimaryMediaKind | null =
-    rawKind === 'movie'
-      ? 'movie'
-      : rawKind === 'tv' || rawKind === 'series'
-        ? 'series'
-        : null;
+  const parsedKind = primaryMediaKindSchema.safeParse(rawKind === 'tv' ? 'series' : rawKind);
+  const normalizedKind = parsedKind.success ? parsedKind.data : null;
   if (normalizedKind === null || !/^\d+$/.test(rawExtId)) {
     return null;
   }
@@ -542,9 +626,11 @@ async function persistLiveItemsSafely(
   indexRepository: CatalogIndexRepository,
   policy: ProviderPolicy,
   items: readonly CanonicalMediaItem[],
+  upstreamMaxAgeSeconds?: number | null,
 ): Promise<void> {
   if (
     !canPersistToIndex(policy) ||
+    upstreamMaxAgeSeconds === 0 ||
     indexRepository.upsertLiveItems === undefined ||
     items.length === 0
   ) {
@@ -594,7 +680,19 @@ function getHomeShelfSortRank(shelf: CatalogHomeShelf): number {
   if (shelf.id === 'top-rated' || (shelf.category === null && shelf.sort === 'topRated')) {
     return 4;
   }
-  return 5;
+  if (shelf.category === 'anime') {
+    return 5;
+  }
+  if (shelf.category === 'manga') {
+    return 6;
+  }
+  if (shelf.category === 'manhwa') {
+    return 7;
+  }
+  if (shelf.category === 'manhua') {
+    return 8;
+  }
+  return 9;
 }
 
 function backfillFeaturedItems(
@@ -608,20 +706,22 @@ function backfillFeaturedItems(
   return deduplicateItems([...existing, ...withBackdrop, ...withoutBackdrop]).slice(0, maxCount);
 }
 
-function interleaveMediaItems(
-  first: readonly CanonicalMediaItem[],
-  second: readonly CanonicalMediaItem[],
+function interleaveMediaBuckets(
+  buckets: readonly (readonly CanonicalMediaItem[])[],
 ): CanonicalMediaItem[] {
   const merged: CanonicalMediaItem[] = [];
-  const maxLen = Math.max(first.length, second.length);
-  for (let index = 0; index < maxLen; index += 1) {
-    const a = first[index];
-    if (a !== undefined) {
-      merged.push(a);
+  let maxLen = 0;
+  for (const bucket of buckets) {
+    if (bucket.length > maxLen) {
+      maxLen = bucket.length;
     }
-    const b = second[index];
-    if (b !== undefined) {
-      merged.push(b);
+  }
+  for (let index = 0; index < maxLen; index += 1) {
+    for (const bucket of buckets) {
+      const item = bucket[index];
+      if (item !== undefined) {
+        merged.push(item);
+      }
     }
   }
   return deduplicateItems(merged);
@@ -654,14 +754,24 @@ function mergeLiveDetailWithIndex(
       ...(liveDetail.overview.tr !== undefined ? { tr: liveDetail.overview.tr } : {}),
       ...(liveDetail.overview.en !== undefined ? { en: liveDetail.overview.en } : {}),
     },
-    seasons: liveDetail.seasons.map((season) => ({
-      ...season,
-      mediaId: indexDetail.id,
-    })),
-    units: liveDetail.units.map((unit) => ({
+    seasons: (liveDetail.seasons.length > 0 ? liveDetail.seasons : indexDetail.seasons).map(
+      (season) => ({
+        ...season,
+        mediaId: indexDetail.id,
+      }),
+    ),
+    units: (liveDetail.units.length > 0 ? liveDetail.units : indexDetail.units).map((unit) => ({
       ...unit,
       mediaId: indexDetail.id,
     })),
+    trailers:
+      liveDetail.trailers !== undefined && liveDetail.trailers.length > 0
+        ? liveDetail.trailers
+        : (indexDetail.trailers ?? []),
+    cast:
+      liveDetail.cast !== undefined && liveDetail.cast.length > 0
+        ? liveDetail.cast
+        : (indexDetail.cast ?? []),
   };
 }
 
@@ -886,6 +996,15 @@ function tryServeCachedResponse(
     return null;
   }
   const cached = cache.get(cacheKey, minPolicyVersion);
+  return serveCacheLookup(cached, policies, nowMs, options);
+}
+
+function serveCacheLookup(
+  cached: CacheLookupResult<unknown>,
+  policies: Readonly<Partial<Record<CatalogProviderId, ProviderPolicy>>> | undefined,
+  nowMs: number,
+  options?: { readonly isDetail?: boolean | undefined },
+): Response | null {
   if (!cached.hit || cached.value === null || cached.metadata === null) {
     return null;
   }
@@ -894,10 +1013,11 @@ function tryServeCachedResponse(
   }
 
   if (options?.isDetail === true) {
-    const item = cached.value.item;
-    if (!isRecord(item)) {
+    const parsedItem = canonicalMediaDetailSchema.safeParse(cached.value.item);
+    if (!parsedItem.success || parsedItem.data.isTombstoned) {
       return null;
     }
+    const item = parsedItem.data;
     const providerRaw = item.provider;
     const expiresRaw = item.expiresAt;
     if (typeof expiresRaw === 'string' && isExpiredIso(expiresRaw, nowMs)) {
@@ -913,6 +1033,7 @@ function tryServeCachedResponse(
           policy === undefined ||
           !isProviderEnabled(policy) ||
           !canCacheSurface(policy) ||
+          !isKindAllowedByPolicy(policy, item.kind) ||
           !isPolicyVersionValid(cached.metadata.policyVersion, policy)
         ) {
           return null;
@@ -994,7 +1115,7 @@ async function runWithSingleFlight(
   return response.clone();
 }
 
-export async function handleCatalogRequest(
+async function handleBaseCatalogRequest(
   request: Request,
   deps: CatalogApiDeps,
 ): Promise<Response> {
@@ -1018,7 +1139,39 @@ export async function handleCatalogRequest(
 
   if (path === '/v1/capabilities') {
     return jsonResponse(
-      { providers: computeCapabilitiesResponse(deps.policies) },
+      {
+        providers: computeCapabilitiesResponse(deps.policies),
+        operations: (['tmdb', 'anilist', 'kitsu', 'mal', 'mangaupdates'] as const).flatMap((providerId) => {
+          const policy = deps.policies?.[providerId] ?? DEFAULT_PROVIDER_POLICIES[providerId];
+          if (!isProviderEnabled(policy)) return [];
+          const adapterKinds: Readonly<Record<typeof providerId, readonly PrimaryMediaKind[]>> = {
+            tmdb: ['movie', 'series'],
+            anilist: ['anime', 'manga', 'manhwa', 'manhua'],
+            kitsu: ['anime', 'manga', 'manhwa', 'manhua'],
+            mal: ['anime', 'manga', 'manhwa'],
+            mangaupdates: ['manga', 'manhwa', 'manhua'],
+          };
+          const supportedKinds = policy.allowedKinds.flatMap((kind) => {
+            const parsedKind = primaryMediaKindSchema.safeParse(kind);
+            return parsedKind.success && adapterKinds[providerId].includes(parsedKind.data)
+              ? [parsedKind.data]
+              : [];
+          });
+          const hasLiveAdapter = (deps.liveProviders ?? []).some((provider) => provider.providerId === providerId);
+          const indexSearchAllowed = canPersistToIndex(policy, 'titles');
+          const supportsDiscover =
+            providerId === 'tmdb' || providerId === 'kitsu' || providerId === 'mangaupdates';
+          const searchKinds = indexSearchAllowed || hasLiveAdapter ? supportedKinds : [];
+          const discoveryKinds =
+            supportsDiscover && (indexSearchAllowed || hasLiveAdapter) ? supportedKinds : [];
+          return [{
+            provider: providerId,
+            searchKinds,
+            detailKinds: searchKinds,
+            discoveryKinds,
+          }];
+        }),
+      },
       200,
       'public, max-age=60',
     );
@@ -1072,6 +1225,10 @@ export async function handleCatalogRequest(
 
       const movieProvider = selectSingleLiveProvider(deps.liveProviders, 'movie');
       const seriesProvider = selectSingleLiveProvider(deps.liveProviders, 'series');
+      const animeProvider = selectSingleLiveProvider(deps.liveProviders, 'anime');
+      const mangaProvider = selectSingleLiveProvider(deps.liveProviders, 'manga');
+      const manhwaProvider = selectSingleLiveProvider(deps.liveProviders, 'manhwa');
+      const manhuaProvider = selectSingleLiveProvider(deps.liveProviders, 'manhua');
       const candidateRequests: LiveHomeShelfCandidate[] = [];
 
       if (movieProvider !== null) {
@@ -1116,6 +1273,50 @@ export async function handleCatalogRequest(
           kind: 'series',
         });
       }
+      if (animeProvider !== null) {
+        candidateRequests.push({
+          shelfId: `${animeProvider.providerId}:anime:popular`,
+          titleKey: 'catalog.shelves.anime',
+          category: 'anime',
+          sort: 'popular',
+          timeWindow: null,
+          provider: animeProvider,
+          kind: 'anime',
+        });
+      }
+      if (mangaProvider !== null) {
+        candidateRequests.push({
+          shelfId: `${mangaProvider.providerId}:manga:popular`,
+          titleKey: 'catalog.shelves.manga',
+          category: 'manga',
+          sort: 'popular',
+          timeWindow: null,
+          provider: mangaProvider,
+          kind: 'manga',
+        });
+      }
+      if (manhwaProvider !== null) {
+        candidateRequests.push({
+          shelfId: `${manhwaProvider.providerId}:manhwa:popular`,
+          titleKey: 'catalog.shelves.manhwa',
+          category: 'manhwa',
+          sort: 'popular',
+          timeWindow: null,
+          provider: manhwaProvider,
+          kind: 'manhwa',
+        });
+      }
+      if (manhuaProvider !== null) {
+        candidateRequests.push({
+          shelfId: `${manhuaProvider.providerId}:manhua:popular`,
+          titleKey: 'catalog.shelves.manhua',
+          category: 'manhua',
+          sort: 'popular',
+          timeWindow: null,
+          provider: manhuaProvider,
+          kind: 'manhua',
+        });
+      }
 
       const requests = candidateRequests.filter((candidate) => {
         const existingIndex = findMatchingHomeShelfIndex(filteredShelves, candidate);
@@ -1151,7 +1352,11 @@ export async function handleCatalogRequest(
           const mergedShelves: CatalogHomeShelf[] = [...filteredShelves];
           const itemsByProvider = new Map<
             CatalogProviderId,
-            { readonly policy: ProviderPolicy; readonly items: CanonicalMediaItem[] }
+            {
+              readonly policy: ProviderPolicy;
+              readonly items: CanonicalMediaItem[];
+              upstreamMaxAgeSeconds: number | null;
+            }
           >();
           let anyLiveSuccess = false;
 
@@ -1161,6 +1366,10 @@ export async function handleCatalogRequest(
             if (req === undefined || res === undefined) {
               continue;
             }
+            const policy = req.provider.getPolicy();
+            if (policy.noStore || !canCacheSurface(policy)) {
+              liveForcedNoStore = true;
+            }
             if (res.status !== 'fulfilled' || !res.value.ok) {
               partial = true;
               if (!failedShelfIds.includes(req.shelfId)) {
@@ -1168,8 +1377,11 @@ export async function handleCatalogRequest(
               }
               continue;
             }
-            const policy = req.provider.getPolicy();
-            if (policy.noStore || !canCacheSurface(policy)) {
+            const upstreamMaxAge =
+              res.value.retention?.noStore === true
+                ? 0
+                : res.value.retention?.cacheMaxAgeSeconds ?? res.value.data.cacheMaxAgeSeconds;
+            if (upstreamMaxAge === 0) {
               liveForcedNoStore = true;
             }
             const liveItems = filterEligibleItems(res.value.data.items, deps.policies, nowMs).slice(
@@ -1183,10 +1395,17 @@ export async function handleCatalogRequest(
             const existingBucket = itemsByProvider.get(req.provider.providerId);
             if (existingBucket !== undefined) {
               existingBucket.items.push(...liveItems);
+              if (upstreamMaxAge !== null) {
+                existingBucket.upstreamMaxAgeSeconds =
+                  existingBucket.upstreamMaxAgeSeconds === null
+                    ? upstreamMaxAge
+                    : Math.min(existingBucket.upstreamMaxAgeSeconds, upstreamMaxAge);
+              }
             } else {
               itemsByProvider.set(req.provider.providerId, {
                 policy,
                 items: [...liveItems],
+                upstreamMaxAgeSeconds: upstreamMaxAge,
               });
             }
 
@@ -1228,6 +1447,7 @@ export async function handleCatalogRequest(
                 deps.indexRepository,
                 bucket.policy,
                 deduplicateItems(bucket.items),
+                bucket.upstreamMaxAgeSeconds,
               );
             }
           }
@@ -1321,6 +1541,7 @@ export async function handleCatalogRequest(
     let offset = 0;
     let cursorSnapshotVersion: string | undefined;
     let cursorPolicyVersion: number | undefined;
+    let cursorLivePage: number | undefined;
     if (extraParsed.data.cursor !== undefined) {
       const decodedCursor = decodeOpaqueCursor(extraParsed.data.cursor, {
         filterHash,
@@ -1335,6 +1556,7 @@ export async function handleCatalogRequest(
       offset = decodedCursor.offset;
       cursorSnapshotVersion = decodedCursor.snapshotVersion;
       cursorPolicyVersion = decodedCursor.policyVersion;
+      cursorLivePage = decodedCursor.livePage;
     }
 
     const cacheKey = buildCatalogCacheKey({
@@ -1349,6 +1571,7 @@ export async function handleCatalogRequest(
         sort: extraParsed.data.sort,
         limit: common.data.limit,
         offset,
+        livePage: cursorLivePage,
         titlePreference: common.data.titlePreference === 'original' ? 'original' : undefined,
       },
       safeMode: common.data.safeMode,
@@ -1376,6 +1599,8 @@ export async function handleCatalogRequest(
     }
 
     return runWithSingleFlight(deps.singleFlight, cacheKey, async () => {
+      const isLiveCursor = cursorLivePage !== undefined;
+      const livePage = cursorLivePage ?? 1;
       const discoverIndexParams = {
         kind: common.data.kind,
         genre: extraParsed.data.genre,
@@ -1387,9 +1612,16 @@ export async function handleCatalogRequest(
         offset,
         limit: common.data.limit,
       };
-      let result = await deps.indexRepository.discover(discoverIndexParams);
+      let result: CatalogIndexQueryResult = isLiveCursor
+        ? {
+            items: [],
+            totalCount: 0,
+            snapshotVersion: cursorSnapshotVersion ?? 'v0',
+          }
+        : await deps.indexRepository.discover(discoverIndexParams);
 
       if (
+        !isLiveCursor &&
         cursorSnapshotVersion !== undefined &&
         cursorSnapshotVersion !== result.snapshotVersion
       ) {
@@ -1397,19 +1629,40 @@ export async function handleCatalogRequest(
       }
 
       let eligible = filterEligibleItems(result.items, deps.policies, nowMs);
-      let freshnessSource: CatalogFreshness['source'] = 'index';
+      let freshnessSource: CatalogFreshness['source'] = isLiveCursor ? 'live' : 'index';
       let partial = result.partial === true;
       const failedProviders: CatalogProviderId[] = [];
       let totalEstimate = result.totalCount;
       let liveForcedNoStore = false;
+      let maxLiveTotalPages = 0;
 
-      const liveProvider =
-        offset === 0 && eligible.length < common.data.limit
-          ? selectSingleLiveProvider(deps.liveProviders, common.data.kind)
-          : null;
+      const discoverTargets: { readonly provider: ProviderPort; readonly kind: CatalogMediaKind }[] = [];
+      if (offset === 0 || isLiveCursor) {
+        if (common.data.kind !== undefined) {
+          if (isLiveCursor || eligible.length < common.data.limit) {
+            const provider = selectSingleLiveProvider(deps.liveProviders, common.data.kind);
+            if (provider !== null) {
+              discoverTargets.push({ provider, kind: common.data.kind });
+            }
+          }
+        } else {
+          const representedKinds = new Set<CatalogMediaKind>(
+            eligible.map((item) => item.kind),
+          );
+          const needsAllKinds = isLiveCursor || eligible.length < common.data.limit;
+          for (const targetKind of ALL_PRIMARY_KINDS) {
+            if (!needsAllKinds && representedKinds.has(targetKind)) {
+              continue;
+            }
+            const provider = selectSingleLiveProvider(deps.liveProviders, targetKind);
+            if (provider !== null) {
+              discoverTargets.push({ provider, kind: targetKind });
+            }
+          }
+        }
+      }
 
-      if (liveProvider !== null) {
-        const livePolicy = liveProvider.getPolicy();
+      if (discoverTargets.length > 0) {
         const timeoutMs = deps.liveFallbackTimeoutMs ?? DEFAULT_LIVE_FALLBACK_TIMEOUT_MS;
         const abortController = new AbortController();
         const timer = setTimeout(() => {
@@ -1417,64 +1670,110 @@ export async function handleCatalogRequest(
         }, timeoutMs);
 
         try {
-          const targetKinds: readonly CatalogMediaKind[] =
-            common.data.kind !== undefined
-              ? [common.data.kind]
-              : livePolicy.allowedKinds.filter(
-                  (allowedKind) => allowedKind === 'movie' || allowedKind === 'series',
-                );
+          const settled = await Promise.allSettled(
+            discoverTargets.map((target) =>
+              target.provider.getDiscoverPage({
+                kind: target.kind,
+                sort: extraParsed.data.sort,
+                locale: common.data.locale,
+                region: common.data.region,
+                page: livePage,
+                genre: extraParsed.data.genre,
+                year: extraParsed.data.year,
+                safeMode: common.data.safeMode,
+                signal: abortController.signal,
+              }),
+            ),
+          );
 
-          if (targetKinds.length > 0) {
-            const settled = await Promise.allSettled(
-              targetKinds.map((targetKind) =>
-                liveProvider.getDiscoverPage({
-                  kind: targetKind,
-                  sort: extraParsed.data.sort,
-                  locale: common.data.locale,
-                  region: common.data.region,
-                  page: 1,
-                  genre: extraParsed.data.genre,
-                  year: extraParsed.data.year,
-                  safeMode: common.data.safeMode,
-                  signal: abortController.signal,
-                }),
-              ),
-            );
-
-            const collectedBuckets: CanonicalMediaItem[][] = [];
-            let anySucceeded = false;
-            let anyFailed = false;
-
-            for (const outcome of settled) {
-              if (outcome.status === 'fulfilled' && outcome.value.ok) {
-                anySucceeded = true;
-                collectedBuckets.push(
-                  filterEligibleItems(outcome.value.data.items, deps.policies, nowMs),
-                );
-              } else {
-                anyFailed = true;
-              }
+          const collectedBuckets: CanonicalMediaItem[][] = [];
+          const itemsByProvider = new Map<
+            CatalogProviderId,
+            {
+              readonly policy: ProviderPolicy;
+              readonly items: CanonicalMediaItem[];
+              upstreamMaxAgeSeconds: number | null;
             }
+          >();
+          let anySucceeded = false;
 
-            if (anyFailed) {
+          for (let index = 0; index < discoverTargets.length; index += 1) {
+            const target = discoverTargets[index];
+            const outcome = settled[index];
+            if (target === undefined || outcome === undefined) {
+              continue;
+            }
+            const livePolicy = target.provider.getPolicy();
+            if (livePolicy.noStore || !canCacheSurface(livePolicy)) {
+              liveForcedNoStore = true;
+            }
+            if (outcome.status !== 'fulfilled' || !outcome.value.ok) {
               partial = true;
-              failedProviders.push(liveProvider.providerId);
-            }
-
-            if (anySucceeded) {
-              const mergedLive =
-                collectedBuckets.length === 1
-                  ? (collectedBuckets[0] ?? [])
-                  : interleaveMediaItems(collectedBuckets[0] ?? [], collectedBuckets[1] ?? []);
-              freshnessSource = 'live';
-              if (livePolicy.noStore || !canCacheSurface(livePolicy)) {
-                liveForcedNoStore = true;
+              if (!failedProviders.includes(target.provider.providerId)) {
+                failedProviders.push(target.provider.providerId);
               }
-              await persistLiveItemsSafely(deps.indexRepository, livePolicy, mergedLive);
+              continue;
+            }
+            anySucceeded = true;
+            maxLiveTotalPages = Math.max(maxLiveTotalPages, outcome.value.data.totalPages);
+            const upstreamMaxAge =
+              outcome.value.retention?.noStore === true
+                ? 0
+                : outcome.value.retention?.cacheMaxAgeSeconds ??
+                  outcome.value.data.cacheMaxAgeSeconds;
+            if (upstreamMaxAge === 0) {
+              liveForcedNoStore = true;
+            }
+            const bucketItems = filterEligibleItems(
+              outcome.value.data.items,
+              deps.policies,
+              nowMs,
+            );
+            collectedBuckets.push(bucketItems);
+            const existingBucket = itemsByProvider.get(target.provider.providerId);
+            if (existingBucket !== undefined) {
+              existingBucket.items.push(...bucketItems);
+              if (upstreamMaxAge !== null) {
+                existingBucket.upstreamMaxAgeSeconds =
+                  existingBucket.upstreamMaxAgeSeconds === null
+                    ? upstreamMaxAge
+                    : Math.min(existingBucket.upstreamMaxAgeSeconds, upstreamMaxAge);
+              }
+            } else {
+              itemsByProvider.set(target.provider.providerId, {
+                policy: livePolicy,
+                items: [...bucketItems],
+                upstreamMaxAgeSeconds: upstreamMaxAge,
+              });
+            }
+          }
+
+          if (anySucceeded) {
+            const mergedLive =
+              collectedBuckets.length === 1
+                ? (collectedBuckets[0] ?? [])
+                : interleaveMediaBuckets(collectedBuckets);
+            freshnessSource = 'live';
+            if (isLiveCursor) {
+              eligible = deduplicateItems(mergedLive).slice(0, common.data.limit);
+              totalEstimate = eligible.length;
+            } else {
+              for (const bucket of itemsByProvider.values()) {
+                await persistLiveItemsSafely(
+                  deps.indexRepository,
+                  bucket.policy,
+                  deduplicateItems(bucket.items),
+                  bucket.upstreamMaxAgeSeconds,
+                );
+              }
               const refreshed = await deps.indexRepository.discover(discoverIndexParams);
               result = refreshed;
               const refreshedEligible = filterEligibleItems(refreshed.items, deps.policies, nowMs);
-              eligible = deduplicateItems([...refreshedEligible, ...mergedLive]).slice(
+              const combinedLiveDiscover =
+                common.data.kind === undefined && refreshedEligible.length > 0
+                  ? interleaveMediaBuckets([refreshedEligible, ...collectedBuckets])
+                  : [...refreshedEligible, ...mergedLive];
+              eligible = deduplicateItems(combinedLiveDiscover).slice(
                 0,
                 common.data.limit,
               );
@@ -1483,18 +1782,35 @@ export async function handleCatalogRequest(
           }
         } catch {
           partial = true;
-          failedProviders.push(liveProvider.providerId);
+          for (const target of discoverTargets) {
+            if (!failedProviders.includes(target.provider.providerId)) {
+              failedProviders.push(target.provider.providerId);
+            }
+          }
         } finally {
           clearTimeout(timer);
         }
       }
 
       const nextOffset = offset + result.items.length;
-      const nextCursor =
-        nextOffset < result.totalCount
+      const hasMoreIndex = !isLiveCursor && nextOffset < result.totalCount;
+      const hasMoreLive = maxLiveTotalPages > livePage;
+      const nextCursor = hasMoreIndex
+        ? encodeOpaqueCursor({
+            v: 1,
+            offset: nextOffset,
+            filterHash,
+            locale: common.data.locale.toLowerCase(),
+            region: common.data.region.toUpperCase(),
+            source: 'index',
+            sort: extraParsed.data.sort,
+            snapshotVersion: result.snapshotVersion,
+            policyVersion,
+          })
+        : hasMoreLive
           ? encodeOpaqueCursor({
               v: 1,
-              offset: nextOffset,
+              offset: 0,
               filterHash,
               locale: common.data.locale.toLowerCase(),
               region: common.data.region.toUpperCase(),
@@ -1502,6 +1818,7 @@ export async function handleCatalogRequest(
               sort: extraParsed.data.sort,
               snapshotVersion: result.snapshotVersion,
               policyVersion,
+              livePage: livePage + 1,
             })
           : null;
 
@@ -1584,6 +1901,7 @@ export async function handleCatalogRequest(
     let offset = 0;
     let cursorSnapshotVersion: string | undefined;
     let cursorPolicyVersion: number | undefined;
+    let cursorLivePage: number | undefined;
     if (extraParsed.data.cursor !== undefined) {
       const decodedCursor = decodeOpaqueCursor(extraParsed.data.cursor, {
         filterHash,
@@ -1598,6 +1916,7 @@ export async function handleCatalogRequest(
       offset = decodedCursor.offset;
       cursorSnapshotVersion = decodedCursor.snapshotVersion;
       cursorPolicyVersion = decodedCursor.policyVersion;
+      cursorLivePage = decodedCursor.livePage;
     }
 
     if (
@@ -1617,6 +1936,7 @@ export async function handleCatalogRequest(
         kind: common.data.kind,
         limit: common.data.limit,
         offset,
+        livePage: cursorLivePage,
         titlePreference: common.data.titlePreference === 'original' ? 'original' : undefined,
       },
       safeMode: common.data.safeMode,
@@ -1637,17 +1957,26 @@ export async function handleCatalogRequest(
     }
 
     return runWithSingleFlight(deps.singleFlight, cacheKey, async () => {
-      const localResult = await deps.indexRepository.search({
-        query: extraParsed.data.q,
-        kind: common.data.kind,
-        locale: common.data.locale,
-        region: common.data.region,
-        safeMode: common.data.safeMode,
-        offset,
-        limit: common.data.limit,
-      });
+      const isLiveCursor = cursorLivePage !== undefined;
+      const livePage = cursorLivePage ?? 1;
+      const localResult: CatalogIndexQueryResult = isLiveCursor
+        ? {
+            items: [],
+            totalCount: 0,
+            snapshotVersion: cursorSnapshotVersion ?? 'v0',
+          }
+        : await deps.indexRepository.search({
+            query: extraParsed.data.q,
+            kind: common.data.kind,
+            locale: common.data.locale,
+            region: common.data.region,
+            safeMode: common.data.safeMode,
+            offset,
+            limit: common.data.limit,
+          });
 
       if (
+        !isLiveCursor &&
         cursorSnapshotVersion !== undefined &&
         cursorSnapshotVersion !== localResult.snapshotVersion
       ) {
@@ -1655,20 +1984,39 @@ export async function handleCatalogRequest(
       }
 
       let combinedItems = filterEligibleItems(localResult.items, deps.policies, nowMs);
-      let freshnessSource: CatalogFreshness['source'] = 'index';
+      let freshnessSource: CatalogFreshness['source'] = isLiveCursor ? 'live' : 'index';
       let partial = localResult.partial === true;
       const failedProviders: CatalogProviderId[] = [];
       let liveForcedNoStore = false;
       let liveTtlCapSeconds = SEARCH_DEFAULT_TTL_SECONDS;
+      let maxLiveTotalPages = 0;
 
       const fallbackThreshold = deps.fallbackMinResults ?? DEFAULT_FALLBACK_MIN_RESULTS;
-      const liveProvider =
-        offset === 0 && combinedItems.length < fallbackThreshold
-          ? selectSingleLiveProvider(deps.liveProviders, common.data.kind)
-          : null;
+      let selectedProviders: ProviderPort[] = [];
+      if (offset === 0 || isLiveCursor) {
+        if (common.data.kind !== undefined) {
+          if (isLiveCursor || combinedItems.length < fallbackThreshold) {
+            selectedProviders = selectLiveProvidersForSearch(
+              deps.liveProviders,
+              common.data.kind,
+              new Set(),
+            );
+          }
+        } else {
+          const representedKinds = new Set<CatalogMediaKind>(
+            combinedItems.map((item) => item.kind),
+          );
+          selectedProviders = selectLiveProvidersForSearch(
+            deps.liveProviders,
+            undefined,
+            isLiveCursor || combinedItems.length < fallbackThreshold
+              ? new Set()
+              : representedKinds,
+          );
+        }
+      }
 
-      if (liveProvider !== null) {
-        const livePolicy = liveProvider.getPolicy();
+      if (selectedProviders.length > 0) {
         const timeoutMs = deps.liveFallbackTimeoutMs ?? DEFAULT_LIVE_FALLBACK_TIMEOUT_MS;
         const abortController = new AbortController();
         const timer = setTimeout(() => {
@@ -1676,53 +2024,111 @@ export async function handleCatalogRequest(
         }, timeoutMs);
 
         try {
-          const liveResult = await liveProvider.search({
-            query: extraParsed.data.q,
-            kind: common.data.kind ?? null,
-            locale: common.data.locale,
-            region: common.data.region,
-            page: 1,
-            safeMode: common.data.safeMode,
-            signal: abortController.signal,
-          });
+          const settled = await Promise.allSettled(
+            selectedProviders.map((provider) =>
+              provider.search({
+                query: extraParsed.data.q,
+                kind: common.data.kind ?? null,
+                locale: common.data.locale,
+                region: common.data.region,
+                page: livePage,
+                safeMode: common.data.safeMode,
+                signal: abortController.signal,
+              }),
+            ),
+          );
 
-          if (liveResult.ok) {
-            const eligibleLiveItems = filterEligibleItems(
-              liveResult.data.items,
-              deps.policies,
-              nowMs,
-            );
-            combinedItems = deduplicateItems([...combinedItems, ...eligibleLiveItems]).slice(
+          const liveBuckets: CanonicalMediaItem[][] = [];
+          const retentionEntries: {
+            readonly policy: ProviderPolicy;
+            readonly upstreamMaxAge: number | null;
+          }[] = [];
+          let anySucceeded = false;
+
+          for (let index = 0; index < selectedProviders.length; index += 1) {
+            const liveProvider = selectedProviders[index];
+            const outcome = settled[index];
+            if (liveProvider === undefined || outcome === undefined) {
+              continue;
+            }
+            const livePolicy = liveProvider.getPolicy();
+            if (livePolicy.noStore || !canCacheSurface(livePolicy)) {
+              liveForcedNoStore = true;
+              liveTtlCapSeconds = 0;
+            }
+            if (outcome.status === 'fulfilled' && outcome.value.ok) {
+              anySucceeded = true;
+              maxLiveTotalPages = Math.max(maxLiveTotalPages, outcome.value.data.totalPages);
+              const eligibleLiveItems = filterEligibleItems(
+                outcome.value.data.items,
+                deps.policies,
+                nowMs,
+              );
+              liveBuckets.push(eligibleLiveItems);
+              const upstreamMaxAge =
+                outcome.value.retention?.noStore === true
+                  ? 0
+                  : outcome.value.retention?.cacheMaxAgeSeconds ??
+                    outcome.value.data.cacheMaxAgeSeconds;
+              if (upstreamMaxAge === 0) {
+                liveForcedNoStore = true;
+                liveTtlCapSeconds = 0;
+              } else {
+                retentionEntries.push({ policy: livePolicy, upstreamMaxAge });
+              }
+              await persistLiveItemsSafely(
+                deps.indexRepository,
+                livePolicy,
+                eligibleLiveItems,
+                upstreamMaxAge,
+              );
+            } else {
+              partial = true;
+              if (!failedProviders.includes(liveProvider.providerId)) {
+                failedProviders.push(liveProvider.providerId);
+              }
+            }
+          }
+
+          if (anySucceeded) {
+            const mergedAll =
+              common.data.kind === undefined && combinedItems.length > 0
+                ? interleaveMediaBuckets([combinedItems, ...liveBuckets])
+                : [
+                    ...combinedItems,
+                    ...(liveBuckets.length === 1
+                      ? (liveBuckets[0] ?? [])
+                      : interleaveMediaBuckets(liveBuckets)),
+                  ];
+            combinedItems = deduplicateItems(mergedAll).slice(
               0,
               common.data.limit,
             );
             freshnessSource = 'live';
-            if (livePolicy.noStore || !canCacheSurface(livePolicy)) {
-              liveForcedNoStore = true;
-              liveTtlCapSeconds = 0;
-            } else {
-              const liveTtl = computeEffectiveTtlSeconds(
-                livePolicy,
-                combinedItems.length === 0 ? 'empty' : 'shelf',
-                liveResult.data.cacheMaxAgeSeconds,
-              );
-              liveTtlCapSeconds = Math.min(liveTtlCapSeconds, liveTtl);
-              if (liveTtlCapSeconds <= 0) {
-                liveForcedNoStore = true;
+            if (!liveForcedNoStore) {
+              const liveSurface: CatalogCacheSurface =
+                combinedItems.length === 0 ? 'empty' : 'shelf';
+              for (const entry of retentionEntries) {
+                const liveTtl = computeEffectiveTtlSeconds(
+                  entry.policy,
+                  liveSurface,
+                  entry.upstreamMaxAge,
+                );
+                liveTtlCapSeconds = Math.min(liveTtlCapSeconds, liveTtl);
+                if (liveTtlCapSeconds <= 0) {
+                  liveForcedNoStore = true;
+                  break;
+                }
               }
             }
-            await persistLiveItemsSafely(
-              deps.indexRepository,
-              livePolicy,
-              eligibleLiveItems,
-            );
-          } else {
-            partial = true;
-            failedProviders.push(liveProvider.providerId);
           }
         } catch {
           partial = true;
-          failedProviders.push(liveProvider.providerId);
+          for (const provider of selectedProviders) {
+            if (!failedProviders.includes(provider.providerId)) {
+              failedProviders.push(provider.providerId);
+            }
+          }
         } finally {
           clearTimeout(timer);
         }
@@ -1730,11 +2136,24 @@ export async function handleCatalogRequest(
 
       const deduped = deduplicateItems(combinedItems);
       const nextOffset = offset + localResult.items.length;
-      const nextCursor =
-        nextOffset < localResult.totalCount
+      const hasMoreIndex = !isLiveCursor && nextOffset < localResult.totalCount;
+      const hasMoreLive = maxLiveTotalPages > livePage;
+      const nextCursor = hasMoreIndex
+        ? encodeOpaqueCursor({
+            v: 1,
+            offset: nextOffset,
+            filterHash,
+            locale: common.data.locale.toLowerCase(),
+            region: common.data.region.toUpperCase(),
+            source: 'search',
+            sort: 'relevance',
+            snapshotVersion: localResult.snapshotVersion,
+            policyVersion,
+          })
+        : hasMoreLive
           ? encodeOpaqueCursor({
               v: 1,
-              offset: nextOffset,
+              offset: 0,
               filterHash,
               locale: common.data.locale.toLowerCase(),
               region: common.data.region.toUpperCase(),
@@ -1742,6 +2161,7 @@ export async function handleCatalogRequest(
               sort: 'relevance',
               snapshotVersion: localResult.snapshotVersion,
               policyVersion,
+              livePage: livePage + 1,
             })
           : null;
 
@@ -1786,6 +2206,18 @@ export async function handleCatalogRequest(
     });
   }
 
+  const personMatch = /^\/v1\/people\/([^/]+)\/([^/]+)$/.exec(path);
+  if (personMatch?.[1] !== undefined && personMatch[2] !== undefined) {
+    const common = parseCommonQueryParams(queryRecord, { allowKind: false, allowLimit: false });
+    if (!common.ok) return common.response;
+    return handlePersonDetails({
+      provider: personMatch[1], personId: personMatch[2], page: queryRecord.page,
+      locale: common.data.locale, region: common.data.region, safeMode: common.data.safeMode,
+      signal: request.signal, providers: deps.liveProviders ?? [], policies: deps.policies,
+      timeoutMs: deps.liveFallbackTimeoutMs ?? DEFAULT_LIVE_FALLBACK_TIMEOUT_MS,
+    });
+  }
+
   const mediaMatch = /^\/v1\/media\/([^/]+)$/.exec(path);
   if (mediaMatch !== null && mediaMatch[1] !== undefined) {
     const mediaId = decodeURIComponent(mediaMatch[1]);
@@ -1822,6 +2254,11 @@ export async function handleCatalogRequest(
     }
 
     return runWithSingleFlight(deps.singleFlight, cacheKey, async () => {
+      if (deps.persistentCache !== undefined) {
+        const persisted = await deps.persistentCache.get(cacheKey, nowMs);
+        const response = serveCacheLookup(persisted, deps.policies, nowMs, { isDetail: true });
+        if (response !== null) return response;
+      }
       let detail = await deps.indexRepository.getMediaById({
         id: mediaId,
         locale: common.data.locale,
@@ -1830,6 +2267,8 @@ export async function handleCatalogRequest(
       });
       let freshnessSource: CatalogFreshness['source'] = 'index';
       let liveDetailError: CatalogError | null = null;
+      let liveDetailMaxAgeSeconds: number | null = null;
+      let liveDetailNoStore = false;
 
       if (detail === null) {
         const liveRef = parseLiveMediaRef(mediaId);
@@ -1852,10 +2291,13 @@ export async function handleCatalogRequest(
             if (liveDetailRes.ok) {
               detail = liveDetailRes.data;
               freshnessSource = 'live';
+              liveDetailMaxAgeSeconds = liveDetailRes.retention?.cacheMaxAgeSeconds ?? null;
+              liveDetailNoStore = liveDetailRes.retention?.noStore === true || liveDetailMaxAgeSeconds === 0;
               await persistLiveItemsSafely(
                 deps.indexRepository,
                 liveProvider.getPolicy(),
                 [detail],
+                liveDetailNoStore ? 0 : liveDetailMaxAgeSeconds,
               );
             } else {
               liveDetailError = liveDetailRes.error;
@@ -1871,7 +2313,10 @@ export async function handleCatalogRequest(
         !detail.isTombstoned &&
         !isExpiredIso(detail.expiresAt, nowMs) &&
         ((detail.kind === 'movie' && detail.runtimeMinutes === null) ||
-          (detail.kind === 'series' && detail.seasons.length === 0)) &&
+          (detail.kind === 'series' && detail.seasons.length === 0) ||
+          ((detail.kind === 'movie' || detail.kind === 'series' || detail.kind === 'anime') &&
+            (detail.trailers === undefined || detail.trailers.length === 0) &&
+            (detail.cast === undefined || detail.cast.length === 0))) &&
         /^\d+$/.test(detail.providerExternalId)
       ) {
         const liveProvider = findLiveProviderById(deps.liveProviders, detail.provider);
@@ -1892,6 +2337,9 @@ export async function handleCatalogRequest(
             if (liveDetailRes.ok) {
               detail = mergeLiveDetailWithIndex(detail, liveDetailRes.data);
               freshnessSource = 'live';
+              liveDetailMaxAgeSeconds = liveDetailRes.retention?.cacheMaxAgeSeconds ?? null;
+              liveDetailNoStore =
+                liveDetailRes.retention?.noStore === true || liveDetailMaxAgeSeconds === 0;
             }
           } catch {
             freshnessSource = 'index';
@@ -2005,32 +2453,46 @@ export async function handleCatalogRequest(
         'detail',
         DEFAULT_TTL_SECONDS.detail,
       );
+      const detailTtlSeconds = liveDetailMaxAgeSeconds === null
+        ? cacheDirective.ttlSeconds
+        : Math.min(cacheDirective.ttlSeconds, liveDetailMaxAgeSeconds);
+      const detailNoStore = cacheDirective.noStore || liveDetailNoStore || detailTtlSeconds <= 0;
 
       const payload: CatalogDetailPayload = {
         item: policyFilteredDetail,
         freshness: buildFreshness(
           freshnessSource,
           nowMs,
-          cacheDirective.ttlSeconds,
-          cacheDirective.noStore,
+          detailTtlSeconds,
+          detailNoStore,
         ),
         attributions: collectAttributions([policyFilteredDetail]),
-        noStore: cacheDirective.noStore,
+        noStore: detailNoStore,
       };
 
-      if (!cacheDirective.noStore && cacheDirective.ttlSeconds > 0 && deps.cache !== undefined) {
+      if (!detailNoStore && detailTtlSeconds > 0 && deps.cache !== undefined) {
         deps.cache.set(cacheKey, payload, {
           provider: policyFilteredDetail.provider,
           policyVersion: policyFilteredDetail.policyVersion,
-          ttlSeconds: cacheDirective.ttlSeconds,
+          ttlSeconds: detailTtlSeconds,
           noStore: false,
+        });
+      }
+
+      if (!detailNoStore && deps.persistentCache !== undefined) {
+        await deps.persistentCache.set(cacheKey, payload, {
+          provider: policyFilteredDetail.provider,
+          mediaId: policyFilteredDetail.id,
+          policyVersion: policyFilteredDetail.policyVersion,
+          fetchedAtMs: nowMs,
+          ttlSeconds: detailTtlSeconds,
         });
       }
 
       return jsonResponse(
         payload,
         200,
-        cacheDirective.noStore ? 'no-store' : `public, max-age=${cacheDirective.ttlSeconds}`,
+        detailNoStore ? 'no-store' : `public, max-age=${detailTtlSeconds}`,
       );
     });
   }
@@ -2040,4 +2502,26 @@ export async function handleCatalogRequest(
     404,
     'no-store',
   );
+}
+
+export async function handleCatalogRequest(request: Request, deps: CatalogApiDeps): Promise<Response> {
+  const response = await handleBaseCatalogRequest(request, deps);
+  if (response.status !== 200 ||
+    new URL(request.url).searchParams.get('episodeRatings') !== 'imdb' ||
+    !/\/v1\/media\/[^/]+$/.test(new URL(request.url).pathname)) return response;
+  const parsed = z.object({ item: canonicalMediaDetailSchema }).safeParse(await response.clone().json());
+  if (!parsed.success) return response;
+  const detail = parsed.data.item;
+  if (detail.provider !== 'tmdb' || detail.kind !== 'series' || detail.isTombstoned) return response;
+  const policy = resolveProviderPolicy(detail.provider, deps.policies);
+  if (policy === undefined || getFieldCapability(policy, 'ratings') === 'disabled' ||
+    getFieldCapability(policy, 'units') === 'disabled' || getFieldCapability(policy, 'external_ids') === 'disabled') return response;
+  const item = await (deps.omdbRatings ?? new OmdbEpisodeRatings({})).enrich(detail, request.signal);
+  const payload: CatalogDetailPayload = {
+    item,
+    freshness: buildFreshness('live', deps.nowProvider?.() ?? Date.now(), 0, true),
+    attributions: [...collectAttributions([detail]), item.episodeRatings?.attribution ?? ''],
+    noStore: true,
+  };
+  return jsonResponse(payload, 200, 'no-store');
 }

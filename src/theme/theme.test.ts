@@ -11,6 +11,8 @@ import {
   DARK_SURFACE_HEX,
   DEFAULT_THEME,
   LIGHT_SURFACE_HEX,
+  RATED_TIER_KEYS,
+  RATING_TIER_KEYS,
   resolveReduceMotion,
   resolveTheme,
   TIER_COLOR_KEYS,
@@ -169,6 +171,16 @@ describe('theme tokens and WCAG contrast', () => {
               WCAG_UI_COMPONENT_RATIO,
             );
           }
+          for (const key of RATING_TIER_KEYS) {
+            const swatch = theme.ratingTierColors[key];
+            expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
+            expect(contrastRatio(swatch.border, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+            expect(contrastRatio(swatch.dot, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+          }
         }
       }
     }
@@ -235,8 +247,31 @@ describe('theme tokens and WCAG contrast', () => {
               WCAG_UI_COMPONENT_RATIO,
             );
           }
+          for (const key of RATING_TIER_KEYS) {
+            const swatch = theme.ratingTierColors[key];
+            expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
+            expect(contrastRatio(swatch.border, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+            expect(contrastRatio(swatch.dot, colors.surface)).toBeGreaterThanOrEqual(
+              WCAG_UI_COMPONENT_RATIO,
+            );
+          }
         }
       }
     }
+  });
+
+  test('rating tier key constants expose 7 rated tiers plus unrated', () => {
+    expect(RATED_TIER_KEYS).toEqual([
+      'absoluteCinema',
+      'awesome',
+      'great',
+      'good',
+      'regular',
+      'bad',
+      'garbage',
+    ]);
+    expect(RATING_TIER_KEYS).toEqual([...RATED_TIER_KEYS, 'unrated']);
   });
 });

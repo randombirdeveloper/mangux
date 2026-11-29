@@ -145,7 +145,11 @@ export function applyTombstoneToMediaDetail(detail: CatalogMediaDetail): Catalog
       providerUnitId: null,
       title: null,
       overview: null,
+      sourceRating: null,
     })),
+    trailers: [],
+    cast: [],
+    episodeRatings: undefined,
   };
 }
 

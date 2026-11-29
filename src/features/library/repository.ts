@@ -1,4 +1,4 @@
-import type { TrackingEventRecord, UnitProgressRecord, UserMediaEntry } from '@/types';
+import type { TrackingEventRecord, TrackingStatus, UnitProgressRecord, UserMediaEntry } from '@/types';
 import type {
   AddEntryInput,
   AddEntryResult,
@@ -13,14 +13,19 @@ import type {
   CreateManualMediaResult,
   DeleteEntryInput,
   EntryConflictRecord,
+  EntryProgressSummary,
+  EntryTagRecord,
   IncrementProgressInput,
   IncrementProgressResult,
   LibraryListFilter,
+  LibraryStatusSummary,
   ManualMediaRecord,
+  MonthlyGoalTargets,
   MutationResult,
   OutboxItem,
   OutboxStatus,
   OutboxSummary,
+  ReleaseReminderRecord,
   ScopeExportData,
   ScopeSnapshot,
   SetChapterCounterInput,
@@ -42,6 +47,14 @@ import type {
 export interface LibraryRepository {
   initialize(): Promise<void>;
   listEntries(scopeId: string, filter?: LibraryListFilter): Promise<readonly UserMediaEntry[]>;
+  getLibrarySummary?: (
+    scopeId: string,
+    filter?: LibraryListFilter,
+  ) => Promise<LibraryStatusSummary>;
+  listEntryProgressSummaries?: (
+    scopeId: string,
+    entries: readonly Pick<UserMediaEntry, 'mediaId' | 'activeRunId'>[],
+  ) => Promise<Record<string, EntryProgressSummary>>;
   listOfflineSearchCandidates?: (
     scopeId: string,
     mediaKind: UserMediaEntry['mediaKind'] | undefined,
@@ -119,6 +132,39 @@ export interface LibraryRepository {
   getScopeSnapshot(scopeId: string): Promise<ScopeSnapshot>;
   exportScopeData(scopeId: string): Promise<ScopeExportData>;
   purgeScopeData(scopeId: string): Promise<void>;
+  listEntryTags?: (scopeId: string, mediaId?: string) => Promise<readonly EntryTagRecord[]>;
+  listEntryTagsForMediaIds?: (
+    scopeId: string,
+    mediaIds: readonly string[],
+  ) => Promise<Record<string, readonly EntryTagRecord[]>>;
+  listScopeTags?: (scopeId: string) => Promise<readonly string[]>;
+  setEntryTags?: (
+    scopeId: string,
+    mediaId: string,
+    tags: readonly string[],
+  ) => Promise<readonly EntryTagRecord[]>;
+  batchSetEntryTags?: (
+    scopeId: string,
+    mediaIds: readonly string[],
+    addTags: readonly string[],
+    removeTags?: readonly string[],
+  ) => Promise<void>;
+  batchUpdateStatus?: (
+    scopeId: string,
+    mediaIds: readonly string[],
+    status: TrackingStatus,
+  ) => Promise<void>;
+  getMonthlyGoals?: (scopeId: string) => Promise<MonthlyGoalTargets | null>;
+  setMonthlyGoals?: (
+    scopeId: string,
+    goals: {
+      readonly moviesTarget: number | null;
+      readonly episodesTarget: number | null;
+      readonly chaptersTarget: number | null;
+    },
+  ) => Promise<MonthlyGoalTargets>;
+  listReleaseReminders?: (scopeId: string) => Promise<readonly ReleaseReminderRecord[]>;
+  setReleaseReminder?: (scopeId: string, mediaId: string, enabled: boolean) => Promise<void>;
 }
 
 export interface OfflineSearchCandidate {

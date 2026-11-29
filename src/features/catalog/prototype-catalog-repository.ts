@@ -38,6 +38,8 @@ import {
   type HomeShelvesResponse,
   type MediaDetailResponse,
   type MediaDetailsRequest,
+  type PersonDetailResponse,
+  type PersonDetailsRequest,
   type SearchRequest,
 } from './repository';
 
@@ -65,6 +67,7 @@ const SHELF_TITLE_KEYS: Readonly<Record<PrimaryMediaKind, string>> = {
   anime: 'catalog.shelves.anime',
   manga: 'catalog.shelves.manga',
   manhwa: 'catalog.shelves.manhwa',
+  manhua: 'catalog.shelves.manhua',
 };
 
 function createAbortedError(): CatalogRepositoryError {
@@ -669,6 +672,30 @@ export class PrototypeCatalogRepository implements CatalogRepository {
       failedProviders,
       freshness: this.createFreshness(),
     };
+  }
+
+  async getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse> {
+    await this.runPreconditions(request.signal);
+    const matches = this.resolveDetailDataset().flatMap((detail) => {
+      const member = detail.cast?.find((entry) => entry.personId === request.personId);
+      return detail.provider === request.provider && member !== undefined && !shouldStripProviderFields(detail, { now: this.getNow(), disabledProviders: this.faultConfig.disabledProviders })
+        ? [{ detail, member }] : [];
+    });
+    const first = matches[0];
+    if (request.provider !== 'prototype' || first === undefined) {
+      throw new CatalogRepositoryError(createAppError({ kind: 'notFound', messageKey: 'errors.mediaNotFound', retryable: false }));
+    }
+    return { person: {
+      id: request.personId, provider: 'prototype', name: first.member.personName,
+      biography: null, birthday: null, deathday: null, birthplace: null, department: null, alsoKnownAs: [],
+      profileUrl: first.member.profileUrl,
+      credits: matches.map(({ detail, member }) => ({
+        media: stripDetailToSummary(detail),
+        characters: member.characterName !== null ? [member.characterName] : [],
+        episodeCount: member.episodeCount,
+      })),
+      nextPage: null, partial: false, attribution: first.detail.attribution,
+    } };
   }
 
   async getMediaDetails(request: MediaDetailsRequest): Promise<MediaDetailResponse> {

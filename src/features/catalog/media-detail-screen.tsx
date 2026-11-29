@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,12 +34,17 @@ import type {
   UnitProgressRecord,
 } from '@/types';
 import { resolveAppErrorTranslation, useCatalogRepository } from './catalog-context';
+import { DetailCastSection } from './detail/detail-cast-section';
 import { DetailHero } from './detail/detail-hero';
 import { DetailMetadataSection } from './detail/detail-metadata-section';
+import { resolvePreferredTrailerLanguage } from './detail/detail-presentation';
 import { DetailProgressCard } from './detail/detail-progress-card';
+import { DetailRatingGrid } from './detail/detail-rating-grid';
 import { DetailUnitsSection } from './detail/detail-units-section';
+import { TrailerPlayerSheet } from './detail/trailer-player-sheet';
+import { sortTrailers } from './detail/trailer-utils';
 import { resolveMediaOverview, resolveMediaTitle } from './normalizer';
-import type { CatalogRepository } from './repository';
+import type { CatalogRepository, PersonDetailsRequest } from './repository';
 import { useMediaDetails } from './use-media-details';
 
 export interface MediaDetailScreenProps {
@@ -47,6 +52,7 @@ export interface MediaDetailScreenProps {
   readonly scopeId: string;
   readonly onBack: () => void;
   readonly onOpenAddToTierList?: (mediaId: string, title: string) => void;
+  readonly onOpenPerson?: (provider: PersonDetailsRequest['provider'], personId: string) => void;
   readonly repository?: CatalogRepository | undefined;
 }
 
@@ -80,6 +86,7 @@ export function MediaDetailScreen({
   scopeId,
   onBack,
   onOpenAddToTierList,
+  onOpenPerson,
   repository: repositoryProp,
 }: MediaDetailScreenProps): ReactElement {
   const { t } = useTranslation([
@@ -137,10 +144,36 @@ export function MediaDetailScreen({
   } | null>(null);
   const [completionPromptVisible, setCompletionPromptVisible] = useState(false);
   const [deleteDialogVisible, setDeleteDialogVisible] = useState(false);
+  const [trailerSheetVisible, setTrailerSheetVisible] = useState(false);
+  const [episodeRatingsOpen, setEpisodeRatingsOpen] = useState(false);
 
   useEffect(() => {
     setPosterFailed(false);
+    setTrailerSheetVisible(false);
+    setEpisodeRatingsOpen(false);
   }, [mediaId]);
+
+  const isSeriesWithSeasons =
+    item !== null && item.kind === 'series' && item.seasons.length > 0;
+  const canEnrichImdbRatings = isSeriesWithSeasons && item.provider === 'tmdb';
+
+  const imdbDetailsQuery = useMediaDetails({
+    repository,
+    mediaId,
+    contentLanguage,
+    region: discoveryRegion,
+    episodeRatings: 'imdb',
+    enabled: episodeRatingsOpen && canEnrichImdbRatings,
+  });
+
+  const preferredTrailerLanguage = resolvePreferredTrailerLanguage(
+    contentLanguage,
+    uiLanguage,
+  );
+  const sortedTrailers = useMemo(
+    () => sortTrailers(item?.trailers ?? [], preferredTrailerLanguage),
+    [item?.trailers, preferredTrailerLanguage],
+  );
 
   useEffect(() => {
     if (!isGuest || entry === null) {
@@ -759,6 +792,7 @@ export function MediaDetailScreen({
     item?.attribution ?? null,
     item?.originCountry ?? null,
   ].filter((part): part is string => part !== null && part.length > 0);
+  const personProvider = item?.provider;
 
   return (
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
@@ -824,6 +858,8 @@ export function MediaDetailScreen({
               onPosterError={() => setPosterFailed(true)}
               uiLanguage={uiLanguage}
               noStore={isNoStore}
+              hasTrailer={sortedTrailers.length > 0}
+              onWatchTrailer={() => setTrailerSheetVisible(true)}
             />
 
             <View style={{ paddingHorizontal: spacing.lg, paddingTop: 14, gap: spacing.lg }}>
@@ -894,6 +930,19 @@ export function MediaDetailScreen({
                 uiLanguage={uiLanguage}
               />
 
+              <DetailCastSection
+                cast={item?.cast ?? []}
+                mediaKind={displayKind}
+                noStore={isNoStore}
+                uiLanguage={uiLanguage}
+                onOpenPerson={
+                  onOpenPerson !== undefined &&
+                  (personProvider === 'tmdb' || personProvider === 'kitsu' || personProvider === 'prototype')
+                    ? (personId) => onOpenPerson(personProvider, personId)
+                    : undefined
+                }
+              />
+
               <DetailProgressCard
                 entry={entry}
                 hasChapterUnits={chapterUnits.length > 0}
@@ -933,6 +982,55 @@ export function MediaDetailScreen({
                 onSaveNote={() => void handleSaveNote()}
                 onRequestDelete={() => setDeleteDialogVisible(true)}
                 onOpenEditor={() => setEditorVisible(true)}
+              />
+
+              <DetailRatingGrid
+                seasons={
+                  canEnrichImdbRatings && imdbDetailsQuery.item !== null
+                    ? imdbDetailsQuery.item.seasons
+                    : (item?.seasons ?? [])
+                }
+                episodeUnits={
+                  canEnrichImdbRatings && imdbDetailsQuery.item !== null
+                    ? imdbDetailsQuery.item.units.filter((unit) => unit.unitType === 'episode')
+                    : episodeUnits
+                }
+                showSpoilers={showSpoilers}
+                activeRunCompletedIds={activeRunCompletedIds}
+                uiLanguage={uiLanguage}
+                episodeRatings={
+                  canEnrichImdbRatings && imdbDetailsQuery.item !== null
+                    ? imdbDetailsQuery.item.episodeRatings
+                    : item?.episodeRatings
+                }
+                collapsible={isSeriesWithSeasons}
+                isOpen={isSeriesWithSeasons ? episodeRatingsOpen : true}
+                onToggleOpen={
+                  isSeriesWithSeasons
+                    ? () => setEpisodeRatingsOpen((prev) => !prev)
+                    : undefined
+                }
+                isLoading={
+                  canEnrichImdbRatings &&
+                  episodeRatingsOpen &&
+                  (imdbDetailsQuery.isLoading ||
+                    (imdbDetailsQuery.isFetching && imdbDetailsQuery.item === null))
+                }
+                isError={
+                  canEnrichImdbRatings &&
+                  episodeRatingsOpen &&
+                  imdbDetailsQuery.isError &&
+                  imdbDetailsQuery.item === null
+                }
+                onRetry={
+                  canEnrichImdbRatings
+                    ? () => {
+                        void imdbDetailsQuery.refetch();
+                      }
+                    : () => {
+                        void refetch();
+                      }
+                }
               />
 
               <DetailUnitsSection
@@ -1018,6 +1116,14 @@ export function MediaDetailScreen({
         entry={entry}
         catalogDetail={item}
         onClose={() => setEditorVisible(false)}
+      />
+
+      <TrailerPlayerSheet
+        visible={trailerSheetVisible}
+        trailers={sortedTrailers}
+        mediaTitle={displayTitle}
+        preferredLanguage={preferredTrailerLanguage}
+        onClose={() => setTrailerSheetVisible(false)}
       />
 
       <Dialog

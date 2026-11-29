@@ -26,6 +26,8 @@ export {
   getTextScaleMultiplier,
   isPressableHovered,
   LIGHT_SURFACE_HEX,
+  RATED_TIER_KEYS,
+  RATING_TIER_KEYS,
   resolveReduceMotion,
   resolveTheme,
   resolveThemeMode,
@@ -35,6 +37,9 @@ export {
 } from './tokens';
 export type {
   LargeTextScale,
+  RatingTierKey,
+  RatingTierPalette,
+  RatingTierSwatchToken,
   ReduceMotionPreference,
   ResolvedSurface,
   ResolvedTheme,

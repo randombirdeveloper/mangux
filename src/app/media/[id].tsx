@@ -62,6 +62,7 @@ export default function MediaDetailRoute(): ReactElement {
         scopeId={activeScopeId}
         onBack={handleBack}
         onOpenAddToTierList={handleOpenAddToTierList}
+        onOpenPerson={(provider, personId) => router.push({ pathname: '/people/[provider]/[id]', params: { provider, id: personId } })}
       />
       <AddToTierListSheet
         visible={tierSheetOpen}

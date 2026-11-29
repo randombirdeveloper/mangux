@@ -1,12 +1,14 @@
 {
   "title": "Ara",
-  "placeholder": "Film, dizi, anime, manga veya dış kimlik ara...",
+  "placeholder": "Film, dizi, anime, manga, manhwa, manhua veya dış kimlik ara...",
   "inputA11y": "Katalog arama alanı",
   "minQueryHint": "Aramaya başlamak için en az 2 karakter veya geçerli bir dış kimlik gir.",
   "resultsCount_one": "{{count}} sonuç bulundu",
   "resultsCount_other": "{{count}} sonuç bulundu",
   "emptyTitle": "\"{{query}}\" için sonuç bulunamadı",
   "emptyDescription": "Yazımı kontrol edebilir, kategoriyi değiştirebilir veya eseri elle listene ekleyebilirsin.",
+  "coverageUnavailableDescription": "Katalog araması şu türleri kapsıyor: {{categories}}. Diğer türleri elle ekleyebilirsin.",
+  "coverageNoneDescription": "Katalog araması şu anda kullanılamıyor. Eseri elle ekleyebilirsin.",
   "partialTitle": "Kısmi sonuçlar",
   "partialDescription": "Bazı katalog kaynaklarına ulaşılamadı. Mevcut sonuçlar listeleniyor.",
   "offlineTitle": "Çevrimdışı arama",
@@ -20,6 +22,20 @@
   "outsideCatalogTitle": "Katalog dışında mı?",
   "manualAddTitle": "Elle eser ekle",
   "manualAddSubtitle": "Kendi film, dizi veya kitaplık kaydını oluştur.",
-  "placeholderShort": "Film, dizi, anime, manga ara",
-  "itemCount": "{{count}} eser"
+  "placeholderShort": "Film, dizi, anime, manga, manhwa, manhua ara",
+  "itemCount": "{{count}} eser",
+  "filters": "Filtreler",
+  "activeFilterCount_one": "{{count}} aktif filtre",
+  "activeFilterCount_other": "{{count}} aktif filtre",
+  "statusLabel": "Yayın durumu",
+  "allStatuses": "Tüm durumlar",
+  "sortLabel": "Sıralama",
+  "sort": {
+    "relevance": "İlgi düzeyi",
+    "newest": "En yeni",
+    "topRated": "En yüksek puan"
+  },
+  "filteredEmptyTitle": "Seçili filtrelere uygun sonuç yok",
+  "filteredEmptyDescription": "Arama sonuçlarını görmek için yayın durumu veya sıralama filtrelerini temizleyebilirsin.",
+  "clearFilters": "Filtreleri temizle"
 }

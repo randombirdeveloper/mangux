@@ -20,9 +20,14 @@ import {
   type AddEntryInput,
   type CompleteUnitInput,
   type ConflictResolutionChoice,
+  type EntryProgressSummary,
+  type EntryTagRecord,
   type LibraryListFilter,
+  type LibraryStatusSummary,
   type ManualMediaRecord,
+  type MonthlyGoalTargets,
   type MutationResult,
+  type ReleaseReminderRecord,
   type TrackingEventsPage,
   type TrackingEventsPageOptions,
   type UndoActionInput,
@@ -35,10 +40,14 @@ import {
   localMetaRowSchema,
   movieUndoPayloadSchema,
   noteUndoPayloadSchema,
+  parseEntryTagRow,
   parseManualMediaRow,
+  parseMonthlyGoalRow,
   parseOfflineSearchCandidate,
+  parseReleaseReminderRow,
   parseTrackingEventRow,
   parseUnitProgressRow,
+  parseUnitProgressSummaryTupleRow,
   parseUserMediaRow,
   scoreUndoPayloadSchema,
   setChapterUnitsUndoPayloadSchema,
@@ -84,6 +93,12 @@ export function buildAddEntryPayload(media: AddEntryInput['media']): Record<stri
     mediaKind: media.mediaKind,
     trackingFormat: media.trackingFormat,
     isManual: media.isManual,
+    snapshotTitle: media.title,
+    snapshotPosterUrl: media.posterUrl,
+    totalUnits: media.totalUnits,
+    releaseStatus: media.releaseStatus,
+    runtimeMinutes: media.runtimeMinutes,
+    externalRef: media.mediaId,
   };
 }
 
@@ -265,6 +280,16 @@ function escapeLikePattern(query: string): string {
   return query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+const ALL_TRACKING_STATUSES: readonly TrackingStatus[] = [
+  'planned',
+  'inProgress',
+  'completed',
+  'paused',
+  'dropped',
+];
+
+const STALE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
 export async function listEntriesFromDriver(
   driver: SqliteDriver,
   scopeId: string,
@@ -277,6 +302,17 @@ export async function listEntriesFromDriver(
     clauses.push('status = ?');
     params.push(filter.status);
   }
+  if (filter.smartFilter === 'unfinished') {
+    clauses.push('status IN (?, ?)');
+    params.push('inProgress', 'paused');
+  } else if (filter.smartFilter === 'stale') {
+    const staleBeforeIso =
+      filter.staleBeforeIso ?? new Date(Date.now() - STALE_WINDOW_MS).toISOString();
+    clauses.push(
+      'status IN (?, ?) AND ((last_progress_at IS NOT NULL AND last_progress_at < ?) OR (last_progress_at IS NULL AND updated_at < ?))',
+    );
+    params.push('inProgress', 'paused', staleBeforeIso, staleBeforeIso);
+  }
   if (filter.mediaKind !== undefined) {
     clauses.push('media_kind = ?');
     params.push(filter.mediaKind);
@@ -284,6 +320,30 @@ export async function listEntriesFromDriver(
   if (filter.searchQuery !== undefined && filter.searchQuery.trim().length > 0) {
     clauses.push('LOWER(snapshot_title) LIKE ? ESCAPE ?');
     params.push(`%${escapeLikePattern(filter.searchQuery.trim().toLowerCase())}%`, '\\');
+  }
+  if (filter.tag !== undefined && filter.tag.trim().length > 0) {
+    const normalizedTag = normalizeTagKey(filter.tag);
+    const tagRows = await driver.getAll(
+      'SELECT media_id FROM local_entry_tags WHERE scope_id = ? AND normalized_tag = ?',
+      [scopeId, normalizedTag],
+    );
+    const taggedMediaIds = Array.from(
+      new Set(
+        tagRows
+          .map((row) =>
+            typeof row === 'object' && row !== null && 'media_id' in row && typeof row.media_id === 'string'
+              ? row.media_id
+              : null,
+          )
+          .filter((id): id is string => id !== null),
+      ),
+    );
+    if (taggedMediaIds.length === 0) {
+      return [];
+    }
+    const placeholders = taggedMediaIds.map(() => '?').join(', ');
+    clauses.push(`media_id IN (${placeholders})`);
+    params.push(...taggedMediaIds);
   }
 
   let orderByClause = 'updated_at DESC, id ASC';
@@ -310,6 +370,137 @@ export async function listEntriesFromDriver(
 
   const rows = await driver.getAll(sql, params);
   return rows.map(parseUserMediaRow);
+}
+
+export async function getLibrarySummaryFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  filter: LibraryListFilter = {},
+): Promise<LibraryStatusSummary> {
+  const clauses = ['scope_id = ?'];
+  const params: Array<string | number | null> = [scopeId];
+
+  if (filter.mediaKind !== undefined) {
+    clauses.push('media_kind = ?');
+    params.push(filter.mediaKind);
+  }
+  if (filter.searchQuery !== undefined && filter.searchQuery.trim().length > 0) {
+    clauses.push('LOWER(snapshot_title) LIKE ? ESCAPE ?');
+    params.push(`%${escapeLikePattern(filter.searchQuery.trim().toLowerCase())}%`, '\\');
+  }
+  if (filter.tag !== undefined && filter.tag.trim().length > 0) {
+    const normalizedTag = normalizeTagKey(filter.tag);
+    const tagRows = await driver.getAll(
+      'SELECT media_id FROM local_entry_tags WHERE scope_id = ? AND normalized_tag = ?',
+      [scopeId, normalizedTag],
+    );
+    const taggedMediaIds = Array.from(
+      new Set(
+        tagRows
+          .map((row) =>
+            typeof row === 'object' && row !== null && 'media_id' in row && typeof row.media_id === 'string'
+              ? row.media_id
+              : null,
+          )
+          .filter((id): id is string => id !== null),
+      ),
+    );
+    if (taggedMediaIds.length === 0) {
+      return {
+        totalCount: 0,
+        byStatus: {
+          planned: 0,
+          inProgress: 0,
+          completed: 0,
+          paused: 0,
+          dropped: 0,
+        },
+      };
+    }
+    const placeholders = taggedMediaIds.map(() => '?').join(', ');
+    clauses.push(`media_id IN (${placeholders})`);
+    params.push(...taggedMediaIds);
+  }
+
+  const wherePrefix = clauses.join(' AND ');
+  const counts = await Promise.all(
+    ALL_TRACKING_STATUSES.map(async (status) => {
+      const raw = await driver.getFirst(
+        `SELECT COUNT(*) AS total FROM user_media WHERE ${wherePrefix} AND status = ?`,
+        [...params, status],
+      );
+      return raw === null ? 0 : countRowSchema.parse(raw).total;
+    }),
+  );
+
+  const byStatus: Record<TrackingStatus, number> = {
+    planned: counts[0] ?? 0,
+    inProgress: counts[1] ?? 0,
+    completed: counts[2] ?? 0,
+    paused: counts[3] ?? 0,
+    dropped: counts[4] ?? 0,
+  };
+  const totalCount =
+    byStatus.planned +
+    byStatus.inProgress +
+    byStatus.completed +
+    byStatus.paused +
+    byStatus.dropped;
+
+  return {
+    totalCount,
+    byStatus,
+  };
+}
+
+export async function listEntryProgressSummariesFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  entries: readonly Pick<UserMediaEntry, 'mediaId' | 'activeRunId'>[],
+): Promise<Record<string, EntryProgressSummary>> {
+  if (entries.length === 0) {
+    return {};
+  }
+
+  const activeRunByMediaId = new Map<string, string>();
+  const completedUnitsByMediaId = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    activeRunByMediaId.set(entry.mediaId, entry.activeRunId);
+    if (!completedUnitsByMediaId.has(entry.mediaId)) {
+      completedUnitsByMediaId.set(entry.mediaId, new Set());
+    }
+  }
+
+  const uniqueIds = Array.from(activeRunByMediaId.keys());
+  const chunkSize = 200;
+  for (let start = 0; start < uniqueIds.length; start += chunkSize) {
+    const chunk = uniqueIds.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await driver.getAll(
+      `SELECT media_id, run_id, unit_id FROM user_unit_progress WHERE scope_id = ? AND undone_at IS NULL AND media_id IN (${placeholders})`,
+      [scopeId, ...chunk],
+    );
+    for (const row of rows) {
+      const tuple = parseUnitProgressSummaryTupleRow(row);
+      if (activeRunByMediaId.get(tuple.mediaId) !== tuple.runId) {
+        continue;
+      }
+      completedUnitsByMediaId.get(tuple.mediaId)?.add(tuple.unitId);
+    }
+  }
+
+  const summaries: Record<string, EntryProgressSummary> = {};
+  for (const entry of entries) {
+    const completedSet = completedUnitsByMediaId.get(entry.mediaId);
+    const completedUnitIds = completedSet === undefined ? [] : Array.from(completedSet);
+    summaries[entry.mediaId] = {
+      mediaId: entry.mediaId,
+      activeRunId: entry.activeRunId,
+      activeRunCompletedCount: completedUnitIds.length,
+      activeRunCompletedUnitIds: completedUnitIds,
+    };
+  }
+  return summaries;
 }
 
 export async function listOfflineSearchCandidatesFromDriver(
@@ -1123,4 +1314,237 @@ export async function executeUndoAction(
       event,
     };
   });
+}
+
+export function normalizeTagKey(rawTag: string): string {
+  return rawTag.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeTagDisplay(rawTag: string): string {
+  return rawTag.trim().replace(/\s+/g, ' ').slice(0, 40);
+}
+
+export async function listEntryTagsFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  mediaId?: string,
+): Promise<readonly EntryTagRecord[]> {
+  const rows =
+    mediaId !== undefined
+      ? await driver.getAll(
+          'SELECT * FROM local_entry_tags WHERE scope_id = ? AND media_id = ? ORDER BY created_at ASC, normalized_tag ASC',
+          [scopeId, mediaId],
+        )
+      : await driver.getAll(
+          'SELECT * FROM local_entry_tags WHERE scope_id = ? ORDER BY created_at ASC, normalized_tag ASC',
+          [scopeId],
+        );
+  return rows.map(parseEntryTagRow);
+}
+
+export async function listEntryTagsForMediaIdsFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+  mediaIds: readonly string[],
+): Promise<Record<string, readonly EntryTagRecord[]>> {
+  const result: Record<string, EntryTagRecord[]> = {};
+  const uniqueIds = Array.from(new Set(mediaIds));
+  if (uniqueIds.length === 0) {
+    return result;
+  }
+  const chunkSize = 200;
+  for (let start = 0; start < uniqueIds.length; start += chunkSize) {
+    const chunk = uniqueIds.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await driver.getAll(
+      `SELECT * FROM local_entry_tags WHERE scope_id = ? AND media_id IN (${placeholders}) ORDER BY created_at ASC, normalized_tag ASC`,
+      [scopeId, ...chunk],
+    );
+    for (const raw of rows) {
+      const parsed = parseEntryTagRow(raw);
+      const list = result[parsed.mediaId] ?? [];
+      list.push(parsed);
+      result[parsed.mediaId] = list;
+    }
+  }
+  return result;
+}
+
+export async function listScopeTagsFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+): Promise<readonly string[]> {
+  const rows = await listEntryTagsFromDriver(driver, scopeId);
+  const seen = new Map<string, string>();
+  for (const row of rows) {
+    if (!seen.has(row.normalizedTag)) {
+      seen.set(row.normalizedTag, row.tagName);
+    }
+  }
+  return Array.from(seen.values()).sort((left, right) => left.localeCompare(right));
+}
+
+export async function setEntryTagsInDriver(
+  driver: SqliteDriver,
+  now: () => string,
+  scopeId: string,
+  mediaId: string,
+  tags: readonly string[],
+): Promise<readonly EntryTagRecord[]> {
+  const deduped = new Map<string, string>();
+  for (const raw of tags) {
+    const display = normalizeTagDisplay(raw);
+    const key = normalizeTagKey(display);
+    if (display.length > 0 && !deduped.has(key) && deduped.size < 20) {
+      deduped.set(key, display);
+    }
+  }
+  const nowIso = now();
+  await driver.withTransaction(async () => {
+    await driver.run('DELETE FROM local_entry_tags WHERE scope_id = ? AND media_id = ?', [
+      scopeId,
+      mediaId,
+    ]);
+    for (const [normalizedTag, tagName] of deduped.entries()) {
+      await driver.run(
+        `INSERT INTO local_entry_tags (scope_id, media_id, tag_name, normalized_tag, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [scopeId, mediaId, tagName, normalizedTag, nowIso],
+      );
+    }
+  });
+  return listEntryTagsFromDriver(driver, scopeId, mediaId);
+}
+
+export async function batchSetEntryTagsInDriver(
+  driver: SqliteDriver,
+  now: () => string,
+  scopeId: string,
+  mediaIds: readonly string[],
+  addTags: readonly string[],
+  removeTags: readonly string[] = [],
+): Promise<void> {
+  const uniqueMediaIds = Array.from(new Set(mediaIds.map((id) => id.trim()).filter((id) => id.length > 0)));
+  if (uniqueMediaIds.length === 0) {
+    return;
+  }
+  const addMap = new Map<string, string>();
+  for (const raw of addTags) {
+    const display = normalizeTagDisplay(raw);
+    const key = normalizeTagKey(display);
+    if (display.length > 0 && !addMap.has(key)) {
+      addMap.set(key, display);
+    }
+  }
+  const removeKeys = Array.from(
+    new Set(removeTags.map(normalizeTagKey).filter((key) => key.length > 0)),
+  );
+  if (addMap.size === 0 && removeKeys.length === 0) {
+    return;
+  }
+  const nowIso = now();
+  await driver.withTransaction(async () => {
+    for (const mediaId of uniqueMediaIds) {
+      for (const removeKey of removeKeys) {
+        await driver.run(
+          'DELETE FROM local_entry_tags WHERE scope_id = ? AND media_id = ? AND normalized_tag = ?',
+          [scopeId, mediaId, removeKey],
+        );
+      }
+      const existing = await listEntryTagsFromDriver(driver, scopeId, mediaId);
+      let count = existing.length;
+      const existingKeys = new Set(existing.map((item) => item.normalizedTag));
+      for (const [normalizedTag, tagName] of addMap.entries()) {
+        if (existingKeys.has(normalizedTag)) {
+          continue;
+        }
+        if (count >= 20) {
+          break;
+        }
+        await driver.run(
+          `INSERT OR REPLACE INTO local_entry_tags (scope_id, media_id, tag_name, normalized_tag, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [scopeId, mediaId, tagName, normalizedTag, nowIso],
+        );
+        existingKeys.add(normalizedTag);
+        count += 1;
+      }
+    }
+  });
+}
+
+export async function getMonthlyGoalsFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+): Promise<MonthlyGoalTargets | null> {
+  const raw = await driver.getFirst('SELECT * FROM local_goals WHERE scope_id = ?', [scopeId]);
+  return raw === null ? null : parseMonthlyGoalRow(raw);
+}
+
+export async function setMonthlyGoalsInDriver(
+  driver: SqliteDriver,
+  now: () => string,
+  scopeId: string,
+  goals: {
+    readonly moviesTarget: number | null;
+    readonly episodesTarget: number | null;
+    readonly chaptersTarget: number | null;
+  },
+): Promise<MonthlyGoalTargets> {
+  const updatedAt = now();
+  const normalizeTarget = (value: number | null): number | null => {
+    if (value === null || !Number.isFinite(value)) {
+      return null;
+    }
+    const floored = Math.floor(value);
+    return floored > 0 ? floored : null;
+  };
+  const moviesTarget = normalizeTarget(goals.moviesTarget);
+  const episodesTarget = normalizeTarget(goals.episodesTarget);
+  const chaptersTarget = normalizeTarget(goals.chaptersTarget);
+  await driver.run(
+    `INSERT OR REPLACE INTO local_goals (scope_id, movies_target, episodes_target, chapters_target, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [scopeId, moviesTarget, episodesTarget, chaptersTarget, updatedAt],
+  );
+  return {
+    scopeId,
+    moviesTarget,
+    episodesTarget,
+    chaptersTarget,
+    updatedAt,
+  };
+}
+
+export async function listReleaseRemindersFromDriver(
+  driver: SqliteDriver,
+  scopeId: string,
+): Promise<readonly ReleaseReminderRecord[]> {
+  const rows = await driver.getAll(
+    'SELECT * FROM local_release_reminders WHERE scope_id = ? AND enabled = 1 ORDER BY updated_at DESC, media_id ASC',
+    [scopeId],
+  );
+  return rows.map(parseReleaseReminderRow);
+}
+
+export async function setReleaseReminderInDriver(
+  driver: SqliteDriver,
+  now: () => string,
+  scopeId: string,
+  mediaId: string,
+  enabled: boolean,
+): Promise<void> {
+  const updatedAt = now();
+  if (!enabled) {
+    await driver.run('DELETE FROM local_release_reminders WHERE scope_id = ? AND media_id = ?', [
+      scopeId,
+      mediaId,
+    ]);
+    return;
+  }
+  await driver.run(
+    `INSERT OR REPLACE INTO local_release_reminders (scope_id, media_id, enabled, updated_at)
+     VALUES (?, ?, ?, ?)`,
+    [scopeId, mediaId, 1, updatedAt],
+  );
 }

@@ -1,0 +1,134 @@
+appId: ${APP_ID}
+name: Large Library Scrolling, Filtering, Pagination, Tier Board Interaction, and Cold Reopen Persistence
+tags:
+  - performance
+  - library
+  - pagination
+  - tier-lists
+  - persistence
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-search
+- tapOn: Catalog search input
+- inputText: Galata
+- tapOn: Submit
+- assertVisible: Galata Şifreleri
+- tapOn: Galata Şifreleri
+- assertVisible: Add to list
+- tapOn: Add to list
+- assertVisible: "+1"
+- tapOn: "+1"
+- tapOn: Go back
+- tapOn: Clear input
+- tapOn: Catalog search input
+- inputText: Istanbul
+- tapOn: Submit
+- assertVisible: İstanbul Işıkları
+- tapOn: İstanbul Işıkları
+- assertVisible: Add to list
+- tapOn: Add to list
+- tapOn: Go back
+- tapOn:
+    id: bottom-tab-discover
+- assertVisible: Discover
+- scrollUntilVisible:
+    element: Load more
+    direction: DOWN
+- tapOn: Load more
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-screen
+- assertVisible:
+    id: library-card-proto-series-galata
+- tapOn:
+    id: library-status-chip-inProgress
+- assertVisible:
+    id: library-card-proto-series-galata
+- tapOn:
+    id: library-status-chip-all
+- tapOn:
+    id: library-search-input
+- inputText: Galata
+- assertVisible:
+    id: library-card-proto-series-galata
+- tapOn: Clear input
+- tapOn: Filters
+- assertVisible:
+    id: library-filter-sheet
+- tapOn:
+    id: library-category-chip-series
+- tapOn:
+    id: library-sort-option-updatedAt
+- assertVisible:
+    id: library-card-proto-series-galata
+- scrollUntilVisible:
+    element:
+      id: library-tier-lists-button
+    direction: UP
+- tapOn:
+    id: library-tier-lists-button
+- assertVisible:
+    id: tier-lists-hub-screen
+- tapOn:
+    id: tier-hub-create-button
+- assertVisible:
+    id: new-tier-board-screen
+- tapOn:
+    id: new-board-title-input
+- inputText: Large Benchmark Board
+- tapOn:
+    id: new-board-submit-button
+- assertVisible:
+    id: tier-board-editor-screen
+- tapOn:
+    id: tier-editor-add-media-button
+- assertVisible:
+    id: media-picker-sheet
+- tapOn:
+    id: picker-catalog-search-input
+- inputText: Galata
+- tapOn: Submit
+- assertVisible:
+    id: picker-item-proto-series-galata
+- tapOn:
+    id: picker-item-proto-series-galata
+- tapOn:
+    id: picker-confirm-add-button
+- assertVisible: Galata Şifreleri
+- tapOn: Galata Şifreleri
+- assertVisible:
+    id: tier-card-menu-sheet
+- tapOn:
+    id: card-menu-move-to-tier-toggle
+- tapOn: S
+- tapOn:
+    id: tier-editor-undo-button
+- tapOn: Galata Şifreleri
+- assertVisible:
+    id: tier-card-menu-sheet
+- tapOn:
+    id: card-menu-move-to-tier-toggle
+- tapOn: S
+- stopApp
+- launchApp:
+    clearState: false
+- assertVisible:
+    id: main-bottom-bar
+- tapOn:
+    id: bottom-tab-library
+- assertVisible:
+    id: library-screen
+- assertVisible:
+    id: library-card-proto-series-galata
+- tapOn:
+    id: library-tier-lists-button
+- assertVisible: Large Benchmark Board
+- tapOn: Large Benchmark Board
+- assertVisible:
+    id: tier-board-detail-screen
+- assertVisible: Galata Şifreleri

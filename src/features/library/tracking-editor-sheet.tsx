@@ -43,7 +43,7 @@ import {
   parseEpisodePositionFromUnit,
   resolveEpisodeProgressFromUnits,
 } from './rules';
-import { useMediaTrackingDetail, useTrackingHistory } from './use-library';
+import { useLibraryTags, useMediaTrackingDetail, useTrackingHistory } from './use-library';
 import { useProgressSummaryTranslator, useTrackProgress } from './use-track-progress';
 
 export interface TrackingEditorSheetProps {
@@ -185,6 +185,23 @@ function formatUnitOptionLabel(unit: MediaUnit): string {
   return unit.numberLabel;
 }
 
+function normalizeTagKey(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeTagDisplay(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+}
+
+function areTagListsEqual(left: readonly string[], right: readonly string[]): boolean {
+  const leftKeys = Array.from(new Set(left.map(normalizeTagKey).filter((k) => k.length > 0))).sort();
+  const rightKeys = Array.from(new Set(right.map(normalizeTagKey).filter((k) => k.length > 0))).sort();
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  return leftKeys.every((value, index) => value === rightKeys[index]);
+}
+
 interface EpisodeSeasonGroup {
   readonly seasonNumber: number | null;
   readonly title: string | null;
@@ -230,6 +247,10 @@ export function TrackingEditorSheet({
     visible && entry !== null ? entry.mediaId : '',
   );
 
+  const { tagsByMediaId, scopeTags, setEntryTags } = useLibraryTags(scopeId, {
+    enabled: visible && entry !== null,
+  });
+
   const [status, setStatus] = useState<TrackingStatus>('planned');
   const [scoreValue, setScoreValue] = useState<ScoreSelectValue>('unrated');
   const [chapterEditMode, setChapterEditMode] = useState<EditableChapterMode>('counter');
@@ -246,12 +267,15 @@ export function TrackingEditorSheet({
   const [isFavorite, setIsFavorite] = useState(false);
   const [showInShowcase, setShowInShowcase] = useState(false);
   const [privateNote, setPrivateNoteDraft] = useState('');
+  const [selectedTags, setSelectedTags] = useState<readonly string[]>([]);
+  const [customTagText, setCustomTagText] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
 
   const episodeDirtyRef = useRef(false);
   const chapterUnitsDirtyRef = useRef(false);
   const movieDirtyRef = useRef(false);
+  const tagsDirtyRef = useRef(false);
   const lastOpenedKeyRef = useRef<string | null>(null);
 
   const seasonNumberById = useMemo(
@@ -396,12 +420,35 @@ export function TrackingEditorSheet({
     return { seasonNumber: null, episodeNumber: 0 };
   }, [activeCompletedUnitIds, catalogDetail?.seasons, catalogDetail?.units, entry, episodeUnits.length]);
 
+  const entryTagsForCurrent = useMemo(
+    () => (entry !== null ? (tagsByMediaId[entry.mediaId] ?? []).map((record) => record.tagName) : []),
+    [entry, tagsByMediaId],
+  );
+
+  const availableTagOptions = useMemo(() => {
+    const starterTags = [
+      t('library:tags.starters.weekend'),
+      t('library:tags.starters.withFriends'),
+      t('library:tags.starters.shortSeries'),
+    ];
+    const deduped = new Map<string, string>();
+    for (const candidate of [...starterTags, ...scopeTags, ...selectedTags]) {
+      const display = normalizeTagDisplay(candidate);
+      const key = normalizeTagKey(display);
+      if (display.length > 0 && !deduped.has(key)) {
+        deduped.set(key, display);
+      }
+    }
+    return Array.from(deduped.values());
+  }, [scopeTags, selectedTags, t]);
+
   useEffect(() => {
     if (!visible || entry === null) {
       lastOpenedKeyRef.current = null;
       episodeDirtyRef.current = false;
       chapterUnitsDirtyRef.current = false;
       movieDirtyRef.current = false;
+      tagsDirtyRef.current = false;
       return;
     }
 
@@ -411,12 +458,14 @@ export function TrackingEditorSheet({
       episodeDirtyRef.current = false;
       chapterUnitsDirtyRef.current = false;
       movieDirtyRef.current = false;
+      tagsDirtyRef.current = false;
       setForceManualChapterMode(false);
       setStatus(entry.status);
       setScoreValue(scoreToSelectValue(entry.score));
       setIsFavorite(entry.isFavorite);
       setShowInShowcase(entry.isManual ? false : entry.showInShowcase);
       setPrivateNoteDraft(entry.privateNote ?? '');
+      setCustomTagText('');
       setVolumeCountText(String(entry.chapterProgress.volumeCount));
       if (entry.chapterProgress.mode === 'counter') {
         setChapterEditMode('counter');
@@ -483,9 +532,13 @@ export function TrackingEditorSheet({
     if (entry.trackingFormat === 'movie' && !movieDirtyRef.current) {
       setMovieWatchedDraft(activeMovieRecord !== undefined || entry.status === 'completed');
     }
+    if (!tagsDirtyRef.current) {
+      setSelectedTags(entryTagsForCurrent);
+    }
   }, [
     activeMovieRecord,
     entry,
+    entryTagsForCurrent,
     episodeSeasonGroups,
     hasCatalogEpisodeSelect,
     latestCompletedChapterUnitId,
@@ -884,10 +937,48 @@ export function TrackingEditorSheet({
         await setPrivateNote({ mediaId: entry.mediaId, privateNote: normalizedNote });
       }
 
+      if (!areTagListsEqual(selectedTags, entryTagsForCurrent)) {
+        await setEntryTags(entry.mediaId, selectedTags);
+      }
+
       onClose();
     } catch {
       setErrorMessage(t('errors:saveFailed'));
     }
+  };
+
+  const handleToggleTag = (tagName: string): void => {
+    const targetKey = normalizeTagKey(tagName);
+    if (targetKey.length === 0) {
+      return;
+    }
+    tagsDirtyRef.current = true;
+    setSelectedTags((prev) => {
+      const exists = prev.some((item) => normalizeTagKey(item) === targetKey);
+      if (exists) {
+        return prev.filter((item) => normalizeTagKey(item) !== targetKey);
+      }
+      if (prev.length >= 20) {
+        return prev;
+      }
+      return [...prev, normalizeTagDisplay(tagName)];
+    });
+  };
+
+  const handleAddCustomTag = (): void => {
+    const display = normalizeTagDisplay(customTagText);
+    const targetKey = normalizeTagKey(display);
+    if (targetKey.length === 0) {
+      return;
+    }
+    tagsDirtyRef.current = true;
+    setSelectedTags((prev) => {
+      if (prev.some((item) => normalizeTagKey(item) === targetKey) || prev.length >= 20) {
+        return prev;
+      }
+      return [...prev, display];
+    });
+    setCustomTagText('');
   };
 
   const handleStartRewatch = async (): Promise<void> => {
@@ -1492,6 +1583,66 @@ export function TrackingEditorSheet({
             />
 
             <View
+              testID="tracking-editor-tags-section"
+              style={[
+                styles.cardBox,
+                {
+                  backgroundColor: colors.surfaceRaised,
+                  borderColor: highContrast ? colors.border : colors.borderSubtle,
+                  borderWidth: highContrast ? 2 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: typography.label.fontSize,
+                  lineHeight: typography.label.lineHeight,
+                  fontWeight: '700',
+                }}
+              >
+                {t('library:tags.sectionTitle')}
+              </Text>
+              <View style={styles.tagWrap}>
+                {availableTagOptions.map((tagName) => {
+                  const key = normalizeTagKey(tagName);
+                  const isSelected = selectedTags.some((item) => normalizeTagKey(item) === key);
+                  return (
+                    <Chip
+                      key={key}
+                      label={tagName}
+                      selected={isSelected}
+                      onPress={() => handleToggleTag(tagName)}
+                      testID={`tracking-editor-tag-chip-${key}`}
+                    />
+                  );
+                })}
+              </View>
+              <View style={styles.stepperRow}>
+                <View style={styles.stepperInputWrap}>
+                  <TextInput
+                    label={t('library:tags.customInputLabel')}
+                    hideLabel
+                    value={customTagText}
+                    onChangeText={setCustomTagText}
+                    placeholder={t('library:tags.customInputPlaceholder')}
+                    maxLength={40}
+                    onSubmitEditing={handleAddCustomTag}
+                    testID="tracking-editor-custom-tag-input"
+                  />
+                </View>
+                <Button
+                  label={t('common:actions.add')}
+                  onPress={handleAddCustomTag}
+                  variant="secondary"
+                  size="sm"
+                  disabled={normalizeTagDisplay(customTagText).length === 0 || selectedTags.length >= 20}
+                  testID="tracking-editor-custom-tag-add"
+                />
+              </View>
+            </View>
+
+            <View
               testID="tracking-editor-history-section"
               style={[
                 styles.cardBox,
@@ -1748,5 +1899,10 @@ const styles = StyleSheet.create({
   },
   secondaryActions: {
     gap: 8,
+  },
+  tagWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
   },
 });

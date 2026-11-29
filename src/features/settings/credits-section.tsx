@@ -1,14 +1,9 @@
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui';
-import {
-  getCapabilitiesForCatalogMode,
-  getProviderAttributions,
-  TMDB_ATTRIBUTION,
-} from '@/features/catalog';
-import { appConfig } from '@/lib/config';
+import { getProviderAttributions, useCatalogRepository } from '@/features/catalog';
 import { useTheme } from '@/theme';
 
 export interface CreditsSectionProps {
@@ -18,11 +13,25 @@ export interface CreditsSectionProps {
 export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
   const { t } = useTranslation(['credits', 'legal', 'common']);
   const { colors, spacing, typography, highContrast } = useTheme();
+  const repository = useCatalogRepository();
+  const [capabilities, setCapabilities] = useState(() => repository.getProviderCapabilities());
 
-  const capabilities = getCapabilitiesForCatalogMode(appConfig.catalogMode);
+  useEffect(() => {
+    setCapabilities(repository.getProviderCapabilities());
+    const unsubscribe = repository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(repository.getProviderCapabilities());
+    });
+    void repository.refreshProviderCapabilities?.();
+    return unsubscribe;
+  }, [repository]);
+
   const activeAttributions = getProviderAttributions(capabilities);
-  const isPrototypeMode = appConfig.catalogMode === 'prototype';
-  const hasActiveTmdb = activeAttributions.some((item) => item.provider === TMDB_ATTRIBUTION.provider);
+  const isPrototypeMode =
+    repository.mode === 'prototype' ||
+    capabilities.some((cap) => cap.provider === 'prototype' && cap.mode !== 'disabled');
+  const externalAttributions = activeAttributions.filter(
+    (item) => item.provider !== 'prototype' && item.provider !== 'manual',
+  );
 
   const cardStyle = [
     styles.card,
@@ -75,30 +84,56 @@ export function CreditsSection({ testID }: CreditsSectionProps): ReactElement {
         </View>
       ) : null}
 
-      <View style={cardStyle} testID="credits-tmdb-card">
-        <View style={styles.titleRow}>
-          <Text
-            style={{
-              color: colors.text,
-              fontSize: typography.caption.fontSize + 1,
-              fontWeight: '700',
-              flex: 1,
-            }}
+      {externalAttributions.map((attribution) => {
+        const providerKey = attribution.provider;
+        const localizedName =
+          providerKey === 'tmdb' ||
+          providerKey === 'mangaupdates' ||
+          providerKey === 'kitsu' ||
+          providerKey === 'anilist' ||
+          providerKey === 'mal'
+            ? t(`credits:${providerKey}.name`, { defaultValue: attribution.name })
+            : attribution.name;
+        const localizedNotice =
+          providerKey === 'tmdb' ||
+          providerKey === 'mangaupdates' ||
+          providerKey === 'kitsu' ||
+          providerKey === 'anilist' ||
+          providerKey === 'mal'
+            ? t(`credits:${providerKey}.notice`, { defaultValue: attribution.legalNotice })
+            : attribution.legalNotice;
+
+        return (
+          <View
+            key={attribution.provider}
+            style={cardStyle}
+            testID={`credits-${attribution.provider}-card`}
           >
-            {t('credits:tmdb.name')}
-          </Text>
-          {hasActiveTmdb ? <Badge label={TMDB_ATTRIBUTION.name} tone="neutral" /> : null}
-        </View>
-        <Text
-          style={{
-            color: colors.muted,
-            fontSize: typography.micro.fontSize,
-            lineHeight: typography.micro.lineHeight,
-          }}
-        >
-          {t('credits:tmdb.notice')}
-        </Text>
-      </View>
+            <View style={styles.titleRow}>
+              <Text
+                style={{
+                  color: colors.text,
+                  fontSize: typography.caption.fontSize + 1,
+                  fontWeight: '700',
+                  flex: 1,
+                }}
+              >
+                {localizedName}
+              </Text>
+              <Badge label={attribution.name} tone="neutral" />
+            </View>
+            <Text
+              style={{
+                color: colors.muted,
+                fontSize: typography.micro.fontSize,
+                lineHeight: typography.micro.lineHeight,
+              }}
+            >
+              {localizedNotice}
+            </Text>
+          </View>
+        );
+      })}
 
       <View style={cardStyle}>
         <View style={styles.titleRow}>

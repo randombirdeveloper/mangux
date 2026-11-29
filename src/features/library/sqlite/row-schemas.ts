@@ -17,8 +17,11 @@ import {
   entryConflictRecordSchema,
   outboxStatusSchema,
   type EntryConflictRecord,
+  type EntryTagRecord,
   type ManualMediaRecord,
+  type MonthlyGoalTargets,
   type OutboxItem,
+  type ReleaseReminderRecord,
 } from '../types';
 
 export const userMediaRowSchema = z.object({
@@ -85,6 +88,27 @@ export const unitProgressRowSchema = z.object({
   undone_at: z.string().nullable(),
   action_id: z.string(),
 });
+
+export const unitProgressSummaryTupleRowSchema = z.object({
+  media_id: z.string(),
+  run_id: z.string(),
+  unit_id: z.string(),
+});
+
+export interface UnitProgressSummaryTuple {
+  readonly mediaId: string;
+  readonly runId: string;
+  readonly unitId: string;
+}
+
+export function parseUnitProgressSummaryTupleRow(raw: unknown): UnitProgressSummaryTuple {
+  const row = unitProgressSummaryTupleRowSchema.parse(raw);
+  return {
+    mediaId: row.media_id,
+    runId: row.run_id,
+    unitId: row.unit_id,
+  };
+}
 
 export const manualMediaRowSchema = z.object({
   id: z.string(),
@@ -335,4 +359,59 @@ export function parseEntryConflictRow(raw: unknown): EntryConflictRecord | null 
   }
   const parsedJson: unknown = JSON.parse(parsedRow.conflict_payload_json);
   return entryConflictRecordSchema.parse(parsedJson);
+}
+
+export const entryTagRowSchema = z.object({
+  scope_id: z.string(),
+  media_id: z.string(),
+  tag_name: z.string(),
+  normalized_tag: z.string(),
+  created_at: z.string(),
+});
+
+export function parseEntryTagRow(raw: unknown): EntryTagRecord {
+  const row = entryTagRowSchema.parse(raw);
+  return {
+    scopeId: row.scope_id,
+    mediaId: row.media_id,
+    tagName: row.tag_name,
+    normalizedTag: row.normalized_tag,
+    createdAt: row.created_at,
+  };
+}
+
+export const monthlyGoalRowSchema = z.object({
+  scope_id: z.string(),
+  movies_target: z.number().int().nullable(),
+  episodes_target: z.number().int().nullable(),
+  chapters_target: z.number().int().nullable(),
+  updated_at: z.string(),
+});
+
+export function parseMonthlyGoalRow(raw: unknown): MonthlyGoalTargets {
+  const row = monthlyGoalRowSchema.parse(raw);
+  return {
+    scopeId: row.scope_id,
+    moviesTarget: row.movies_target,
+    episodesTarget: row.episodes_target,
+    chaptersTarget: row.chapters_target,
+    updatedAt: row.updated_at,
+  };
+}
+
+export const releaseReminderRowSchema = z.object({
+  scope_id: z.string(),
+  media_id: z.string(),
+  enabled: z.number().int(),
+  updated_at: z.string(),
+});
+
+export function parseReleaseReminderRow(raw: unknown): ReleaseReminderRecord {
+  const row = releaseReminderRowSchema.parse(raw);
+  return {
+    scopeId: row.scope_id,
+    mediaId: row.media_id,
+    enabled: row.enabled === 1,
+    updatedAt: row.updated_at,
+  };
 }

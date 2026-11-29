@@ -19,3 +19,8 @@ Bu belge `road.md` Aşama 0 kapsamındaki referans cihaz, ağ profili ve perform
 ## Kayıt biçimi
 
 Her ölçüm oturumu şu alanlarla kaydedilir: tarih, commit hash, cihaz modeli, OS sürümü, derleme profili (release/dev), ağ profili, örneklem boyutu (N >= 10), soğuk/sıcak durum, p50/p75/p95 değerleri. `useMemo`, `useCallback` ve `memo` iyileştirmeleri yalnızca aynı cihaz ve derlemede alınan önce/sonra profili ile gerekçelendirilir.
+
+## Otomatik senaryo ve yerel kıyaslama (ön kontrol)
+
+- **Maestro akışı**: `.maestro/08-large-library-and-benchmarks.yaml` büyük kitaplık, 150 kartlı tier panosu ve senkron kuyruğu kabul adımlarını tanımlar.
+- **Node SQLite/bellek ölçümü**: `node scripts/benchmark-performance.mjs` yerel motor performansını (sayfalama, özet sorgu, sıralama, arama) ölçer; fiziksel iOS/Android release derlemesi ölçümünün yerine geçmez.

@@ -158,5 +158,56 @@
     "conflictBanner_one": "{{count}} kayıtta karar gerektiren senkron çakışması var.",
     "conflictBanner_other": "{{count}} kayıtta karar gerektiren senkron çakışması var.",
     "offlinePending": "Çevrimdışısınız. Değişiklikler cihazda güvenle bekliyor."
+  },
+  "tags": {
+    "sectionTitle": "Etiketler ve koleksiyonlar",
+    "filterA11y": "Etikete göre filtrele",
+    "customInputLabel": "Özel etiket",
+    "customInputPlaceholder": "Özel etiket ekle...",
+    "starters": {
+      "weekend": "Hafta sonu",
+      "withFriends": "Arkadaşla izle",
+      "shortSeries": "Kısa seriler"
+    }
+  },
+  "batch": {
+    "enterA11y": "Çoklu seçim modunu aç",
+    "exitA11y": "Seçim modundan çık",
+    "selectEntryA11y": "{{title}} öğesini seç",
+    "selectedCount": "{{count}} seçili",
+    "selectAll": "Tümünü seç",
+    "actionsButton": "İşlemler",
+    "sheetTitle": "Toplu işlemler ({{count}})",
+    "applyTagTitle": "Etiket ekle",
+    "removeTagTitle": "Etiket kaldır",
+    "updateStatusTitle": "Durum değiştir",
+    "tagAddedToast": "\"{{tag}}\" etiketi {{count}} esere eklendi.",
+    "tagRemovedToast": "\"{{tag}}\" etiketi {{count}} eserden kaldırıldı.",
+    "statusUpdatedToast": "{{count}} eserin durumu {{status}} yapıldı."
+  },
+  "whatNext": {
+    "openA11y": "Sırada ne izlesem veya okusam?",
+    "title": "Sırada ne izlesem / okusam?",
+    "categoryLabel": "Kategori",
+    "durationLabel": "Uzunluk",
+    "durations": {
+      "any": "Fark etmez",
+      "quick": "Kısa",
+      "medium": "Orta",
+      "long": "Uzun"
+    },
+    "includePausedLabel": "Duraklatılanları dahil et",
+    "recommendationBadge": "{{count}} eşleşmeden 1'i",
+    "bucketLabels": {
+      "quick": "Hızlı seçim",
+      "medium": "Orta uzunluk",
+      "long": "Uzun seri",
+      "unknown": "Süre bilinmiyor"
+    },
+    "durationUnknown": "Süre bilinmiyor",
+    "pickAnother": "Başka seç",
+    "startAction": "Başlat",
+    "emptyTitle": "Planlanan eser bulunamadı",
+    "emptyDescription": "Öneri almak için Planlanan listene eser ekle veya filtreleri genişlet."
   }
 }

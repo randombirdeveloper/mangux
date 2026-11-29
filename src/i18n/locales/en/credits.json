@@ -1,13 +1,33 @@
 {
   "title": "Sources & attributions",
   "intro": "Mangux displays catalog metadata in accordance with each provider's permitted usage policy.",
+  "imdb": {
+    "name": "IMDb",
+    "notice": "IMDb ratings are supplied through the OMDb API (https://www.omdbapi.com/). OMDb content is licensed under CC BY-NC 4.0."
+  },
   "tmdb": {
     "name": "TMDB",
     "notice": "This product uses the TMDB API but is not endorsed or certified by TMDB."
   },
+  "mangaupdates": {
+    "name": "MangaUpdates",
+    "notice": "MangaUpdates manga, manhwa, and manhua metadata is subject to MangaUpdates API terms."
+  },
+  "kitsu": {
+    "name": "Kitsu",
+    "notice": "Kitsu catalog and discovery metadata is subject to Kitsu API terms."
+  },
+  "anilist": {
+    "name": "AniList",
+    "notice": "AniList catalog and search metadata is subject to AniList API terms of use."
+  },
+  "mal": {
+    "name": "MyAnimeList",
+    "notice": "MyAnimeList metadata is subject to the MyAnimeList API agreement."
+  },
   "prototype": {
     "name": "Mangux Prototype Catalog",
-    "notice": "Fictional sample data across all five categories is used for local development and verification."
+    "notice": "Fictional sample data across movies, series, anime, manga, manhwa, and manhua is used for local development and verification."
   },
   "manual": {
     "name": "User-added custom entries",

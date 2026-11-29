@@ -6,4 +6,6 @@ export * from './single-flight.ts';
 export * from './cache.ts';
 export * from './providers/port.ts';
 export * from './providers/tmdb.ts';
+export * from './providers/kitsu.ts';
+export * from './providers/mangaupdates.ts';
 export * from './providers/gated-stubs.ts';

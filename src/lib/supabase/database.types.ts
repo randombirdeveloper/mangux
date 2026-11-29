@@ -17,6 +17,36 @@ type TableRelationship = {
 export type Database = {
   public: {
     Tables: {
+      catalog_response_cache: {
+        Row: {
+          cache_key: string;
+          provider: string;
+          media_id: string;
+          policy_version: number;
+          payload: Json;
+          fetched_at: string;
+          expires_at: string;
+        };
+        Insert: {
+          cache_key: string;
+          provider: string;
+          media_id: string;
+          policy_version: number;
+          payload: Json;
+          fetched_at: string;
+          expires_at: string;
+        };
+        Update: {
+          cache_key?: string;
+          provider?: string;
+          media_id?: string;
+          policy_version?: number;
+          payload?: Json;
+          fetched_at?: string;
+          expires_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
       media: {
         Row: {
           id: string;
@@ -363,6 +393,9 @@ export type Database = {
           is_special: boolean;
           is_released: boolean;
           release_date: string | null;
+          source_rating_score: number | null;
+          source_rating_scale: number | null;
+          source_rating_votes: number | null;
           policy_version: number;
           expires_at: string | null;
           created_at: string;
@@ -383,6 +416,9 @@ export type Database = {
           is_special?: boolean;
           is_released?: boolean;
           release_date?: string | null;
+          source_rating_score?: number | null;
+          source_rating_scale?: number | null;
+          source_rating_votes?: number | null;
           policy_version?: number;
           expires_at?: string | null;
           created_at?: string;
@@ -403,6 +439,123 @@ export type Database = {
           is_special?: boolean;
           is_released?: boolean;
           release_date?: string | null;
+          source_rating_score?: number | null;
+          source_rating_scale?: number | null;
+          source_rating_votes?: number | null;
+          policy_version?: number;
+          expires_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      media_videos: {
+        Row: {
+          id: string;
+          media_id: string;
+          provider: string;
+          provider_video_id: string | null;
+          site: string;
+          video_key: string;
+          video_type: string;
+          title: string;
+          language: string | null;
+          is_official: boolean;
+          published_at: string | null;
+          thumbnail_url: string | null;
+          sort_order: number;
+          policy_version: number;
+          expires_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          media_id: string;
+          provider: string;
+          provider_video_id?: string | null;
+          site: string;
+          video_key: string;
+          video_type: string;
+          title: string;
+          language?: string | null;
+          is_official?: boolean;
+          published_at?: string | null;
+          thumbnail_url?: string | null;
+          sort_order?: number;
+          policy_version?: number;
+          expires_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          media_id?: string;
+          provider?: string;
+          provider_video_id?: string | null;
+          site?: string;
+          video_key?: string;
+          video_type?: string;
+          title?: string;
+          language?: string | null;
+          is_official?: boolean;
+          published_at?: string | null;
+          thumbnail_url?: string | null;
+          sort_order?: number;
+          policy_version?: number;
+          expires_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: TableRelationship[];
+      };
+      media_credits: {
+        Row: {
+          id: string;
+          media_id: string;
+          provider: string;
+          provider_person_id: string | null;
+          person_name: string;
+          character_name: string | null;
+          role_kind: string;
+          billing_order: number;
+          profile_url: string | null;
+          voice_language: string | null;
+          episode_count: number | null;
+          policy_version: number;
+          expires_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          media_id: string;
+          provider: string;
+          provider_person_id?: string | null;
+          person_name: string;
+          character_name?: string | null;
+          role_kind?: string;
+          billing_order?: number;
+          profile_url?: string | null;
+          voice_language?: string | null;
+          episode_count?: number | null;
+          policy_version?: number;
+          expires_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          media_id?: string;
+          provider?: string;
+          provider_person_id?: string | null;
+          person_name?: string;
+          character_name?: string | null;
+          role_kind?: string;
+          billing_order?: number;
+          profile_url?: string | null;
+          voice_language?: string | null;
+          episode_count?: number | null;
           policy_version?: number;
           expires_at?: string | null;
           created_at?: string;
@@ -1547,6 +1700,24 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      read_catalog_response_cache: {
+        Args: {
+          p_cache_key: string;
+        };
+        Returns: Json;
+      };
+      write_catalog_response_cache: {
+        Args: {
+          p_cache_key: string;
+          p_provider: string;
+          p_media_id: string;
+          p_policy_version: number;
+          p_payload: Json;
+          p_fetched_at: string;
+          p_expires_at: string;
+        };
+        Returns: boolean;
+      };
       is_active_account: {
         Args: {
           p_user_id: string;

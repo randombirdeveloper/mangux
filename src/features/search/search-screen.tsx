@@ -1,4 +1,4 @@
-import { useCallback, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   FlatList,
   ScrollView,
@@ -20,11 +20,12 @@ import {
   EmptyState,
   ErrorBanner,
   SectionHeader,
+  Sheet,
   Skeleton,
   TextInput,
 } from '@/components/ui';
 import {
-  getEnabledDiscoveryCategories,
+  getCategoryAvailability,
   resolveAppErrorTranslation,
   resolveMediaTitle,
   useCatalogRepository,
@@ -32,18 +33,64 @@ import {
 } from '@/features/catalog';
 import { useLanguagePreferencesStore } from '@/i18n';
 import { useTheme } from '@/theme';
-import type { CatalogMediaItem } from '@/types';
+import type { CatalogMediaItem, PrimaryMediaKind } from '@/types';
 import { useCatalogSearch, type SearchCategoryFilter } from './use-catalog-search';
 import { useOfflineLibrarySearch } from './use-offline-library-search';
 
 export interface SearchScreenProps {
   readonly scopeId: string;
   readonly onOpenMedia: (mediaId: string) => void;
-  readonly onOpenManualAdd: (prefillTitle?: string) => void;
+  readonly onOpenManualAdd: (prefillTitle?: string, prefillKind?: PrimaryMediaKind) => void;
   readonly repository?: CatalogRepository | undefined;
 }
 
+type SearchReleaseStatusFilter = 'all' | 'ongoing' | 'completed' | 'upcoming' | 'hiatus';
+type SearchSortOrder = 'relevance' | 'newest' | 'topRated';
+
 const SKELETON_ROWS: readonly string[] = ['s-sk-1', 's-sk-2', 's-sk-3', 's-sk-4'];
+const STATUS_FILTER_OPTIONS: readonly SearchReleaseStatusFilter[] = [
+  'all',
+  'ongoing',
+  'completed',
+  'upcoming',
+  'hiatus',
+];
+const SORT_ORDER_OPTIONS: readonly SearchSortOrder[] = ['relevance', 'newest', 'topRated'];
+
+function getNormalizedRating(item: CatalogMediaItem): number {
+  if (item.sourceRating === null || item.sourceRating.scale <= 0) {
+    return -1;
+  }
+  return item.sourceRating.score / item.sourceRating.scale;
+}
+
+function applySearchRefinements(
+  items: readonly CatalogMediaItem[],
+  statusFilter: SearchReleaseStatusFilter,
+  sortOrder: SearchSortOrder,
+): readonly CatalogMediaItem[] {
+  const filtered =
+    statusFilter === 'all'
+      ? items
+      : items.filter((item) => item.releaseStatus === statusFilter);
+
+  if (sortOrder === 'relevance') {
+    return filtered;
+  }
+
+  return [...filtered].sort((left, right) => {
+    if (sortOrder === 'newest') {
+      const leftYear = left.releaseYear ?? -1;
+      const rightYear = right.releaseYear ?? -1;
+      return rightYear - leftYear;
+    }
+    const ratingDelta = getNormalizedRating(right) - getNormalizedRating(left);
+    if (ratingDelta !== 0) {
+      return ratingDelta;
+    }
+    return (right.sourceRating?.voteCount ?? -1) - (left.sourceRating?.voteCount ?? -1);
+  });
+}
 
 export function SearchScreen({
   scopeId,
@@ -58,6 +105,19 @@ export function SearchScreen({
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
+  const [capabilities, setCapabilities] = useState(repository.getProviderCapabilities());
+  const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<SearchReleaseStatusFilter>('all');
+  const [sortOrder, setSortOrder] = useState<SearchSortOrder>('relevance');
+
+  useEffect(() => {
+    setCapabilities(repository.getProviderCapabilities());
+    const unsubscribe = repository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(repository.getProviderCapabilities());
+    });
+    void repository.refreshProviderCapabilities?.();
+    return unsubscribe;
+  }, [repository]);
 
   const search = useCatalogSearch({
     repository,
@@ -72,31 +132,49 @@ export function SearchScreen({
     search.normalizedQuery,
     search.category,
   );
-  const enabledCategories = getEnabledDiscoveryCategories(
-    repository.getProviderCapabilities(),
-  );
+  const searchableCategories = getCategoryAvailability(capabilities)
+    .filter((entry) => entry.searchEnabled || entry.prototypeEnabled)
+    .map((entry) => entry.category);
 
   const categoryOptions: readonly {
     readonly value: SearchCategoryFilter;
     readonly label: string;
   }[] = [
     { value: 'all', label: t('common:mediaKinds.all') },
-    ...enabledCategories.map((category) => ({
+    ...searchableCategories.map((category) => ({
       value: category,
       label: t(`common:mediaKinds.${category}`),
     })),
   ];
+  const searchableCategoryLabels = searchableCategories
+    .map((category) => t(`common:mediaKinds.${category}`))
+    .join(', ');
+  const coverageIncomplete = searchableCategories.length < getCategoryAvailability(capabilities).length;
+
+  const { setCategory: setSearchCategory } = search;
+
+  useEffect(() => {
+    if (search.category !== 'all' && !searchableCategories.includes(search.category)) {
+      setSearchCategory('all');
+    }
+  }, [search.category, searchableCategories, setSearchCategory]);
 
   const handleOpenManualAdd = useCallback(() => {
     const trimmed = search.rawQuery.trim();
-    if (trimmed.length > 0) {
-      onOpenManualAdd(trimmed);
-    } else {
-      onOpenManualAdd();
-    }
-  }, [onOpenManualAdd, search.rawQuery]);
+    onOpenManualAdd(
+      trimmed.length > 0 ? trimmed : undefined,
+      search.category !== 'all' ? search.category : undefined,
+    );
+  }, [onOpenManualAdd, search.category, search.rawQuery]);
+
+  const handleClearRefinementFilters = useCallback(() => {
+    setStatusFilter('all');
+    setSortOrder('relevance');
+  }, []);
 
   const handleClearFilters = useCallback(() => {
+    setStatusFilter('all');
+    setSortOrder('relevance');
     search.setCategory('all');
     search.clear();
   }, [search]);
@@ -139,7 +217,11 @@ export function SearchScreen({
         })()
       : t('errors:unknown');
 
-  const resultsCount = search.totalEstimate ?? search.items.length;
+  const activeFilterCount = (statusFilter !== 'all' ? 1 : 0) + (sortOrder !== 'relevance' ? 1 : 0);
+  const filteredItems = applySearchRefinements(search.items, statusFilter, sortOrder);
+  const hasFilteredOutAllResults = search.items.length > 0 && filteredItems.length === 0;
+  const resultsCount =
+    statusFilter === 'all' ? (search.totalEstimate ?? filteredItems.length) : filteredItems.length;
 
   const resultsHeader = (
     <View style={styles.resultsHeader}>
@@ -239,12 +321,73 @@ export function SearchScreen({
               label={option.label}
               selected={search.category === option.value}
               onPress={() => search.setCategory(option.value)}
+              style={styles.touchChip}
             />
           ))}
         </ChipRow>
+
+        <View style={styles.filterToolbarRow}>
+          <Chip
+            label={t('search:filters')}
+            iconName="options-outline"
+            selected={filterSheetVisible || activeFilterCount > 0}
+            {...(activeFilterCount > 0 ? { badgeCount: activeFilterCount } : {})}
+            onPress={() => setFilterSheetVisible((prev) => !prev)}
+            accessibilityLabel={
+              activeFilterCount > 0
+                ? `${t('search:filters')}, ${t('search:activeFilterCount', { count: activeFilterCount })}`
+                : t('search:filters')
+            }
+            testID="search-filter-toggle-chip"
+            style={styles.touchChip}
+          />
+          {statusFilter !== 'all' ? (
+            <Chip
+              label={t(`common:releaseStatuses.${statusFilter}`)}
+              iconName="close"
+              selected
+              onPress={() => setStatusFilter('all')}
+              accessibilityLabel={`${t('common:actions.remove')}: ${t(`common:releaseStatuses.${statusFilter}`)}`}
+              testID="search-active-status-chip"
+              style={styles.touchChip}
+            />
+          ) : null}
+          {sortOrder !== 'relevance' ? (
+            <Chip
+              label={t(`search:sort.${sortOrder}`)}
+              iconName="close"
+              selected
+              onPress={() => setSortOrder('relevance')}
+              accessibilityLabel={`${t('common:actions.remove')}: ${t(`search:sort.${sortOrder}`)}`}
+              testID="search-active-sort-chip"
+              style={styles.touchChip}
+            />
+          ) : null}
+          {activeFilterCount > 0 ? (
+            <Button
+              label={t('search:clearFilters')}
+              variant="ghost"
+              size="md"
+              onPress={handleClearRefinementFilters}
+              testID="search-clear-filters-button"
+            />
+          ) : null}
+        </View>
       </View>
 
       <View style={[styles.body, { paddingHorizontal: spacing.lg }]}>
+        {coverageIncomplete ? (
+          <Text
+            style={[
+              typography.caption,
+              { color: colors.muted, paddingTop: spacing.sm },
+            ]}
+          >
+            {searchableCategories.length === 0
+              ? t('search:coverageNoneDescription')
+              : t('search:coverageUnavailableDescription', { categories: searchableCategoryLabels })}
+          </Text>
+        ) : null}
         {search.status === 'idle' ? (
           <ScrollView
             contentContainerStyle={styles.scrollStateContent}
@@ -361,13 +504,24 @@ export function SearchScreen({
 
         {search.status === 'results' || search.status === 'partial' ? (
           <FlatList
-            data={search.items}
+            data={filteredItems}
             keyExtractor={(item) => item.id}
             renderItem={renderResultCard}
             ListHeaderComponent={resultsHeader}
             ListFooterComponent={resultsFooter}
             ListEmptyComponent={
-              search.status === 'partial' ? (
+              hasFilteredOutAllResults ? (
+                <EmptyState
+                  iconName="options-outline"
+                  title={t('search:filteredEmptyTitle')}
+                  description={t('search:filteredEmptyDescription')}
+                  primaryAction={{
+                    label: t('search:clearFilters'),
+                    onPress: handleClearRefinementFilters,
+                  }}
+                  testID="search-filtered-empty-state"
+                />
+              ) : search.status === 'partial' ? (
                 <EmptyState
                   title={t('search:partialTitle')}
                   description={t('search:partialDescription')}
@@ -390,6 +544,86 @@ export function SearchScreen({
           />
         ) : null}
       </View>
+
+      <Sheet
+        visible={filterSheetVisible}
+        title={t('search:filters')}
+        onClose={() => setFilterSheetVisible(false)}
+        testID="search-filter-sheet"
+        footer={
+          <View style={styles.sheetFooter}>
+            <Button
+              label={t('search:clearFilters')}
+              variant="secondary"
+              disabled={activeFilterCount === 0}
+              onPress={handleClearRefinementFilters}
+              style={styles.sheetFooterButton}
+              testID="search-sheet-clear-filters-button"
+            />
+            <Button
+              label={t('common:actions.done')}
+              variant="primary"
+              onPress={() => setFilterSheetVisible(false)}
+              style={styles.sheetFooterButton}
+              testID="search-sheet-done-button"
+            />
+          </View>
+        }
+      >
+        <View style={styles.sheetSection}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('search:statusLabel')}
+          </Text>
+          <View style={styles.filterChipGroup}>
+            {STATUS_FILTER_OPTIONS.map((option) => (
+              <Chip
+                key={option}
+                label={
+                  option === 'all'
+                    ? t('search:allStatuses')
+                    : t(`common:releaseStatuses.${option}`)
+                }
+                selected={statusFilter === option}
+                onPress={() => setStatusFilter(option)}
+                style={styles.touchChip}
+                testID={`search-status-filter-${option}`}
+              />
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.sheetSection}>
+          <Text
+            style={{
+              color: colors.text,
+              fontSize: typography.label.fontSize,
+              lineHeight: typography.label.lineHeight,
+              fontWeight: '700',
+            }}
+          >
+            {t('search:sortLabel')}
+          </Text>
+          <View style={styles.filterChipGroup}>
+            {SORT_ORDER_OPTIONS.map((option) => (
+              <Chip
+                key={option}
+                label={t(`search:sort.${option}`)}
+                selected={sortOrder === option}
+                onPress={() => setSortOrder(option)}
+                style={styles.touchChip}
+                testID={`search-sort-option-${option}`}
+              />
+            ))}
+          </View>
+        </View>
+      </Sheet>
     </View>
   );
 }
@@ -441,5 +675,29 @@ const styles = StyleSheet.create({
   outsideCatalogSection: {
     gap: 11,
     marginTop: 4,
+  },
+  touchChip: {
+    minHeight: 44,
+  },
+  filterToolbarRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sheetSection: {
+    gap: 8,
+  },
+  filterChipGroup: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sheetFooter: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  sheetFooterButton: {
+    flex: 1,
   },
 });

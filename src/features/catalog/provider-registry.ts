@@ -35,6 +35,7 @@ export interface ProviderCapabilityDescriptor {
 export interface CategoryAvailability {
   readonly category: PrimaryMediaKind;
   readonly liveDiscoveryEnabled: boolean;
+  readonly searchEnabled: boolean;
   readonly prototypeEnabled: boolean;
   readonly manualAddSupported: boolean;
   readonly activeProviders: readonly ProviderId[];
@@ -55,6 +56,7 @@ export const ALL_PRIMARY_MEDIA_KINDS: readonly PrimaryMediaKind[] = [
   'anime',
   'manga',
   'manhwa',
+  'manhua',
 ];
 
 export const ALL_DISCOVER_SORTS: readonly DiscoverSort[] = [
@@ -170,7 +172,7 @@ export function createLiveProviderCapabilities(
     {
       provider: 'kitsu',
       mode: kitsuMode,
-      categories: ['anime', 'manga', 'manhwa'],
+      categories: ['anime', 'manga', 'manhwa', 'manhua'],
       supportedSorts: ['popular', 'trending', 'topRated'],
       supportsLiveDiscovery: isModeActive(kitsuMode),
       supportsSearch: isModeActive(kitsuMode),
@@ -214,9 +216,9 @@ export function createLiveProviderCapabilities(
     {
       provider: 'mangaupdates',
       mode: mangaupdatesMode,
-      categories: ['manga', 'manhwa'],
-      supportedSorts: ['popular', 'releaseDate', 'topRated'],
-      supportsLiveDiscovery: isModeActive(mangaupdatesMode),
+      categories: ['manga', 'manhwa', 'manhua'],
+      supportedSorts: [],
+      supportsLiveDiscovery: false,
       supportsSearch: isModeActive(mangaupdatesMode),
       supportsExternalIdLookup: isModeActive(mangaupdatesMode),
       allowPublicProfileDisplay: false,
@@ -288,6 +290,9 @@ export function getCategoryAvailability(
         capability.supportsLiveDiscovery &&
         capability.categories.includes(category),
     );
+    const activeSearchProviders = capabilities.filter(
+      (capability) => capability.mode !== 'disabled' && capability.supportsSearch && capability.categories.includes(category),
+    );
     const prototypeEnabled = activeDiscoveryProviders.some(
       (capability) => capability.provider === 'prototype',
     );
@@ -304,6 +309,7 @@ export function getCategoryAvailability(
     return {
       category,
       liveDiscoveryEnabled,
+      searchEnabled: activeSearchProviders.some((capability) => capability.provider !== 'prototype'),
       prototypeEnabled,
       manualAddSupported,
       activeProviders: activeDiscoveryProviders.map((provider) => provider.provider),

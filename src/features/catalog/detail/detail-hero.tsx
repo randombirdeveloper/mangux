@@ -1,12 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useEffect, useState, type ReactElement } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { Badge, ScrimGradient } from '@/components/ui';
 import { formatDurationMinutes, formatLocalizedNumber } from '@/i18n';
-import { useTheme } from '@/theme';
+import { isPressableHovered, useTheme } from '@/theme';
 import type {
   CatalogMediaDetail,
   MediaKind,
@@ -26,6 +26,8 @@ export interface DetailHeroProps {
   readonly onPosterError: () => void;
   readonly uiLanguage: UiLanguage;
   readonly noStore?: boolean;
+  readonly hasTrailer?: boolean;
+  readonly onWatchTrailer?: () => void;
 }
 
 export function DetailHero({
@@ -38,9 +40,11 @@ export function DetailHero({
   onPosterError,
   uiLanguage,
   noStore = false,
+  hasTrailer = false,
+  onWatchTrailer,
 }: DetailHeroProps): ReactElement {
   const { t } = useTranslation(['common', 'catalog', 'library']);
-  const { colors, spacing, typography, reduceMotion } = useTheme();
+  const { colors, radii, spacing, typography, highContrast, reduceMotion } = useTheme();
   const [backdropFailed, setBackdropFailed] = useState(false);
 
   useEffect(() => {
@@ -218,6 +222,47 @@ export function DetailHero({
             {t('catalog:detail.trackingStatusLine', { status: trackingStatus })}
           </Text>
         ) : null}
+        {hasTrailer && onWatchTrailer !== undefined ? (
+          <View style={styles.trailerActionRow}>
+            <Pressable
+              onPress={onWatchTrailer}
+              accessibilityRole="button"
+              accessibilityLabel={t('catalog:detail.watchTrailerA11y', {
+                title: displayTitle,
+              })}
+              testID="detail-hero-watch-trailer"
+              style={(state) => {
+                const hovered = isPressableHovered(state);
+                return [
+                  styles.trailerButton,
+                  {
+                    backgroundColor: colors.heroActionBg,
+                    borderColor: highContrast ? colors.focus : colors.borderSubtle,
+                    borderWidth: highContrast ? 2 : 1,
+                    borderRadius: radii.pill,
+                    opacity: state.pressed ? 0.84 : hovered ? 0.92 : 1,
+                    transform: reduceMotion
+                      ? undefined
+                      : [{ scale: state.pressed ? 0.97 : hovered ? 1.02 : 1 }],
+                  },
+                ];
+              }}
+            >
+              <Ionicons name="play" size={16} color={colors.heroActionText} />
+              <Text
+                style={{
+                  color: colors.heroActionText,
+                  fontSize: typography.caption.fontSize,
+                  lineHeight: typography.caption.lineHeight,
+                  fontWeight: '700',
+                }}
+                numberOfLines={1}
+              >
+                {t('catalog:detail.watchTrailer')}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -226,7 +271,8 @@ export function DetailHero({
 const styles = StyleSheet.create({
   heroContainer: {
     width: '100%',
-    height: 268,
+    minHeight: 288,
+    paddingTop: 56,
     position: 'relative',
     overflow: 'hidden',
     justifyContent: 'flex-end',
@@ -264,5 +310,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+  },
+  trailerActionRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  trailerButton: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    alignSelf: 'flex-start',
   },
 });

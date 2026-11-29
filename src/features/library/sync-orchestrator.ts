@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { getIsOnline } from '@/lib/network';
+import { reportError, reportTechnicalHealthEvent } from '@/lib/observability';
 import { appQueryClient, clearScopedQueryCache } from '@/lib/query';
 import { createAppError, type AppError } from '@/types';
 import { flushOutbox, type FlushOutboxResult, type OutboxSyncAdapter } from './outbox';
@@ -84,6 +85,7 @@ export interface LibrarySyncOrchestratorOptions {
   readonly random?: (() => number) | undefined;
   readonly setTimeoutFn?: ((callback: () => void, ms: number) => ReturnType<typeof setTimeout>) | undefined;
   readonly clearTimeoutFn?: ((handle: ReturnType<typeof setTimeout>) => void) | undefined;
+  readonly nowMs?: (() => number) | undefined;
 }
 
 export class LibrarySyncOrchestrator {
@@ -103,6 +105,7 @@ export class LibrarySyncOrchestrator {
   private readonly random: () => number;
   private readonly setTimeoutFn: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
   private readonly clearTimeoutFn: (handle: ReturnType<typeof setTimeout>) => void;
+  private readonly nowMs: () => number;
 
   private activeScopeId = GUEST_SCOPE_ID;
   private isAuthenticated = false;
@@ -134,6 +137,7 @@ export class LibrarySyncOrchestrator {
     this.random = options.random ?? Math.random;
     this.setTimeoutFn = options.setTimeoutFn ?? ((cb, ms) => setTimeout(cb, ms));
     this.clearTimeoutFn = options.clearTimeoutFn ?? ((handle) => clearTimeout(handle));
+    this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
   public getActiveScopeId(): string {
@@ -312,6 +316,7 @@ export class LibrarySyncOrchestrator {
       return abortedResult;
     }
 
+    const cycleStartedAtMs = this.nowMs();
     this.onSyncStarted?.(scopeId);
 
     let flushResult: FlushOutboxResult | null = null;
@@ -324,9 +329,11 @@ export class LibrarySyncOrchestrator {
       });
 
       if (isStale() || flushResult.stoppedReason === 'aborted') {
-        const abortedResult: SyncCycleResult = { status: 'aborted', scopeId };
-        this.onSyncCycleFinished?.(abortedResult);
-        return abortedResult;
+        return this.finalizeCycle(
+          { status: 'aborted', scopeId },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
 
       if (
@@ -339,8 +346,7 @@ export class LibrarySyncOrchestrator {
 
       if (flushResult.stoppedReason === 'accountDeleted') {
         const deletedResult = await this.handleAccountDeletion(scopeId);
-        this.onSyncCycleFinished?.(deletedResult);
-        return deletedResult;
+        return this.finalizeCycle(deletedResult, cycleStartedAtMs, flushResult);
       }
 
       if (flushResult.stoppedReason === 'authError') {
@@ -353,9 +359,11 @@ export class LibrarySyncOrchestrator {
           retryable: false,
         });
         this.handleAuthFailure(authError);
-        const authResult: SyncCycleResult = { status: 'authError', scopeId, error: authError };
-        this.onSyncCycleFinished?.(authResult);
-        return authResult;
+        return this.finalizeCycle(
+          { status: 'authError', scopeId, error: authError },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
 
       if (flushResult.stoppedReason === 'networkError') {
@@ -371,14 +379,16 @@ export class LibrarySyncOrchestrator {
           pull: options.pull,
           flush: true,
         });
-        const networkResult: SyncCycleResult = {
-          status: 'networkError',
-          scopeId,
-          error: networkError,
-          nextRetryMs,
-        };
-        this.onSyncCycleFinished?.(networkResult);
-        return networkResult;
+        return this.finalizeCycle(
+          {
+            status: 'networkError',
+            scopeId,
+            error: networkError,
+            nextRetryMs,
+          },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
     }
 
@@ -391,15 +401,16 @@ export class LibrarySyncOrchestrator {
       );
 
       if (isStale() || pullResult.status === 'aborted') {
-        const abortedResult: SyncCycleResult = { status: 'aborted', scopeId };
-        this.onSyncCycleFinished?.(abortedResult);
-        return abortedResult;
+        return this.finalizeCycle(
+          { status: 'aborted', scopeId },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
 
       if (pullResult.status === 'accountDeleted') {
         const deletedResult = await this.handleAccountDeletion(scopeId);
-        this.onSyncCycleFinished?.(deletedResult);
-        return deletedResult;
+        return this.finalizeCycle(deletedResult, cycleStartedAtMs, flushResult);
       }
 
       if (pullResult.status === 'authError') {
@@ -407,9 +418,11 @@ export class LibrarySyncOrchestrator {
           this.onSyncCompleted?.(scopeId);
         }
         this.handleAuthFailure(pullResult.error);
-        const authResult: SyncCycleResult = { status: 'authError', scopeId, error: pullResult.error };
-        this.onSyncCycleFinished?.(authResult);
-        return authResult;
+        return this.finalizeCycle(
+          { status: 'authError', scopeId, error: pullResult.error },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
 
       if (pullResult.status === 'networkError') {
@@ -420,14 +433,16 @@ export class LibrarySyncOrchestrator {
           pull: true,
           flush: options.flush,
         });
-        const networkResult: SyncCycleResult = {
-          status: 'networkError',
-          scopeId,
-          error: pullResult.error,
-          nextRetryMs,
-        };
-        this.onSyncCycleFinished?.(networkResult);
-        return networkResult;
+        return this.finalizeCycle(
+          {
+            status: 'networkError',
+            scopeId,
+            error: pullResult.error,
+            nextRetryMs,
+          },
+          cycleStartedAtMs,
+          flushResult,
+        );
       }
 
       if (
@@ -445,14 +460,39 @@ export class LibrarySyncOrchestrator {
       this.onSyncCompleted?.(scopeId);
     }
 
-    const completedResult: SyncCycleResult = {
-      status: 'completed',
-      scopeId,
+    return this.finalizeCycle(
+      {
+        status: 'completed',
+        scopeId,
+        flushResult,
+        pullResult,
+      },
+      cycleStartedAtMs,
       flushResult,
-      pullResult,
-    };
-    this.onSyncCycleFinished?.(completedResult);
-    return completedResult;
+    );
+  }
+
+  private finalizeCycle(
+    result: SyncCycleResult,
+    cycleStartedAtMs: number,
+    flushResult: FlushOutboxResult | null,
+  ): SyncCycleResult {
+    const durationMs = Math.max(0, this.nowMs() - cycleStartedAtMs);
+    reportTechnicalHealthEvent('sync', 'cycle_completed', {
+      status: result.status,
+      durationMs,
+      failureCount: this.failureCount,
+      conflictCount: flushResult?.conflictCount ?? 0,
+      failedCount: flushResult?.failedCount ?? 0,
+    });
+    if (result.status === 'authError' || result.status === 'networkError') {
+      reportError('sync.cycle', result.error, {
+        status: result.status,
+        errorKind: result.error.kind,
+      });
+    }
+    this.onSyncCycleFinished?.(result);
+    return result;
   }
 
   private async handleAccountDeletion(scopeId: string): Promise<SyncCycleResult> {

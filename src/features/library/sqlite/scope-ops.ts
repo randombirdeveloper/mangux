@@ -10,9 +10,12 @@ import {
 import {
   findUnitProgress,
   getEntryFromDriver,
+  getMonthlyGoalsFromDriver,
   insertUserMedia,
   listEntriesFromDriver,
+  listEntryTagsFromDriver,
   listManualMediaFromDriver,
+  listReleaseRemindersFromDriver,
   listTrackingEventsFromDriver,
   listUnitProgressFromDriver,
   updateUserMedia,
@@ -190,11 +193,15 @@ export async function exportScopeData(
   now: () => string,
   scopeId: string,
 ): Promise<ScopeExportData> {
-  const [entries, unitProgress, manualMedia] = await Promise.all([
-    listEntriesFromDriver(driver, scopeId),
-    listUnitProgressFromDriver(driver, scopeId),
-    listManualMediaFromDriver(driver, scopeId),
-  ]);
+  const [entries, unitProgress, manualMedia, entryTags, monthlyGoals, releaseReminders] =
+    await Promise.all([
+      listEntriesFromDriver(driver, scopeId),
+      listUnitProgressFromDriver(driver, scopeId),
+      listManualMediaFromDriver(driver, scopeId),
+      listEntryTagsFromDriver(driver, scopeId),
+      getMonthlyGoalsFromDriver(driver, scopeId),
+      listReleaseRemindersFromDriver(driver, scopeId),
+    ]);
 
   return {
     exportedAt: now(),
@@ -234,6 +241,25 @@ export async function exportScopeData(
       lastChapterLabel: manual.lastChapterLabel,
       releaseStatus: manual.releaseStatus,
     })),
+    entryTags: entryTags.map((tag) => ({
+      mediaId: tag.mediaId,
+      tagName: tag.tagName,
+      createdAt: tag.createdAt,
+    })),
+    monthlyGoals:
+      monthlyGoals !== null
+        ? {
+            moviesTarget: monthlyGoals.moviesTarget,
+            episodesTarget: monthlyGoals.episodesTarget,
+            chaptersTarget: monthlyGoals.chaptersTarget,
+            updatedAt: monthlyGoals.updatedAt,
+          }
+        : null,
+    releaseReminders: releaseReminders.map((reminder) => ({
+      mediaId: reminder.mediaId,
+      enabled: reminder.enabled,
+      updatedAt: reminder.updatedAt,
+    })),
   };
 }
 
@@ -242,6 +268,9 @@ export async function purgeScopeData(driver: SqliteDriver, scopeId: string): Pro
     await driver.run('DELETE FROM sync_outbox WHERE scope_id = ?', [scopeId]);
     await driver.run('DELETE FROM tracking_events WHERE scope_id = ?', [scopeId]);
     await driver.run('DELETE FROM user_unit_progress WHERE scope_id = ?', [scopeId]);
+    await driver.run('DELETE FROM local_entry_tags WHERE scope_id = ?', [scopeId]);
+    await driver.run('DELETE FROM local_release_reminders WHERE scope_id = ?', [scopeId]);
+    await driver.run('DELETE FROM local_goals WHERE scope_id = ?', [scopeId]);
     await driver.run('DELETE FROM user_media WHERE scope_id = ?', [scopeId]);
     await driver.run('DELETE FROM local_manual_media WHERE scope_id = ?', [scopeId]);
     await driver.run('DELETE FROM local_profile WHERE scope_id = ?', [scopeId]);

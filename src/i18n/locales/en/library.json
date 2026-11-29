@@ -158,5 +158,56 @@
     "conflictBanner_one": "{{count}} entry has a sync conflict needing your decision.",
     "conflictBanner_other": "{{count}} entries have sync conflicts needing your decision.",
     "offlinePending": "You are offline. Changes are safely queued on this device."
+  },
+  "tags": {
+    "sectionTitle": "Tags & collections",
+    "filterA11y": "Filter by tag",
+    "customInputLabel": "Custom tag",
+    "customInputPlaceholder": "Add custom tag...",
+    "starters": {
+      "weekend": "Weekend",
+      "withFriends": "Watch with friends",
+      "shortSeries": "Short series"
+    }
+  },
+  "batch": {
+    "enterA11y": "Select multiple titles",
+    "exitA11y": "Exit selection mode",
+    "selectEntryA11y": "Select {{title}}",
+    "selectedCount": "{{count}} selected",
+    "selectAll": "Select all",
+    "actionsButton": "Actions",
+    "sheetTitle": "Batch actions ({{count}})",
+    "applyTagTitle": "Add tag",
+    "removeTagTitle": "Remove tag",
+    "updateStatusTitle": "Change status",
+    "tagAddedToast": "Added \"{{tag}}\" to {{count}} titles.",
+    "tagRemovedToast": "Removed \"{{tag}}\" from {{count}} titles.",
+    "statusUpdatedToast": "Updated {{count}} titles to {{status}}."
+  },
+  "whatNext": {
+    "openA11y": "What should I watch or read next?",
+    "title": "What should I watch / read next?",
+    "categoryLabel": "Category",
+    "durationLabel": "Length",
+    "durations": {
+      "any": "Any",
+      "quick": "Quick",
+      "medium": "Medium",
+      "long": "Long"
+    },
+    "includePausedLabel": "Include paused titles",
+    "recommendationBadge": "1 of {{count}} matches",
+    "bucketLabels": {
+      "quick": "Quick pick",
+      "medium": "Medium length",
+      "long": "Long run",
+      "unknown": "Length unknown"
+    },
+    "durationUnknown": "Length unknown",
+    "pickAnother": "Pick another",
+    "startAction": "Start",
+    "emptyTitle": "No planned titles found",
+    "emptyDescription": "Add titles to Planned or adjust filters to get a recommendation."
   }
 }

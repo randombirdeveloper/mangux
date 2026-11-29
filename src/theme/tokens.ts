@@ -35,6 +35,46 @@ export interface TierSwatchToken {
 
 export type TierColorPalette = Readonly<Record<TierColorKey, TierSwatchToken>>;
 
+export type RatingTierKey =
+  | 'absoluteCinema'
+  | 'awesome'
+  | 'great'
+  | 'good'
+  | 'regular'
+  | 'bad'
+  | 'garbage'
+  | 'unrated';
+
+export const RATING_TIER_KEYS: readonly RatingTierKey[] = [
+  'absoluteCinema',
+  'awesome',
+  'great',
+  'good',
+  'regular',
+  'bad',
+  'garbage',
+  'unrated',
+];
+
+export const RATED_TIER_KEYS: readonly Exclude<RatingTierKey, 'unrated'>[] = [
+  'absoluteCinema',
+  'awesome',
+  'great',
+  'good',
+  'regular',
+  'bad',
+  'garbage',
+];
+
+export interface RatingTierSwatchToken {
+  readonly background: string;
+  readonly text: string;
+  readonly border: string;
+  readonly dot: string;
+}
+
+export type RatingTierPalette = Readonly<Record<RatingTierKey, RatingTierSwatchToken>>;
+
 export interface ThemeColorTokens {
   readonly surface: string;
   readonly surfaceRaised: string;
@@ -128,6 +168,7 @@ export interface ResolvedTheme {
   readonly textScaleMultiplier: number;
   readonly colors: ThemeColorTokens;
   readonly tierColors: TierColorPalette;
+  readonly ratingTierColors: RatingTierPalette;
   readonly spacing: ThemeSpacingTokens;
   readonly radii: ThemeRadiiTokens;
   readonly typography: ThemeTypographyTokens;
@@ -739,6 +780,210 @@ const LIGHT_TIER_COLORS_HIGH_CONTRAST: TierColorPalette = {
   },
 };
 
+const DARK_RATING_TIER_COLORS: RatingTierPalette = {
+  absoluteCinema: {
+    background: '#1D64C8',
+    text: '#FFFFFF',
+    border: '#60A5FA',
+    dot: '#58A6FF',
+  },
+  awesome: {
+    background: '#1F5E34',
+    text: '#FFFFFF',
+    border: '#47B568',
+    dot: '#3DA85C',
+  },
+  great: {
+    background: '#54B865',
+    text: '#08140B',
+    border: '#7AD689',
+    dot: '#54B865',
+  },
+  good: {
+    background: '#F4D35E',
+    text: '#141004',
+    border: '#FCE588',
+    dot: '#F4D35E',
+  },
+  regular: {
+    background: '#E5953A',
+    text: '#160C02',
+    border: '#F5B76E',
+    dot: '#E5953A',
+  },
+  bad: {
+    background: '#C93B34',
+    text: '#FFFFFF',
+    border: '#F87171',
+    dot: '#EF5350',
+  },
+  garbage: {
+    background: '#6D3B8E',
+    text: '#FFFFFF',
+    border: '#C084FC',
+    dot: '#A66DD4',
+  },
+  unrated: {
+    background: '#252832',
+    text: '#B4BCCB',
+    border: '#7A8399',
+    dot: '#8E97AD',
+  },
+};
+
+const DARK_RATING_TIER_COLORS_HIGH_CONTRAST: RatingTierPalette = {
+  absoluteCinema: {
+    background: '#0E448A',
+    text: '#FFFFFF',
+    border: '#93C5FD',
+    dot: '#79B8FF',
+  },
+  awesome: {
+    background: '#154C28',
+    text: '#FFFFFF',
+    border: '#86EFAC',
+    dot: '#5CC97A',
+  },
+  great: {
+    background: '#65C975',
+    text: '#050E07',
+    border: '#A7F3B5',
+    dot: '#65C975',
+  },
+  good: {
+    background: '#F9DF74',
+    text: '#0B0802',
+    border: '#FEF08A',
+    dot: '#F9DF74',
+  },
+  regular: {
+    background: '#F0A44B',
+    text: '#0D0701',
+    border: '#FED7AA',
+    dot: '#F0A44B',
+  },
+  bad: {
+    background: '#9E1C17',
+    text: '#FFFFFF',
+    border: '#FCA5A5',
+    dot: '#FF706B',
+  },
+  garbage: {
+    background: '#58297A',
+    text: '#FFFFFF',
+    border: '#D8B4FE',
+    dot: '#BE8AF0',
+  },
+  unrated: {
+    background: '#1B1E26',
+    text: '#E5EAF2',
+    border: '#A9B3C7',
+    dot: '#B8C1D4',
+  },
+};
+
+const LIGHT_RATING_TIER_COLORS: RatingTierPalette = {
+  absoluteCinema: {
+    background: '#1D64C8',
+    text: '#FFFFFF',
+    border: '#134896',
+    dot: '#1D64C8',
+  },
+  awesome: {
+    background: '#1F5E34',
+    text: '#FFFFFF',
+    border: '#144324',
+    dot: '#1F5E34',
+  },
+  great: {
+    background: '#54B865',
+    text: '#08140B',
+    border: '#1E7A32',
+    dot: '#25853B',
+  },
+  good: {
+    background: '#F4D35E',
+    text: '#141004',
+    border: '#8A6500',
+    dot: '#9E7400',
+  },
+  regular: {
+    background: '#E5953A',
+    text: '#160C02',
+    border: '#9A4D06',
+    dot: '#B55D08',
+  },
+  bad: {
+    background: '#C93B34',
+    text: '#FFFFFF',
+    border: '#991B1B',
+    dot: '#C93B34',
+  },
+  garbage: {
+    background: '#6D3B8E',
+    text: '#FFFFFF',
+    border: '#4F256B',
+    dot: '#6D3B8E',
+  },
+  unrated: {
+    background: '#DCE3EC',
+    text: '#334155',
+    border: '#64748B',
+    dot: '#64748B',
+  },
+};
+
+const LIGHT_RATING_TIER_COLORS_HIGH_CONTRAST: RatingTierPalette = {
+  absoluteCinema: {
+    background: '#0E448A',
+    text: '#FFFFFF',
+    border: '#0A3166',
+    dot: '#0E448A',
+  },
+  awesome: {
+    background: '#134424',
+    text: '#FFFFFF',
+    border: '#0C2E18',
+    dot: '#134424',
+  },
+  great: {
+    background: '#6ED07E',
+    text: '#040A05',
+    border: '#145924',
+    dot: '#1A6E2D',
+  },
+  good: {
+    background: '#F7DA6B',
+    text: '#0A0801',
+    border: '#6B4D00',
+    dot: '#7D5B00',
+  },
+  regular: {
+    background: '#ED9E42',
+    text: '#0B0501',
+    border: '#7A3A04',
+    dot: '#914605',
+  },
+  bad: {
+    background: '#991B1B',
+    text: '#FFFFFF',
+    border: '#701111',
+    dot: '#991B1B',
+  },
+  garbage: {
+    background: '#532473',
+    text: '#FFFFFF',
+    border: '#3B1754',
+    dot: '#532473',
+  },
+  unrated: {
+    background: '#CBD5E1',
+    text: '#0F172A',
+    border: '#445064',
+    dot: '#445064',
+  },
+};
+
 const DARK_CHART_COLORS: readonly [string, string, string, string, string, string] = [
   '#FF8B9E',
   '#C9A8F0',
@@ -914,6 +1159,15 @@ export function resolveTheme(input: ThemeResolutionInput): ResolvedTheme {
         ? LIGHT_TIER_COLORS_HIGH_CONTRAST
         : LIGHT_TIER_COLORS;
 
+  const ratingTierColors =
+    resolvedMode === 'dark'
+      ? input.highContrast
+        ? DARK_RATING_TIER_COLORS_HIGH_CONTRAST
+        : DARK_RATING_TIER_COLORS
+      : input.highContrast
+        ? LIGHT_RATING_TIER_COLORS_HIGH_CONTRAST
+        : LIGHT_RATING_TIER_COLORS;
+
   const multiplier = getTextScaleMultiplier(input.largeTextScale);
 
   const borderHover = input.highContrast
@@ -979,6 +1233,7 @@ export function resolveTheme(input: ThemeResolutionInput): ResolvedTheme {
       chartColors: resolvedMode === 'dark' ? DARK_CHART_COLORS : LIGHT_CHART_COLORS,
     },
     tierColors,
+    ratingTierColors,
     spacing: THEME_SPACING,
     radii: THEME_RADII,
     typography: buildTypographyTokens(multiplier),

@@ -130,13 +130,53 @@ export type ConflictResolutionChoice = z.infer<typeof conflictResolutionChoiceSc
 
 export type LibraryListSortBy = 'updatedAt' | 'lastProgressAt' | 'title' | 'rating';
 
+export type LibrarySmartFilter = 'none' | 'unfinished' | 'stale';
+
 export interface LibraryListFilter {
   readonly status?: TrackingStatus;
   readonly mediaKind?: MediaKind;
   readonly searchQuery?: string;
+  readonly tag?: string;
   readonly sortBy?: LibraryListSortBy;
+  readonly smartFilter?: LibrarySmartFilter;
+  readonly staleBeforeIso?: string;
   readonly limit?: number;
   readonly offset?: number;
+}
+
+export interface EntryTagRecord {
+  readonly scopeId: string;
+  readonly mediaId: string;
+  readonly tagName: string;
+  readonly normalizedTag: string;
+  readonly createdAt: string;
+}
+
+export interface MonthlyGoalTargets {
+  readonly scopeId: string;
+  readonly moviesTarget: number | null;
+  readonly episodesTarget: number | null;
+  readonly chaptersTarget: number | null;
+  readonly updatedAt: string;
+}
+
+export interface ReleaseReminderRecord {
+  readonly scopeId: string;
+  readonly mediaId: string;
+  readonly enabled: boolean;
+  readonly updatedAt: string;
+}
+
+export interface LibraryStatusSummary {
+  readonly totalCount: number;
+  readonly byStatus: Readonly<Record<TrackingStatus, number>>;
+}
+
+export interface EntryProgressSummary {
+  readonly mediaId: string;
+  readonly activeRunId: string;
+  readonly activeRunCompletedCount: number;
+  readonly activeRunCompletedUnitIds: readonly string[];
 }
 
 export interface OutboxSummary {
@@ -444,6 +484,22 @@ export interface ScopeExportData {
     readonly runtimeMinutes: number | null;
     readonly lastChapterLabel: string | null;
     readonly releaseStatus: MediaReleaseStatus;
+  }>;
+  readonly entryTags?: ReadonlyArray<{
+    readonly mediaId: string;
+    readonly tagName: string;
+    readonly createdAt: string;
+  }>;
+  readonly monthlyGoals?: {
+    readonly moviesTarget: number | null;
+    readonly episodesTarget: number | null;
+    readonly chaptersTarget: number | null;
+    readonly updatedAt: string;
+  } | null;
+  readonly releaseReminders?: ReadonlyArray<{
+    readonly mediaId: string;
+    readonly enabled: boolean;
+    readonly updatedAt: string;
   }>;
 }
 

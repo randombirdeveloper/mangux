@@ -42,6 +42,7 @@ function buildMergeBatchRpcPayload(payload: GuestMergeCommitPayload): Json {
       isManual: entry.isManual,
       snapshotTitle: entry.snapshotTitle,
       snapshotPosterUrl: entry.snapshotPosterUrl,
+      externalRef: entry.mediaId,
       resolution,
     };
   });

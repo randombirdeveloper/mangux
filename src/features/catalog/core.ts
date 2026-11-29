@@ -57,6 +57,7 @@ export {
   homeShelvesResponseSchema,
   isAbortError,
   mediaDetailResponseSchema,
+  personDetailResponseSchema,
   type CatalogFreshness,
   type CatalogPageResponse,
   type CatalogRepository,
@@ -66,6 +67,8 @@ export {
   type HomeShelvesResponse,
   type MediaDetailResponse,
   type MediaDetailsRequest,
+  type PersonDetailResponse,
+  type PersonDetailsRequest,
   type SearchRequest,
 } from './repository';
 
@@ -96,9 +99,13 @@ export {
 
 export {
   createMediaDetailsQueryKey,
+  useBatchMediaDetails,
   useMediaDetails,
+  type MediaDetailsEpisodeRatingsVariant,
   type MediaDetailsQueryKey,
   type MediaDetailsQueryKeyParams,
+  type UseBatchMediaDetailsOptions,
+  type UseBatchMediaDetailsResult,
   type UseMediaDetailsOptions,
   type UseMediaDetailsResult,
 } from './use-media-details';

@@ -101,17 +101,52 @@
   },
   "csv": {
     "title": "CSV listesini içe aktar",
-    "description": "title, kind ve isteğe bağlı mediaId sütunları içeren CSV yapıştır.",
+    "description": "title, kind ve isteğe bağlı status, score, progress, not ve etiket sütunları içeren CSV yapıştır veya seç.",
     "inputLabel": "CSV içeriği",
-    "placeholder": "title,kind,mediaId\nRuhların Kaçışı,movie,tmdb:129",
-    "formatHint": "title ve kind sütunlarını kullan. mediaId isteğe bağlıdır. En fazla 500 satır ve 100.000 karakter.",
+    "placeholder": "title,kind,mediaId,status,score,progress,tags\nRuhların Kaçışı,movie,tmdb:129,completed,9.5,1,Hafta sonu",
+    "formatHint": "title ve kind sütunlarını kullan (veya özel sütunları eşle). İsteğe bağlı: mediaId, status, score, progress, privateNote, tags. En fazla 500 satır.",
     "preview": "Önizle",
     "confirm": "Güvenli satırları içe aktar",
+    "pickFile": "CSV dosyası seç",
+    "filePickerUnavailable": "Bu cihazda dosya seçici kullanılamıyor. CSV metnini aşağıya yapıştırabilirsin.",
+    "fileReadFailed": "Seçilen CSV dosyası okunamadı. CSV metnini aşağıya yapıştırabilirsin.",
+    "mapping": {
+      "title": "Sütun eşleme",
+      "summary": "{{columns}} sütun · {{rows}} veri satırı",
+      "edit": "Eşlemeyi düzenle",
+      "hide": "Gizle",
+      "unmapped": "Eşlenmedi",
+      "defaultKindLabel": "Varsayılan kategori",
+      "fields": {
+        "title": "Başlık",
+        "kind": "Kategori",
+        "mediaId": "Eser kimliği",
+        "status": "Durum",
+        "score": "Puan",
+        "progress": "İlerleme",
+        "privateNote": "Özel not",
+        "tags": "Etiketler"
+      }
+    },
+    "previewCounts": {
+      "new": "{{count}} yeni",
+      "conflicts": "{{count}} mevcut",
+      "duplicateFile": "{{count}} CSV tekrarı"
+    },
+    "conflictPolicy": {
+      "label": "Mevcut kayıt politikası",
+      "skipExisting": "Mevcutları atla",
+      "updateExisting": "Mevcutları güncelle"
+    },
+    "conflictRowAction": {
+      "skip": "Atla",
+      "update": "Güncelle"
+    },
     "invalidRows": "{{count}} geçersiz satır atlanacak.",
     "limitReached": "İçe aktarma sınırına ulaşıldı. Sınırı aşan satırlar bu önizlemeye alınmadı.",
     "sourceUnavailable": "Bazı kanonik kimlikler doğrulanamadı. Bu satırlar özel elle eklenen eser olarak aktarılacak.",
-    "result": "Eklenen: {{added}}, atlanan: {{skipped}}, başarısız: {{failed}}.",
-    "scopeChanged": "Hesap değişti. Eklenen: {{added}}, atlanan: {{skipped}}, başarısız: {{failed}}; kalan satırlar durduruldu.",
+    "result": "Eklenen: {{added}}, güncellenen: {{updated}}, atlanan: {{skipped}}, başarısız: {{failed}}.",
+    "scopeChanged": "Hesap değişti. Eklenen: {{added}}, güncellenen: {{updated}}, atlanan: {{skipped}}, başarısız: {{failed}}; kalan satırlar durduruldu.",
     "status": {
       "duplicateFile": "CSV içinde yineleniyor",
       "duplicateLibrary": "Listende zaten var",

@@ -25,6 +25,7 @@ export interface ManualMediaModalProps {
   readonly visible: boolean;
   readonly scopeId: string;
   readonly initialTitle?: string;
+  readonly initialKind?: PrimaryMediaKind;
   readonly nonce?: string;
   readonly onClose: () => void;
   readonly onCreated?: (entry: UserMediaEntry) => void;
@@ -38,6 +39,7 @@ const PRIMARY_MEDIA_KINDS: readonly PrimaryMediaKind[] = [
   'anime',
   'manga',
   'manhwa',
+  'manhua',
 ];
 
 const INITIAL_STATUSES: readonly TrackingStatus[] = [
@@ -108,6 +110,7 @@ export function ManualMediaModal({
   visible,
   scopeId,
   initialTitle,
+  initialKind,
   nonce,
   onClose,
   onCreated,
@@ -116,7 +119,7 @@ export function ManualMediaModal({
   const { colors, typography, highContrast } = useTheme();
   const { createManualMedia, isMutating } = useTrackProgress(scopeId);
 
-  const [kind, setKind] = useState<PrimaryMediaKind>('movie');
+  const [kind, setKind] = useState<PrimaryMediaKind>(initialKind ?? 'movie');
   const [status, setStatus] = useState<TrackingStatus>('planned');
   const [statusTouched, setStatusTouched] = useState(false);
   const [title, setTitle] = useState(initialTitle ?? '');
@@ -151,8 +154,8 @@ export function ManualMediaModal({
     setSubmitError(null);
   };
 
-  const resetForm = (nextTitle = ''): void => {
-    setKind('movie');
+  const resetForm = (nextTitle = '', nextKind: PrimaryMediaKind = 'movie'): void => {
+    setKind(nextKind);
     setStatus('planned');
     setStatusTouched(false);
     setTitle(nextTitle);
@@ -175,16 +178,16 @@ export function ManualMediaModal({
       visible && nonce !== undefined && nonce !== prevNonceRef.current;
 
     if (justOpened || nonceChangedWhileOpen) {
-      resetForm(initialTitle ?? '');
+      resetForm(initialTitle ?? '', initialKind ?? 'movie');
     } else if (justClosed) {
-      resetForm('');
+      resetForm('', 'movie');
     }
 
     prevVisibleRef.current = visible;
     prevNonceRef.current = nonce;
-  }, [visible, initialTitle, nonce]);
+  }, [visible, initialTitle, initialKind, nonce]);
 
-  const isReadingKind = kind === 'manga' || kind === 'manhwa';
+  const isReadingKind = kind === 'manga' || kind === 'manhwa' || kind === 'manhua';
   const isEpisodeKind = kind === 'series' || kind === 'anime';
   const isMovieKind = kind === 'movie';
   const showTotalUnits = !isMovieKind;

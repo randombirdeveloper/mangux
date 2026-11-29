@@ -1,7 +1,12 @@
 import {
   BETA_ID_TTL_MS,
+  ManagedObservabilitySink,
+  createDefaultObservabilitySink,
+  getActiveTelemetryHealthSnapshot,
   getOrRotateBetaId,
+  hydrateBetaTelemetryOptIn,
   isBetaTelemetryOptedIn,
+  persistBetaTelemetryOptIn,
   reportBetaProductEvent,
   reportError,
   reportEvent,
@@ -11,6 +16,7 @@ import {
   setBetaTelemetryOptIn,
   setObservabilitySink,
   type ObservabilitySink,
+  type TelemetryPreferenceStorage,
 } from './index';
 
 describe('observability sanitizer and telemetry', () => {
@@ -306,5 +312,228 @@ describe('observability sanitizer and telemetry', () => {
     reportBetaProductEvent('first_track', { mediaKind: 'movie' });
     reportTechnicalHealthEvent('auth', { errorKind: 'timeout' });
     expect(capturedEvents).toHaveLength(3);
+  });
+
+  it('tracks bounded ring buffer, live health metrics, cache usage, and sync queue age in ManagedObservabilitySink', () => {
+    const sink = createDefaultObservabilitySink({
+      maxEntries: 5,
+      endpointUrl: null,
+      now: () => 1_700_000_000_000,
+    });
+    setObservabilitySink(sink);
+    setBetaTelemetryOptIn(true);
+
+    expect(getActiveTelemetryHealthSnapshot()).not.toBeNull();
+
+    reportTechnicalHealthEvent('catalog', 'request_completed', {
+      durationMs: 100,
+      cacheStatus: 'cache',
+      ok: true,
+    });
+    reportTechnicalHealthEvent('catalog', 'request_completed', {
+      durationMs: 200,
+      cacheStatus: 'index',
+      ok: true,
+    });
+    reportTechnicalHealthEvent('catalog', 'api_latency', {
+      durationMs: 400,
+      cacheStatus: 'live',
+      cacheControl: 'no-store, max-age=0',
+    });
+    reportTechnicalHealthEvent('catalog', 'request_completed', {
+      durationMs: 300,
+      statusCode: 503,
+      ok: false,
+      noStore: true,
+    });
+    reportTechnicalHealthEvent('sync', 'queue_metrics', {
+      pendingCount: 3,
+      failedCount: 1,
+      conflictCount: 2,
+      oldestPendingAgeMs: 45_000,
+    });
+    reportTechnicalHealthEvent('sync', 'queue_metrics', {
+      pendingCount: 1,
+      failedCount: 0,
+      conflictCount: 0,
+      oldestPendingAgeMs: 12_000,
+    });
+    reportTechnicalHealthEvent('sync', 'cycle_completed', {
+      status: 'completed',
+      durationMs: 85,
+      failureCount: 0,
+      conflictCount: 0,
+      failedCount: 0,
+    });
+    reportError('sync.cycle', new Error('Network error for alice@example.com'), {
+      status: 'networkError',
+      errorKind: 'network',
+      scopeId: 'user:12345678-1234-4123-8123-1234567890ab',
+    });
+
+    const records = sink.getBufferedRecords();
+    expect(records).toHaveLength(5);
+    const lastRecord = records[records.length - 1];
+    expect(lastRecord?.kind).toBe('error');
+    if (lastRecord?.kind === 'error') {
+      expect(lastRecord.error).toEqual({
+        name: 'Error',
+        message: 'Network error for [REDACTED]',
+      });
+      expect(lastRecord.metadata).toEqual({
+        status: 'networkError',
+        errorKind: 'network',
+        scopeId: '[REDACTED]',
+      });
+    }
+
+    const snapshot = getActiveTelemetryHealthSnapshot();
+    expect(snapshot).not.toBeNull();
+    if (snapshot !== null) {
+      expect(snapshot.totalRequests).toBe(5);
+      expect(snapshot.errorCount).toBe(2);
+      expect(snapshot.errorRate).toBeCloseTo(0.4);
+      expect(snapshot.bufferedEntryCount).toBe(5);
+      expect(snapshot.pendingTransportCount).toBe(0);
+      expect(snapshot.apiLatencySamples).toEqual({
+        count: 4,
+        avgMs: 250,
+        p95Ms: 400,
+        maxMs: 400,
+      });
+      expect(snapshot.cacheUsage).toEqual({
+        cacheHits: 1,
+        indexHits: 1,
+        liveHits: 1,
+        noStoreCount: 2,
+        cacheHitRatio: 2 / 3,
+      });
+      expect(snapshot.syncQueue).toEqual({
+        lastPendingCount: 1,
+        lastFailedCount: 0,
+        lastConflictCount: 0,
+        lastOldestPendingAgeMs: 12_000,
+        maxObservedQueueAgeMs: 45_000,
+      });
+    }
+
+    sink.dispose();
+  });
+
+  it('batches and flushes sanitized records asynchronously over HTTP and tolerates transport failures', async () => {
+    const sentBodies: Array<{ readonly url: string; readonly body: string }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      sentBodies.push({
+        url: String(input),
+        body: typeof init?.body === 'string' ? init.body : '',
+      });
+      return new Response(null, { status: 202 });
+    };
+
+    const sink = new ManagedObservabilitySink({
+      endpointUrl: 'https://telemetry.mangux.app/ingest',
+      batchSize: 2,
+      flushIntervalMs: 0,
+      fetchImpl: fetchMock,
+    });
+    setObservabilitySink(sink);
+
+    reportEvent('catalog.search', { query: 'attack on titan', scopeType: 'guest' });
+    expect(sink.getPendingTransportCount()).toBe(1);
+
+    reportError('auth.callback', new Error('token=secret_123'), {
+      email: 'bob@example.com',
+      errorKind: 'validation',
+    });
+
+    await sink.flush();
+    expect(sink.getPendingTransportCount()).toBe(0);
+    expect(sentBodies).toHaveLength(1);
+    const parsedBody: unknown = JSON.parse(sentBodies[0]?.body ?? '{}');
+    expect(parsedBody).toMatchObject({
+      records: [
+        {
+          kind: 'event',
+          name: 'catalog.search',
+          metadata: {
+            query: '[REDACTED]',
+            scopeType: 'guest',
+          },
+        },
+        {
+          kind: 'error',
+          context: 'auth.callback',
+          metadata: {
+            email: '[REDACTED]',
+            errorKind: 'validation',
+          },
+        },
+      ],
+    });
+    sink.dispose();
+
+    const failingSink = new ManagedObservabilitySink({
+      endpointUrl: 'https://telemetry.mangux.app/ingest',
+      batchSize: 10,
+      flushIntervalMs: 0,
+      fetchImpl: async () => {
+        throw new Error('offline');
+      },
+    });
+    failingSink.captureEvent('app.ready', { ok: true });
+    await expect(failingSink.flush()).resolves.toBeUndefined();
+    failingSink.dispose();
+  });
+
+  it('persists and hydrates beta telemetry opt-in safely without overwriting newer explicit toggles', async () => {
+    const memoryMap = new Map<string, string>();
+    const storage: TelemetryPreferenceStorage = {
+      getItem: async (key) => memoryMap.get(key) ?? null,
+      setItem: async (key, value) => {
+        memoryMap.set(key, value);
+      },
+    };
+
+    await persistBetaTelemetryOptIn(true, storage);
+    setBetaTelemetryOptIn(false);
+    expect(isBetaTelemetryOptedIn()).toBe(false);
+
+    const hydratedTrue = await hydrateBetaTelemetryOptIn(storage);
+    expect(hydratedTrue).toBe(true);
+    expect(isBetaTelemetryOptedIn()).toBe(true);
+
+    await persistBetaTelemetryOptIn(false, storage);
+    const hydratedFalse = await hydrateBetaTelemetryOptIn(storage);
+    expect(hydratedFalse).toBe(false);
+    expect(isBetaTelemetryOptedIn()).toBe(false);
+
+    const releaseHandle: { resolve: ((value: string | null) => void) | null } = {
+      resolve: null,
+    };
+    const delayedStorage: TelemetryPreferenceStorage = {
+      getItem: () =>
+        new Promise<string | null>((resolve) => {
+          releaseHandle.resolve = resolve;
+        }),
+      setItem: async () => undefined,
+    };
+
+    const pendingHydration = hydrateBetaTelemetryOptIn(delayedStorage);
+    setBetaTelemetryOptIn(true);
+    releaseHandle.resolve?.('false');
+    await pendingHydration;
+    expect(isBetaTelemetryOptedIn()).toBe(true);
+
+    const throwingStorage: TelemetryPreferenceStorage = {
+      getItem: async () => {
+        throw new Error('storage read failed');
+      },
+      setItem: async () => {
+        throw new Error('storage write failed');
+      },
+    };
+    await expect(persistBetaTelemetryOptIn(false, throwingStorage)).resolves.toBeUndefined();
+    await expect(hydrateBetaTelemetryOptIn(throwingStorage)).resolves.toBe(true);
+    await expect(hydrateBetaTelemetryOptIn()).resolves.toBe(true);
   });
 });

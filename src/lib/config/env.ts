@@ -78,6 +78,7 @@ export const rawEnvSchema = z.object({
   EXPO_PUBLIC_ACCOUNT_DELETION_URL: optionalUrlSchema,
   EXPO_PUBLIC_TIER_SHARING_ENABLED: tierSharingEnabledSchema,
   EXPO_PUBLIC_PUBLIC_TIERS_API_URL: optionalBaseUrlSchema,
+  EXPO_PUBLIC_TELEMETRY_URL: optionalUrlSchema,
 });
 
 export interface AppConfig {
@@ -92,12 +93,14 @@ export interface AppConfig {
   readonly accountDeletionUrl: string;
   readonly tierSharingEnabled?: boolean;
   readonly publicTiersApiUrl?: string;
+  readonly telemetryUrl?: string | null;
 }
 
 export interface ParsedAppConfig extends AppConfig {
   readonly tmdbMode: TmdbMode;
   readonly tierSharingEnabled: boolean;
   readonly publicTiersApiUrl: string;
+  readonly telemetryUrl: string | null;
 }
 
 export interface RawEnvInput {
@@ -112,6 +115,7 @@ export interface RawEnvInput {
   readonly EXPO_PUBLIC_ACCOUNT_DELETION_URL?: string | undefined;
   readonly EXPO_PUBLIC_TIER_SHARING_ENABLED?: string | undefined;
   readonly EXPO_PUBLIC_PUBLIC_TIERS_API_URL?: string | undefined;
+  readonly EXPO_PUBLIC_TELEMETRY_URL?: string | undefined;
 }
 
 function normalizeEmptyToUndefined(value: string | undefined): string | undefined {
@@ -135,6 +139,7 @@ export function parseAppConfig(raw: RawEnvInput): ParsedAppConfig {
     EXPO_PUBLIC_ACCOUNT_DELETION_URL: rawAccountDeletionUrl,
     EXPO_PUBLIC_TIER_SHARING_ENABLED: rawTierSharingEnabled,
     EXPO_PUBLIC_PUBLIC_TIERS_API_URL: rawPublicTiersApiUrl,
+    EXPO_PUBLIC_TELEMETRY_URL: rawTelemetryUrl,
   } = raw;
 
   const {
@@ -149,6 +154,7 @@ export function parseAppConfig(raw: RawEnvInput): ParsedAppConfig {
     EXPO_PUBLIC_ACCOUNT_DELETION_URL: parsedAccountDeletionUrl,
     EXPO_PUBLIC_TIER_SHARING_ENABLED: tierSharingEnabled,
     EXPO_PUBLIC_PUBLIC_TIERS_API_URL: parsedPublicTiersApiUrl,
+    EXPO_PUBLIC_TELEMETRY_URL: telemetryUrl,
   } = rawEnvSchema.parse({
     EXPO_PUBLIC_APP_ENV: normalizeEmptyToUndefined(rawAppEnv),
     EXPO_PUBLIC_CATALOG_MODE: normalizeEmptyToUndefined(rawCatalogMode),
@@ -161,6 +167,7 @@ export function parseAppConfig(raw: RawEnvInput): ParsedAppConfig {
     EXPO_PUBLIC_ACCOUNT_DELETION_URL: rawAccountDeletionUrl,
     EXPO_PUBLIC_TIER_SHARING_ENABLED: rawTierSharingEnabled,
     EXPO_PUBLIC_PUBLIC_TIERS_API_URL: rawPublicTiersApiUrl,
+    EXPO_PUBLIC_TELEMETRY_URL: rawTelemetryUrl,
   });
 
   const appScheme = parsedAppScheme ?? DEFAULT_SCHEMES[appEnv];
@@ -180,6 +187,7 @@ export function parseAppConfig(raw: RawEnvInput): ParsedAppConfig {
     accountDeletionUrl,
     tierSharingEnabled,
     publicTiersApiUrl,
+    telemetryUrl,
   };
 }
 
@@ -216,6 +224,10 @@ function readProcessEnv(): RawEnvInput {
     EXPO_PUBLIC_PUBLIC_TIERS_API_URL:
       typeof process !== 'undefined'
         ? process.env.EXPO_PUBLIC_PUBLIC_TIERS_API_URL
+        : undefined,
+    EXPO_PUBLIC_TELEMETRY_URL:
+      typeof process !== 'undefined'
+        ? process.env.EXPO_PUBLIC_TELEMETRY_URL
         : undefined,
   };
 }

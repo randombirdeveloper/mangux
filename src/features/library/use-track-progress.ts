@@ -146,14 +146,14 @@ export function resolveQuickProgressDescriptor(input: {
   readonly entry: UserMediaEntry;
   readonly units: readonly MediaUnit[];
   readonly seasons?: readonly MediaSeason[] | undefined;
-  readonly unitProgress: readonly UnitProgressRecord[];
+  readonly unitProgress?: readonly UnitProgressRecord[] | undefined;
+  readonly completedUnitIds?: readonly string[] | undefined;
 }): QuickProgressActionDescriptor {
-  const { entry, units, seasons, unitProgress } = input;
-  const completedUnitIdsInRun = collectCompletedUnitIdsInRun(
-    unitProgress,
-    entry.mediaId,
-    entry.activeRunId,
-  );
+  const { entry, units, seasons, unitProgress, completedUnitIds } = input;
+  const completedUnitIdsInRun: ReadonlySet<string> =
+    completedUnitIds !== undefined
+      ? new Set(completedUnitIds)
+      : collectCompletedUnitIdsInRun(unitProgress ?? [], entry.mediaId, entry.activeRunId);
   const resolvedUnits =
     units.length > 0
       ? units

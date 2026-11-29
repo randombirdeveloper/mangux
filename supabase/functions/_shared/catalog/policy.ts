@@ -1,6 +1,7 @@
 import {
   type CanonicalMediaDetail,
   type CanonicalMediaItem,
+  type CanonicalPerson,
   type CatalogMediaKind,
   type CatalogProviderId,
   type FieldCapabilityMode,
@@ -21,6 +22,18 @@ export const DEFAULT_TTL_SECONDS: CatalogTtlTargets = {
   empty: 60,
 };
 
+export function filterPersonByPolicy(person: CanonicalPerson, policy: ProviderPolicy): CanonicalPerson {
+  const allowArtwork = getFieldCapability(policy, 'artwork') !== 'disabled';
+  return {
+    ...person,
+    biography: getFieldCapability(policy, 'overview') !== 'disabled' ? person.biography : null,
+    profileUrl: allowArtwork ? person.profileUrl : null,
+    credits: person.credits
+      .filter((credit) => isKindAllowedByPolicy(policy, credit.media.kind))
+      .map((credit) => ({ ...credit, media: filterMediaItemByPolicy(credit.media, policy) })),
+  };
+}
+
 export type CatalogCacheSurface = keyof CatalogTtlTargets;
 
 export interface FieldCapabilityMatrix {
@@ -31,6 +44,8 @@ export interface FieldCapabilityMatrix {
   readonly ratings: FieldCapabilityMode;
   readonly units: FieldCapabilityMode;
   readonly external_ids: FieldCapabilityMode;
+  readonly videos?: FieldCapabilityMode | undefined;
+  readonly credits?: FieldCapabilityMode | undefined;
 }
 
 export interface ProviderPolicy {
@@ -55,6 +70,8 @@ export interface ProviderPolicy {
 
 export const TMDB_ATTRIBUTION_TEXT =
   'This product uses the TMDB API but is not endorsed or certified by TMDB.';
+export const KITSU_ATTRIBUTION_TEXT = 'Catalog metadata provided by Kitsu.';
+export const MANGAUPDATES_ATTRIBUTION_TEXT = 'Catalog metadata provided by MangaUpdates.';
 
 const DISABLED_MATRIX: FieldCapabilityMatrix = {
   core: 'disabled',
@@ -64,6 +81,8 @@ const DISABLED_MATRIX: FieldCapabilityMatrix = {
   ratings: 'disabled',
   units: 'disabled',
   external_ids: 'disabled',
+  videos: 'disabled',
+  credits: 'disabled',
 };
 
 export function createDefaultDisabledPolicy(
@@ -106,8 +125,10 @@ export const DEFAULT_PROVIDER_POLICIES: Readonly<Record<CatalogProviderId, Provi
       ratings: 'index',
       units: 'index',
       external_ids: 'index',
+      videos: 'index',
+      credits: 'index',
     },
-    allowedKinds: ['movie', 'series', 'anime', 'manga', 'manhwa'],
+    allowedKinds: ['movie', 'series', 'anime', 'manga', 'manhwa', 'manhua'],
     allowPublicProfile: true,
     allowClientStorage: true,
     allowImageCache: true,
@@ -121,10 +142,18 @@ export const DEFAULT_PROVIDER_POLICIES: Readonly<Record<CatalogProviderId, Provi
     allowTierTemplateClone: true,
   },
   tmdb: createDefaultDisabledPolicy('tmdb', ['movie', 'series'], TMDB_ATTRIBUTION_TEXT),
-  anilist: createDefaultDisabledPolicy('anilist', ['anime', 'manga']),
-  kitsu: createDefaultDisabledPolicy('kitsu', ['anime', 'manga', 'manhwa']),
+  anilist: createDefaultDisabledPolicy('anilist', ['anime', 'manga', 'manhwa', 'manhua']),
+  kitsu: createDefaultDisabledPolicy(
+    'kitsu',
+    ['anime', 'manga', 'manhwa', 'manhua'],
+    KITSU_ATTRIBUTION_TEXT,
+  ),
   mal: createDefaultDisabledPolicy('mal', ['anime', 'manga', 'manhwa']),
-  mangaupdates: createDefaultDisabledPolicy('mangaupdates', ['manga', 'manhwa']),
+  mangaupdates: createDefaultDisabledPolicy(
+    'mangaupdates',
+    ['manga', 'manhwa', 'manhua'],
+    MANGAUPDATES_ATTRIBUTION_TEXT,
+  ),
 };
 
 export function isProviderEnabled(policy: ProviderPolicy): boolean {
@@ -145,7 +174,7 @@ export function getFieldCapability(
   if (policy.killSwitch || policy.defaultMode === 'disabled') {
     return 'disabled';
   }
-  return policy.fieldCapabilities[fieldGroup];
+  return policy.fieldCapabilities[fieldGroup] ?? 'disabled';
 }
 
 export function canPersistToIndex(policy: ProviderPolicy, fieldGroup: FieldGroup = 'core'): boolean {
@@ -223,11 +252,33 @@ export function filterMediaDetailByPolicy(
   policy: ProviderPolicy,
 ): CanonicalMediaDetail {
   const base = filterMediaItemByPolicy(detail, policy);
+  const videosAllowed = getFieldCapability(policy, 'videos') !== 'disabled';
+  const creditsAllowed = getFieldCapability(policy, 'credits') !== 'disabled';
+  const artworkAllowed = getFieldCapability(policy, 'artwork') !== 'disabled';
+  const ratingsAllowed = getFieldCapability(policy, 'ratings') !== 'disabled';
   const unitsAllowed = getFieldCapability(policy, 'units') !== 'disabled';
+
   return {
     ...base,
     seasons: unitsAllowed ? detail.seasons : [],
-    units: unitsAllowed ? detail.units : [],
+    units: unitsAllowed
+      ? detail.units.map((unit) => ({
+          ...unit,
+          sourceRating: ratingsAllowed ? (unit.sourceRating ?? null) : null,
+        }))
+      : [],
+    trailers: videosAllowed
+      ? (detail.trailers ?? []).map((video) => ({
+          ...video,
+          thumbnailUrl: artworkAllowed ? video.thumbnailUrl : null,
+        }))
+      : [],
+    cast: creditsAllowed
+      ? (detail.cast ?? []).map((member) => ({
+          ...member,
+          profileUrl: artworkAllowed ? member.profileUrl : null,
+        }))
+      : [],
   };
 }
 
@@ -246,6 +297,8 @@ export function applyTombstoneToDetail(detail: CanonicalMediaDetail): CanonicalM
     attribution: null,
     seasons: [],
     units: [],
+    trailers: [],
+    cast: [],
   };
 }
 

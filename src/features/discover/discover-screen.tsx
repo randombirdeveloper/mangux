@@ -62,6 +62,26 @@ const YEAR_OPTIONS: readonly string[] = [
   '2020',
 ];
 
+const ANIME_MANGA_GENRES: readonly string[] = [
+  'Action',
+  'Adventure',
+  'Comedy',
+  'Drama',
+  'Fantasy',
+  'Horror',
+  'Martial Arts',
+  'Mystery',
+  'Romance',
+  'Sci-Fi',
+  'Slice of Life',
+  'Supernatural',
+  'Thriller',
+];
+
+const DISCOVER_GENRES: readonly string[] = Array.from(
+  new Set([...PROTOTYPE_GENRES, ...ANIME_MANGA_GENRES]),
+).sort((left, right) => left.localeCompare(right));
+
 const SKELETON_GRID_KEYS: readonly string[] = ['d-sk-1', 'd-sk-2', 'd-sk-3', 'd-sk-4'];
 const GRID_GAP = 10;
 const TARGET_CARD_WIDTH = 170;
@@ -82,7 +102,16 @@ export function DiscoverScreen({
 
   const contextRepository = useCatalogRepository();
   const repository = repositoryProp ?? contextRepository;
-  const capabilities = repository.getProviderCapabilities();
+  const [capabilities, setCapabilities] = useState(() => repository.getProviderCapabilities());
+
+  useEffect(() => {
+    setCapabilities(repository.getProviderCapabilities());
+    const unsubscribe = repository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(repository.getProviderCapabilities());
+    });
+    void repository.refreshProviderCapabilities?.();
+    return unsubscribe;
+  }, [repository]);
 
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
 
@@ -94,7 +123,7 @@ export function DiscoverScreen({
       ...(initialCategory !== undefined ? { category: initialCategory } : {}),
       ...(initialSort !== undefined ? { sort: initialSort } : {}),
     },
-    pageSize: 10,
+    pageSize: 20,
   });
 
   const [draftFilters, setDraftFilters] = useState<DiscoverFilters>(discover.filters);
@@ -473,7 +502,7 @@ export function DiscoverScreen({
                 )
               }
             />
-            {PROTOTYPE_GENRES.map((genre) => (
+            {DISCOVER_GENRES.map((genre) => (
               <Chip
                 key={genre}
                 label={genre}
@@ -570,7 +599,7 @@ const styles = StyleSheet.create({
   toolbarChips: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     flexShrink: 0,
   },
   activeFilterRow: {

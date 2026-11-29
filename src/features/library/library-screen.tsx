@@ -6,7 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { HeadBar } from '@/components/head-bar';
 import { MediaCard } from '@/components/media-card';
 import {
+  Badge,
   Button,
+  Checkbox,
   Chip,
   ChipRow,
   Dialog,
@@ -28,7 +30,6 @@ import type {
   MediaUnit,
   PrimaryMediaKind,
   TrackingStatus,
-  UnitProgressRecord,
   UserMediaEntry,
 } from '@/types';
 
@@ -40,11 +41,12 @@ import {
 } from './progress-summary';
 import { useSyncStore } from './sync-store';
 import { TrackingEditorSheet } from './tracking-editor-sheet';
-import type { ConflictResolutionChoice, EntryConflictRecord } from './types';
+import type { ConflictResolutionChoice, EntryConflictRecord, LibrarySmartFilter } from './types';
 import {
-  useLibrary,
   useLibraryOutboxSummary,
   useLibraryRepository,
+  useLibraryTags,
+  usePaginatedLibrary,
 } from './use-library';
 import {
   resolveQuickProgressDescriptor,
@@ -52,6 +54,7 @@ import {
   useTrackProgress,
   type QuickProgressActionDescriptor,
 } from './use-track-progress';
+import { WhatNextSheet } from './what-next-sheet';
 
 export interface LibraryScreenProps {
   readonly scopeId: string;
@@ -59,6 +62,7 @@ export interface LibraryScreenProps {
   readonly isReauthRequired?: boolean;
   readonly initialOpenManualAdd?: boolean;
   readonly initialManualTitle?: string;
+  readonly initialManualKind?: PrimaryMediaKind;
   readonly initialManualNonce?: string;
   readonly onOpenMedia: (mediaId: string) => void;
   readonly onOpenDiscover?: () => void;
@@ -73,8 +77,9 @@ export interface LibraryScreenProps {
 type StatusFilterValue = 'all' | TrackingStatus;
 type CategoryFilterValue = 'all' | PrimaryMediaKind;
 type LibrarySortValue = 'updatedAt' | 'title' | 'rating';
-type SmartFilterValue = 'none' | 'unfinished' | 'stale';
+type SmartFilterValue = LibrarySmartFilter;
 
+const LIBRARY_PAGE_SIZE = 30;
 const FIRST_LOCAL_RECORD_NOTICE_FLAG = 'first_local_record_notice_seen';
 
 const STATUS_FILTER_VALUES: readonly StatusFilterValue[] = [
@@ -93,9 +98,26 @@ const CATEGORY_FILTER_VALUES: readonly CategoryFilterValue[] = [
   'anime',
   'manga',
   'manhwa',
+  'manhua',
 ];
 
 const SORT_VALUES: readonly LibrarySortValue[] = ['updatedAt', 'title', 'rating'];
+
+const BATCH_STATUS_VALUES: readonly TrackingStatus[] = [
+  'planned',
+  'inProgress',
+  'completed',
+  'paused',
+  'dropped',
+];
+
+function normalizeTagKey(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeTagDisplay(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+}
 
 interface ResumePromptState {
   readonly entry: UserMediaEntry;
@@ -114,6 +136,7 @@ export function LibraryScreen({
   isReauthRequired = false,
   initialOpenManualAdd = false,
   initialManualTitle,
+  initialManualKind,
   initialManualNonce,
   onOpenMedia,
   onOpenDiscover,
@@ -138,6 +161,7 @@ export function LibraryScreen({
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('all');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterValue>('all');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<LibrarySortValue>('updatedAt');
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
@@ -145,43 +169,49 @@ export function LibraryScreen({
 
   const trimmedSearch = searchQuery.trim();
   const hasActiveFilter =
-    statusFilter !== 'all' || categoryFilter !== 'all' || trimmedSearch.length > 0 || smartFilter !== 'none';
+    statusFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    selectedTag !== null ||
+    trimmedSearch.length > 0 ||
+    smartFilter !== 'none';
   const activeFilterCount =
-    Number(categoryFilter !== 'all') + Number(sortBy !== 'updatedAt') +
-    Number(statusFilter === 'paused' || statusFilter === 'dropped') + Number(smartFilter !== 'none');
+    Number(categoryFilter !== 'all') +
+    Number(sortBy !== 'updatedAt') +
+    Number(selectedTag !== null) +
+    Number(statusFilter === 'paused' || statusFilter === 'dropped') +
+    Number(smartFilter !== 'none');
 
   const {
     entries,
-    unitProgress,
+    progressSummariesByMediaId,
+    statusSummary,
+    hasMore,
+    isLoading,
+    isLoadingMore,
+    error,
+    loadMore,
+    refresh,
     conflictsByMediaId,
     pendingOutboxCount,
-    isLoading,
-    error,
-    refresh,
-  } = useLibrary(scopeId, {
-    ...(statusFilter !== 'all' && smartFilter === 'none' ? { status: statusFilter } : {}),
-    ...(categoryFilter !== 'all' ? { mediaKind: categoryFilter } : {}),
-    ...(trimmedSearch.length > 0 ? { searchQuery: trimmedSearch } : {}),
-    sortBy,
-  });
+  } = usePaginatedLibrary(
+    scopeId,
+    {
+      ...(statusFilter !== 'all' && smartFilter === 'none' ? { status: statusFilter } : {}),
+      ...(categoryFilter !== 'all' ? { mediaKind: categoryFilter } : {}),
+      ...(selectedTag !== null ? { tag: selectedTag } : {}),
+      ...(trimmedSearch.length > 0 ? { searchQuery: trimmedSearch } : {}),
+      ...(smartFilter !== 'none' ? { smartFilter } : {}),
+      sortBy,
+    },
+    { pageSize: LIBRARY_PAGE_SIZE },
+  );
 
-  const visibleEntries = useMemo(() => {
-    if (smartFilter === 'none') {
-      return entries;
-    }
-    const staleBefore = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    return entries.filter((entry) => {
-      if (smartFilter === 'unfinished') {
-        return entry.status === 'inProgress' || entry.status === 'paused';
-      }
-      if (entry.status !== 'inProgress' && entry.status !== 'paused') {
-        return false;
-      }
-      const updatedAt = Date.parse(entry.updatedAt);
-      const lastProgress = Date.parse(entry.lastProgressAt ?? entry.updatedAt);
-      return Math.max(updatedAt, lastProgress) < staleBefore;
-    });
-  }, [entries, smartFilter]);
+  const {
+    tagsByMediaId,
+    scopeTags,
+    batchSetEntryTags,
+    batchUpdateStatus,
+  } = useLibraryTags(scopeId);
 
   const { summary: outboxSummary } = useLibraryOutboxSummary(scopeId);
   const syncStatus = useSyncStore((state) => state.status);
@@ -202,6 +232,12 @@ export function LibraryScreen({
   } = useTrackProgress(scopeId);
 
   const [manualModalVisible, setManualModalVisible] = useState(initialOpenManualAdd);
+  const [whatNextVisible, setWhatNextVisible] = useState(false);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedMediaIds, setSelectedMediaIds] = useState<readonly string[]>([]);
+  const [batchSheetVisible, setBatchSheetVisible] = useState(false);
+  const [batchCustomTag, setBatchCustomTag] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
   const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
   const [activeConflict, setActiveConflict] = useState<EntryConflictRecord | null>(null);
   const [resumePrompt, setResumePrompt] = useState<ResumePromptState | null>(null);
@@ -221,7 +257,7 @@ export function LibraryScreen({
   }, [initialOpenManualAdd, initialManualNonce]);
 
   useEffect(() => {
-    if (!isGuest || entries.length === 0) {
+    if (!isGuest || (entries.length === 0 && statusSummary.totalCount === 0)) {
       setFirstRecordNoticeVisible(false);
       return;
     }
@@ -241,7 +277,7 @@ export function LibraryScreen({
     return () => {
       active = false;
     };
-  }, [entries.length, isGuest, repository]);
+  }, [entries.length, isGuest, repository, statusSummary.totalCount]);
 
   useEffect(() => {
     if (onPrefetchCatalogDetails === undefined || entries.length === 0) {
@@ -260,39 +296,18 @@ export function LibraryScreen({
     }
   }, [entries, onPrefetchCatalogDetails]);
 
-  const progressByMedia = useMemo(() => {
-    const map = new Map<string, UnitProgressRecord[]>();
-    for (const record of unitProgress) {
-      if (record.undoneAt !== null) {
-        continue;
-      }
-      const existing = map.get(record.mediaId);
-      if (existing !== undefined) {
-        existing.push(record);
-      } else {
-        map.set(record.mediaId, [record]);
-      }
-    }
-    return map;
-  }, [unitProgress]);
-
-  const inProgressCount = useMemo(
-    () => entries.filter((entry) => entry.status === 'inProgress').length,
-    [entries],
-  );
+  const totalCount = statusSummary.totalCount;
+  const inProgressCount = statusSummary.byStatus.inProgress;
 
   const statusTabOptions: readonly TabOption<StatusFilterValue>[] = useMemo(() => {
     const counts: Record<StatusFilterValue, number> = {
-      all: entries.length,
-      inProgress: 0,
-      planned: 0,
-      completed: 0,
-      paused: 0,
-      dropped: 0,
+      all: statusSummary.totalCount,
+      inProgress: statusSummary.byStatus.inProgress,
+      planned: statusSummary.byStatus.planned,
+      completed: statusSummary.byStatus.completed,
+      paused: statusSummary.byStatus.paused,
+      dropped: statusSummary.byStatus.dropped,
     };
-    for (const entry of entries) {
-      counts[entry.status] += 1;
-    }
     const showAllCounts = statusFilter === 'all';
     return STATUS_FILTER_VALUES.map((status) => {
       const count = counts[status];
@@ -305,7 +320,7 @@ export function LibraryScreen({
         ...(includeBadge ? { badgeCount: count } : {}),
       };
     });
-  }, [entries, statusFilter, t]);
+  }, [statusFilter, statusSummary, t]);
 
   const categoryTabOptions: readonly TabOption<CategoryFilterValue>[] = useMemo(
     () =>
@@ -325,6 +340,127 @@ export function LibraryScreen({
     [t],
   );
 
+
+  const tagFilterOptions = useMemo(() => {
+    const starterTags = [
+      t('library:tags.starters.weekend'),
+      t('library:tags.starters.withFriends'),
+      t('library:tags.starters.shortSeries'),
+    ];
+    const deduped = new Map<string, string>();
+    for (const candidate of [...starterTags, ...scopeTags]) {
+      const display = normalizeTagDisplay(candidate);
+      const key = normalizeTagKey(display);
+      if (display.length > 0 && !deduped.has(key)) {
+        deduped.set(key, display);
+      }
+    }
+    return Array.from(deduped.values());
+  }, [scopeTags, t]);
+
+  const selectedRemovableTags = useMemo(() => {
+    const deduped = new Map<string, string>();
+    for (const mediaId of selectedMediaIds) {
+      for (const record of tagsByMediaId[mediaId] ?? []) {
+        if (!deduped.has(record.normalizedTag)) {
+          deduped.set(record.normalizedTag, record.tagName);
+        }
+      }
+    }
+    return Array.from(deduped.values());
+  }, [selectedMediaIds, tagsByMediaId]);
+
+  const toggleMediaSelection = useCallback((mediaId: string) => {
+    setSelectedMediaIds((prev) =>
+      prev.includes(mediaId) ? prev.filter((id) => id !== mediaId) : [...prev, mediaId],
+    );
+  }, []);
+
+  const handleBatchAddTag = useCallback(
+    async (rawTag: string) => {
+      const display = normalizeTagDisplay(rawTag);
+      if (display.length === 0 || selectedMediaIds.length === 0 || batchBusy) {
+        return;
+      }
+      setBatchBusy(true);
+      setActionError(null);
+      try {
+        await batchSetEntryTags(selectedMediaIds, [display], []);
+        setBatchCustomTag('');
+        setBatchSheetVisible(false);
+        setToastState({
+          visible: true,
+          message: t('library:batch.tagAddedToast', {
+            tag: display,
+            count: selectedMediaIds.length,
+          }),
+          actionId: null,
+        });
+      } catch {
+        setActionError(t('errors:saveFailed'));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [batchBusy, batchSetEntryTags, selectedMediaIds, t],
+  );
+
+  const handleBatchRemoveTag = useCallback(
+    async (rawTag: string) => {
+      const display = normalizeTagDisplay(rawTag);
+      if (display.length === 0 || selectedMediaIds.length === 0 || batchBusy) {
+        return;
+      }
+      setBatchBusy(true);
+      setActionError(null);
+      try {
+        await batchSetEntryTags(selectedMediaIds, [], [display]);
+        setBatchSheetVisible(false);
+        setToastState({
+          visible: true,
+          message: t('library:batch.tagRemovedToast', {
+            tag: display,
+            count: selectedMediaIds.length,
+          }),
+          actionId: null,
+        });
+      } catch {
+        setActionError(t('errors:saveFailed'));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [batchBusy, batchSetEntryTags, selectedMediaIds, t],
+  );
+
+  const handleBatchUpdateStatus = useCallback(
+    async (nextStatus: TrackingStatus) => {
+      if (selectedMediaIds.length === 0 || batchBusy) {
+        return;
+      }
+      setBatchBusy(true);
+      setActionError(null);
+      try {
+        await batchUpdateStatus(selectedMediaIds, nextStatus);
+        setBatchSheetVisible(false);
+        setSelectedMediaIds([]);
+        setBatchMode(false);
+        setToastState({
+          visible: true,
+          message: t('library:batch.statusUpdatedToast', {
+            status: t(`library:statuses.${nextStatus}`),
+            count: selectedMediaIds.length,
+          }),
+          actionId: null,
+        });
+      } catch {
+        setActionError(t('errors:saveFailed'));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [batchBusy, batchUpdateStatus, selectedMediaIds, t],
+  );
 
   const editingEntry = useMemo(
     () =>
@@ -367,14 +503,15 @@ export function LibraryScreen({
 
   const formatEntryProgress = useCallback(
     (entry: UserMediaEntry): string => {
-      const records = progressByMedia.get(entry.mediaId) ?? [];
+      const activeRunCompletedCount =
+        progressSummariesByMediaId[entry.mediaId]?.activeRunCompletedCount ?? 0;
       return formatEntryProgressText({
         entry,
-        unitProgress: records,
+        activeRunCompletedCount,
         t: progressTranslator,
       });
     },
-    [progressByMedia, progressTranslator],
+    [progressSummariesByMediaId, progressTranslator],
   );
 
   const showProgressToast = useCallback(
@@ -429,12 +566,13 @@ export function LibraryScreen({
           : getUnitsForMedia !== undefined
             ? getUnitsForMedia(entry.mediaId)
             : [];
-      const entryRecords = progressByMedia.get(entry.mediaId) ?? [];
+      const completedUnitIds =
+        progressSummariesByMediaId[entry.mediaId]?.activeRunCompletedUnitIds ?? [];
       const descriptor = resolveQuickProgressDescriptor({
         entry,
         units: suppliedUnits,
         seasons: catalogDetail?.seasons,
-        unitProgress: entryRecords,
+        completedUnitIds,
       });
       const actionLabel = formatQuickActionLabel(descriptor);
 
@@ -529,7 +667,7 @@ export function LibraryScreen({
       getCatalogDetail,
       getUnitsForMedia,
       incrementProgress,
-      progressByMedia,
+      progressSummariesByMediaId,
       showProgressToast,
       t,
     ],
@@ -567,7 +705,9 @@ export function LibraryScreen({
             : null;
       const syncBadgeTone: BadgeTone = item.syncState === 'conflict' ? 'danger' : 'warning';
 
-      const entryRecords = progressByMedia.get(item.mediaId) ?? [];
+      const progressSummary = progressSummariesByMediaId[item.mediaId];
+      const activeRunCompletedCount = progressSummary?.activeRunCompletedCount ?? 0;
+      const completedUnitIds = progressSummary?.activeRunCompletedUnitIds ?? [];
       const catalogDetail = getCatalogDetail !== undefined ? getCatalogDetail(item.mediaId) : null;
       const units =
         catalogDetail !== null
@@ -579,76 +719,108 @@ export function LibraryScreen({
         entry: item,
         units,
         seasons: catalogDetail?.seasons,
-        unitProgress: entryRecords,
+        completedUnitIds,
       });
       const quickActionLabel = formatQuickActionLabel(descriptor);
       const quickActionA11y = `${quickActionLabel}: ${item.snapshotTitle}`;
       const isInFlight = isMediaInFlight(item.mediaId);
       const isCompletedMovie = item.trackingFormat === 'movie' && item.status === 'completed';
-      const progressPercent = computeEntryProgressPercent(item, entryRecords);
+      const progressPercent = computeEntryProgressPercent(item, activeRunCompletedCount);
+      const entryTags = tagsByMediaId[item.mediaId] ?? [];
+      const isSelected = selectedMediaIds.includes(item.mediaId);
 
       return (
-        <MediaCard
-          id={item.mediaId}
-          title={item.snapshotTitle}
-          kind={item.mediaKind}
-          posterUrl={item.snapshotPosterUrl}
-          isManual={item.isManual}
-          layout="horizontal"
-          actionStyle="icon"
-          progressPercent={progressPercent}
-          progressText={formatEntryProgress(item)}
-          syncBadgeLabel={syncBadgeLabel}
-          syncBadgeTone={syncBadgeTone}
-          onPress={() => onOpenMedia(item.mediaId)}
-          rightSlot={
-            <View style={styles.rowTrailing}>
-              {conflictRecord !== null ? (
-                <Button
-                  label={t('library:actions.resolveConflict')}
-                  onPress={() => setActiveConflict(conflictRecord)}
-                  variant="danger"
-                  size="sm"
-                  testID={`library-conflict-${item.mediaId}`}
-                />
-              ) : null}
-              <IconButton
-                iconName="ellipsis-horizontal"
-                variant="flat"
-                size="sm"
-                onPress={() => setEditingMediaId(item.mediaId)}
-                accessibilityLabel={`${t('library:actions.editEntry')}: ${item.snapshotTitle}`}
-                testID={`library-edit-${item.mediaId}`}
-              />
-              {isCompletedMovie ? (
-                <IconButton
-                  iconName="checkmark"
-                  variant="flat"
-                  size="sm"
-                  onPress={() => onOpenMedia(item.mediaId)}
-                  accessibilityLabel={quickActionA11y}
-                  testID={`library-card-${item.mediaId}-quick-action`}
+        <View style={styles.cardWrapper}>
+          <MediaCard
+            id={item.mediaId}
+            title={item.snapshotTitle}
+            kind={item.mediaKind}
+            posterUrl={item.snapshotPosterUrl}
+            isManual={item.isManual}
+            layout="horizontal"
+            actionStyle="icon"
+            progressPercent={progressPercent}
+            progressText={formatEntryProgress(item)}
+            syncBadgeLabel={syncBadgeLabel}
+            syncBadgeTone={syncBadgeTone}
+            onPress={() => {
+              if (batchMode) {
+                toggleMediaSelection(item.mediaId);
+              } else {
+                onOpenMedia(item.mediaId);
+              }
+            }}
+            rightSlot={
+              batchMode ? (
+                <Checkbox
+                  checked={isSelected}
+                  onToggle={() => toggleMediaSelection(item.mediaId)}
+                  accessibilityLabel={t('library:batch.selectEntryA11y', {
+                    title: item.snapshotTitle,
+                  })}
+                  testID={`library-batch-checkbox-${item.mediaId}`}
                 />
               ) : (
-                <IconButton
-                  iconName={isInFlight ? 'ellipsis-horizontal' : 'add'}
-                  variant="tinted"
-                  size="sm"
-                  disabled={isInFlight}
-                  onPress={() => {
-                    void executeQuickAction(item, false);
-                  }}
-                  accessibilityLabel={quickActionA11y}
-                  testID={`library-card-${item.mediaId}-quick-action`}
-                />
-              )}
+                <View style={styles.rowTrailing}>
+                  {conflictRecord !== null ? (
+                    <Button
+                      label={t('library:actions.resolveConflict')}
+                      onPress={() => setActiveConflict(conflictRecord)}
+                      variant="danger"
+                      size="sm"
+                      testID={`library-conflict-${item.mediaId}`}
+                    />
+                  ) : null}
+                  <IconButton
+                    iconName="ellipsis-horizontal"
+                    variant="flat"
+                    size="sm"
+                    onPress={() => setEditingMediaId(item.mediaId)}
+                    accessibilityLabel={`${t('library:actions.editEntry')}: ${item.snapshotTitle}`}
+                    testID={`library-edit-${item.mediaId}`}
+                  />
+                  {isCompletedMovie ? (
+                    <IconButton
+                      iconName="checkmark"
+                      variant="flat"
+                      size="sm"
+                      onPress={() => onOpenMedia(item.mediaId)}
+                      accessibilityLabel={quickActionA11y}
+                      testID={`library-card-${item.mediaId}-quick-action`}
+                    />
+                  ) : (
+                    <IconButton
+                      iconName={isInFlight ? 'ellipsis-horizontal' : 'add'}
+                      variant="tinted"
+                      size="sm"
+                      disabled={isInFlight}
+                      onPress={() => {
+                        void executeQuickAction(item, false);
+                      }}
+                      accessibilityLabel={quickActionA11y}
+                      testID={`library-card-${item.mediaId}-quick-action`}
+                    />
+                  )}
+                </View>
+              )
+            }
+            testID={`library-card-${item.mediaId}`}
+          />
+          {entryTags.length > 0 ? (
+            <View style={styles.cardTagRow} testID={`library-card-tags-${item.mediaId}`}>
+              {entryTags.slice(0, 3).map((tagRecord) => (
+                <Badge key={tagRecord.normalizedTag} label={tagRecord.tagName} tone="neutral" />
+              ))}
+              {entryTags.length > 3 ? (
+                <Badge label={`+${entryTags.length - 3}`} tone="softAccent" />
+              ) : null}
             </View>
-          }
-          testID={`library-card-${item.mediaId}`}
-        />
+          ) : null}
+        </View>
       );
     },
     [
+      batchMode,
       conflictsByMediaId,
       executeQuickAction,
       formatEntryProgress,
@@ -657,8 +829,11 @@ export function LibraryScreen({
       getUnitsForMedia,
       isMediaInFlight,
       onOpenMedia,
-      progressByMedia,
+      progressSummariesByMediaId,
+      selectedMediaIds,
       t,
+      tagsByMediaId,
+      toggleMediaSelection,
     ],
   );
 
@@ -670,7 +845,7 @@ export function LibraryScreen({
   const effectiveFailedCount = Math.max(syncFailedCount, outboxSummary.failedCount);
   const effectiveConflictCount = Math.max(syncConflictCount, outboxSummary.conflictCount);
 
-  const showListControls = entries.length > 0 || hasActiveFilter;
+  const showListControls = totalCount > 0 || entries.length > 0 || hasActiveFilter;
 
   const listHeader = (
     <View style={styles.headerContainer}>
@@ -691,6 +866,25 @@ export function LibraryScreen({
             {t('library:title')}
           </Text>
           <IconButton
+            iconName="sparkles-outline"
+            variant="tinted"
+            onPress={() => setWhatNextVisible(true)}
+            accessibilityLabel={t('library:whatNext.openA11y')}
+            testID="library-what-next-button"
+          />
+          <IconButton
+            iconName={batchMode ? 'close' : 'checkbox-outline'}
+            variant={batchMode ? 'default' : 'tinted'}
+            onPress={() => {
+              setBatchMode((prev) => !prev);
+              setSelectedMediaIds([]);
+            }}
+            accessibilityLabel={
+              batchMode ? t('library:batch.exitA11y') : t('library:batch.enterA11y')
+            }
+            testID="library-batch-toggle"
+          />
+          <IconButton
             iconName="add"
             variant="tinted"
             onPress={() => setManualModalVisible(true)}
@@ -702,7 +896,7 @@ export function LibraryScreen({
               accessibilityLabel={t('library:tierListsCardTitle')} testID="library-tier-lists-button" />
           ) : null}
         </View>
-        {entries.length > 0 ? (
+        {totalCount > 0 ? (
           <Text
             style={{
               color: colors.muted,
@@ -711,7 +905,7 @@ export function LibraryScreen({
             }}
           >
             {t('library:summaryLine', {
-              total: entries.length,
+              total: totalCount,
               inProgress: inProgressCount,
             })}
           </Text>
@@ -925,6 +1119,82 @@ export function LibraryScreen({
               ))}
             </ChipRow>
 
+            <ChipRow
+              accessibilityLabel={t('library:tags.filterA11y')}
+              testID="library-tag-filters"
+            >
+              <Chip
+                label={t('library:statuses.all')}
+                selected={selectedTag === null}
+                onPress={() => setSelectedTag(null)}
+                testID="library-tag-chip-all"
+              />
+              {tagFilterOptions.map((tagName) => {
+                const key = normalizeTagKey(tagName);
+                const selected = selectedTag !== null && normalizeTagKey(selectedTag) === key;
+                return (
+                  <Chip
+                    key={key}
+                    label={tagName}
+                    selected={selected}
+                    onPress={() => setSelectedTag(selected ? null : tagName)}
+                    testID={`library-tag-chip-${key}`}
+                  />
+                );
+              })}
+            </ChipRow>
+
+            {batchMode ? (
+              <View
+                testID="library-batch-bar"
+                style={[
+                  styles.batchBar,
+                  {
+                    backgroundColor: colors.surfaceRaised,
+                    borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
+                    borderWidth: highContrast ? 2 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: typography.caption.fontSize,
+                    fontWeight: '700',
+                    flex: 1,
+                  }}
+                >
+                  {t('library:batch.selectedCount', { count: selectedMediaIds.length })}
+                </Text>
+                <Button
+                  label={
+                    selectedMediaIds.length === entries.length && entries.length > 0
+                      ? t('common:actions.clearAll')
+                      : t('library:batch.selectAll')
+                  }
+                  onPress={() => {
+                    if (selectedMediaIds.length === entries.length && entries.length > 0) {
+                      setSelectedMediaIds([]);
+                    } else {
+                      setSelectedMediaIds(entries.map((entry) => entry.mediaId));
+                    }
+                  }}
+                  variant="ghost"
+                  size="sm"
+                  disabled={entries.length === 0}
+                  testID="library-batch-select-all"
+                />
+                <Button
+                  label={t('library:batch.actionsButton')}
+                  onPress={() => setBatchSheetVisible(true)}
+                  variant="primary"
+                  size="sm"
+                  disabled={selectedMediaIds.length === 0}
+                  testID="library-batch-actions-open"
+                />
+              </View>
+            ) : null}
+
           </View>
         ) : null}
       </View>
@@ -963,6 +1233,7 @@ export function LibraryScreen({
           onPress: () => {
             setStatusFilter('all');
             setCategoryFilter('all');
+            setSelectedTag(null);
             setSearchQuery('');
             setSmartFilter('none');
           },
@@ -976,11 +1247,24 @@ export function LibraryScreen({
       <HeadBar title={t('library:title')} showWordmark />
 
       <FlatList
-        data={visibleEntries}
+        data={entries}
         keyExtractor={(item) => item.id}
         renderItem={renderEntryItem}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={emptyComponent}
+        ListFooterComponent={
+          isLoadingMore ? (
+            <View style={styles.footerLoader}>
+              <Skeleton width="100%" height={76} />
+            </View>
+          ) : null
+        }
+        onEndReached={() => {
+          if (hasMore && !isLoading && !isLoadingMore) {
+            void loadMore();
+          }
+        }}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 8,
@@ -1076,16 +1360,134 @@ export function LibraryScreen({
         <Button label={t('common:actions.clearAll')} variant="outline" onPress={() => {
           setCategoryFilter('all');
           setStatusFilter('all');
+          setSelectedTag(null);
           setSmartFilter('none');
           setSortBy('updatedAt');
           setSearchQuery('');
         }} />
       </Sheet>
 
+      <Sheet
+        visible={batchSheetVisible}
+        title={t('library:batch.sheetTitle', { count: selectedMediaIds.length })}
+        onClose={() => {
+          if (!batchBusy) {
+            setBatchSheetVisible(false);
+          }
+        }}
+        testID="library-batch-sheet"
+      >
+        <View style={{ gap: spacing.sm }}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>
+            {t('library:batch.applyTagTitle')}
+          </Text>
+          <View style={styles.tagWrap}>
+            {tagFilterOptions.map((tagName) => {
+              const key = normalizeTagKey(tagName);
+              return (
+                <Chip
+                  key={`add-${key}`}
+                  label={tagName}
+                  disabled={batchBusy}
+                  onPress={() => {
+                    void handleBatchAddTag(tagName);
+                  }}
+                  testID={`library-batch-add-tag-${key}`}
+                />
+              );
+            })}
+          </View>
+          <View style={styles.batchCustomTagRow}>
+            <View style={styles.batchCustomInputWrap}>
+              <TextInput
+                label={t('library:tags.customInputLabel')}
+                hideLabel
+                value={batchCustomTag}
+                onChangeText={setBatchCustomTag}
+                placeholder={t('library:tags.customInputPlaceholder')}
+                maxLength={40}
+                editable={!batchBusy}
+                onSubmitEditing={() => {
+                  void handleBatchAddTag(batchCustomTag);
+                }}
+                testID="library-batch-custom-tag-input"
+              />
+            </View>
+            <Button
+              label={t('common:actions.add')}
+              onPress={() => {
+                void handleBatchAddTag(batchCustomTag);
+              }}
+              size="sm"
+              loading={batchBusy}
+              disabled={normalizeTagDisplay(batchCustomTag).length === 0 || batchBusy}
+              testID="library-batch-custom-tag-add"
+            />
+          </View>
+
+          {selectedRemovableTags.length > 0 ? (
+            <View style={{ gap: spacing.xs }}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
+                {t('library:batch.removeTagTitle')}
+              </Text>
+              <View style={styles.tagWrap}>
+                {selectedRemovableTags.map((tagName) => {
+                  const key = normalizeTagKey(tagName);
+                  return (
+                    <Chip
+                      key={`remove-${key}`}
+                      label={tagName}
+                      iconName="close"
+                      disabled={batchBusy}
+                      onPress={() => {
+                        void handleBatchRemoveTag(tagName);
+                      }}
+                      testID={`library-batch-remove-tag-${key}`}
+                    />
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={{ gap: spacing.xs }}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              {t('library:batch.updateStatusTitle')}
+            </Text>
+            <View style={styles.tagWrap}>
+              {BATCH_STATUS_VALUES.map((statusOption) => (
+                <Chip
+                  key={`status-${statusOption}`}
+                  label={t(`library:statuses.${statusOption}`)}
+                  disabled={batchBusy}
+                  onPress={() => {
+                    void handleBatchUpdateStatus(statusOption);
+                  }}
+                  testID={`library-batch-status-${statusOption}`}
+                />
+              ))}
+            </View>
+          </View>
+        </View>
+      </Sheet>
+
+      <WhatNextSheet
+        visible={whatNextVisible}
+        scopeId={scopeId}
+        onClose={() => setWhatNextVisible(false)}
+        onOpenMedia={onOpenMedia}
+        onStartEntry={async (entry) => {
+          if (entry.status !== 'inProgress') {
+            await updateStatus({ mediaId: entry.mediaId, status: 'inProgress' });
+          }
+        }}
+      />
+
       <ManualMediaModal
         visible={manualModalVisible}
         scopeId={scopeId}
         {...(initialManualTitle !== undefined ? { initialTitle: initialManualTitle } : {})}
+        {...(initialManualKind !== undefined ? { initialKind: initialManualKind } : {})}
         {...(initialManualNonce !== undefined ? { nonce: initialManualNonce } : {})}
         onClose={() => setManualModalVisible(false)}
       />
@@ -1218,6 +1620,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  cardWrapper: {
+    width: '100%',
+  },
+  cardTagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+    paddingLeft: 60,
+    paddingBottom: 6,
+  },
+  batchBar: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  tagWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  batchCustomTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  batchCustomInputWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  footerLoader: {
+    paddingTop: 8,
   },
   sortOptionRow: {
     minHeight: 46,

@@ -19,7 +19,8 @@ import {
   type SegmentedControlOption,
 } from '@/components/ui';
 import {
-  getEnabledDiscoveryCategories,
+  ALL_PRIMARY_MEDIA_KINDS,
+  getCategoryAvailability,
   resolveAppErrorTranslation,
   resolveMediaTitle,
   useCatalogRepository,
@@ -71,6 +72,18 @@ export function MediaPickerSheet({
   const [isOnline, setIsOnline] = useState<boolean>(() => getIsOnline());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitFeedback, setSubmitFeedback] = useState<string | null>(null);
+  const [capabilities, setCapabilities] = useState(() =>
+    catalogRepository.getProviderCapabilities(),
+  );
+
+  useEffect(() => {
+    setCapabilities(catalogRepository.getProviderCapabilities());
+    const unsubscribe = catalogRepository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(catalogRepository.getProviderCapabilities());
+    });
+    void catalogRepository.refreshProviderCapabilities?.();
+    return unsubscribe;
+  }, [catalogRepository]);
 
   const search = useCatalogSearch({
     repository: catalogRepository,
@@ -99,22 +112,49 @@ export function MediaPickerSheet({
     }
   }, [clearSearch, visible]);
 
-  const enabledCategories = useMemo(
-    () => getEnabledDiscoveryCategories(catalogRepository.getProviderCapabilities()),
-    [catalogRepository],
+  const searchableCategories = useMemo(
+    () =>
+      getCategoryAvailability(capabilities)
+        .filter((entry) => entry.searchEnabled || entry.prototypeEnabled)
+        .map((entry) => entry.category),
+    [capabilities],
   );
 
-  const categoryOptions: readonly { readonly value: SearchCategoryFilter; readonly label: string }[] =
-    useMemo(
-      () => [
-        { value: 'all', label: t('common:mediaKinds.all') },
-        ...enabledCategories.map((category) => ({
-          value: category,
-          label: t(`common:mediaKinds.${category}`),
-        })),
-      ],
-      [enabledCategories, t],
-    );
+  const { setCategory: setSearchCategory } = search;
+
+  useEffect(() => {
+    if (search.category !== 'all' && !searchableCategories.includes(search.category)) {
+      setSearchCategory('all');
+    }
+  }, [search.category, searchableCategories, setSearchCategory]);
+
+  const catalogCategoryOptions: readonly {
+    readonly value: SearchCategoryFilter;
+    readonly label: string;
+  }[] = useMemo(
+    () => [
+      { value: 'all', label: t('common:mediaKinds.all') },
+      ...searchableCategories.map((category) => ({
+        value: category,
+        label: t(`common:mediaKinds.${category}`),
+      })),
+    ],
+    [searchableCategories, t],
+  );
+
+  const libraryCategoryOptions: readonly {
+    readonly value: SearchCategoryFilter;
+    readonly label: string;
+  }[] = useMemo(
+    () => [
+      { value: 'all', label: t('common:mediaKinds.all') },
+      ...ALL_PRIMARY_MEDIA_KINDS.map((category) => ({
+        value: category,
+        label: t(`common:mediaKinds.${category}`),
+      })),
+    ],
+    [t],
+  );
 
   const tabOptions: readonly SegmentedControlOption<PickerTab>[] = useMemo(
     () => [
@@ -310,7 +350,7 @@ export function MediaPickerSheet({
               accessibilityLabel={t('catalog:discover.categoryLabel')}
               testID="picker-catalog-categories"
             >
-              {categoryOptions.map((option) => (
+              {catalogCategoryOptions.map((option) => (
                 <Chip
                   key={option.value}
                   label={option.label}
@@ -443,7 +483,7 @@ export function MediaPickerSheet({
               accessibilityLabel={t('catalog:discover.categoryLabel')}
               testID="picker-library-categories"
             >
-              {categoryOptions.map((option) => (
+              {libraryCategoryOptions.map((option) => (
                 <Chip
                   key={option.value}
                   label={option.label}

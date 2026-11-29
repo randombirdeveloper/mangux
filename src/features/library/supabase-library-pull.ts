@@ -338,7 +338,7 @@ export type SyncSnapshotMeta = z.infer<typeof syncSnapshotMetaSchema>;
 
 export const supabaseManualMediaRowSchema = z.object({
   id: z.string().min(1),
-  kind: z.union([primaryMediaKindSchema, z.literal('manhua')]),
+  kind: primaryMediaKindSchema,
   tracking_format: trackingUnitTypeSchema,
   original_title: z.string(),
   total_units: z.number().int().nullable(),
@@ -356,7 +356,7 @@ export function mapSupabaseManualMediaRow(
   return {
     id: row.id,
     scopeId,
-    kind: row.kind === 'manhua' ? 'manga' : row.kind,
+    kind: row.kind,
     trackingFormat: row.tracking_format,
     title: row.original_title,
     totalUnits: row.total_units !== null && row.total_units > 0 ? row.total_units : null,

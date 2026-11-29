@@ -1,15 +1,12 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useState, type ReactElement } from 'react';
 
 import { useAuthStore } from '@/features/auth';
-import { useCatalogRepository } from '@/features/catalog';
+import { useBatchMediaDetails, useCatalogRepository } from '@/features/catalog';
 import { LibraryScreen } from '@/features/library';
 import { useLanguagePreferencesStore } from '@/i18n';
-import type { CatalogMediaDetail, MediaUnit } from '@/types';
 
 import { parseLibraryRouteParams } from '../route-params';
-
-const MAX_DETAIL_CACHE_ENTRIES = 50;
 
 export default function LibraryTabRoute(): ReactElement {
   const router = useRouter();
@@ -25,104 +22,42 @@ export default function LibraryTabRoute(): ReactElement {
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
 
-  const [detailsByMediaId, setDetailsByMediaId] = useState<
-    Readonly<Record<string, CatalogMediaDetail>>
-  >({});
-  const detailCacheRef = useRef<Map<string, CatalogMediaDetail>>(new Map());
-  const inFlightDetailIdsRef = useRef<Set<string>>(new Set());
-  const failedDetailIdsRef = useRef<Set<string>>(new Set());
-  const noStoreDetailIdsRef = useRef<Set<string>>(new Set());
-  const mountedRef = useRef(true);
+  const [requestedMediaIds, setRequestedMediaIds] = useState<readonly string[]>([]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      for (const noStoreId of noStoreDetailIdsRef.current) {
-        detailCacheRef.current.delete(noStoreId);
+  const { getDetail: getCatalogDetail, getUnits: getUnitsForMedia } = useBatchMediaDetails({
+    repository: catalogRepository,
+    mediaIds: requestedMediaIds,
+    contentLanguage,
+    region: discoveryRegion,
+  });
+
+  const prefetchCatalogDetails = useCallback((mediaIds: readonly string[]) => {
+    setRequestedMediaIds((prev) => {
+      const seen = new Set<string>();
+      const next: string[] = [];
+      for (const rawId of mediaIds) {
+        const trimmed = rawId.trim();
+        if (trimmed.length === 0 || seen.has(trimmed)) {
+          continue;
+        }
+        seen.add(trimmed);
+        next.push(trimmed);
       }
-      noStoreDetailIdsRef.current.clear();
-    };
+      for (const existingId of prev) {
+        if (!seen.has(existingId)) {
+          seen.add(existingId);
+          next.push(existingId);
+        }
+      }
+      if (
+        next.length === prev.length &&
+        next.every((id, index) => id === prev[index])
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }, []);
-
-  useEffect(() => {
-    detailCacheRef.current.clear();
-    inFlightDetailIdsRef.current.clear();
-    failedDetailIdsRef.current.clear();
-    noStoreDetailIdsRef.current.clear();
-    setDetailsByMediaId({});
-  }, [catalogRepository, contentLanguage, discoveryRegion]);
-
-  const prefetchCatalogDetails = useCallback(
-    (mediaIds: readonly string[]) => {
-      const missingIds = mediaIds.filter(
-        (id) =>
-          !detailCacheRef.current.has(id) &&
-          !inFlightDetailIdsRef.current.has(id) &&
-          !failedDetailIdsRef.current.has(id),
-      );
-      if (missingIds.length === 0) {
-        return;
-      }
-
-      const boundedIds = missingIds.slice(0, 12);
-      for (const id of boundedIds) {
-        inFlightDetailIdsRef.current.add(id);
-      }
-
-      void Promise.allSettled(
-        boundedIds.map(async (id) => {
-          try {
-            const response = await catalogRepository.getMediaDetails({
-              mediaId: id,
-              contentLanguage,
-              region: discoveryRegion,
-            });
-            if (response.freshness.noStore) {
-              noStoreDetailIdsRef.current.add(id);
-            }
-            if (detailCacheRef.current.size >= MAX_DETAIL_CACHE_ENTRIES) {
-              const oldestKey = detailCacheRef.current.keys().next().value;
-              if (oldestKey !== undefined) {
-                detailCacheRef.current.delete(oldestKey);
-              }
-            }
-            detailCacheRef.current.set(id, response.item);
-            return response.item;
-          } catch {
-            failedDetailIdsRef.current.add(id);
-            return null;
-          } finally {
-            inFlightDetailIdsRef.current.delete(id);
-          }
-        }),
-      ).then(() => {
-        if (!mountedRef.current) {
-          return;
-        }
-        const nextRecord: Record<string, CatalogMediaDetail> = {};
-        for (const [id, detail] of detailCacheRef.current.entries()) {
-          nextRecord[id] = detail;
-        }
-        setDetailsByMediaId(nextRecord);
-      });
-    },
-    [catalogRepository, contentLanguage, discoveryRegion],
-  );
-
-  const getUnitsForMedia = useCallback(
-    (mediaId: string): readonly MediaUnit[] => {
-      return detailsByMediaId[mediaId]?.units ?? [];
-    },
-    [detailsByMediaId],
-  );
-
-  const getCatalogDetail = useCallback(
-    (mediaId: string): CatalogMediaDetail | null => {
-      return detailsByMediaId[mediaId] ?? null;
-    },
-    [detailsByMediaId],
-  );
 
   const handleOpenMedia = useCallback(
     (mediaId: string) => {
@@ -160,6 +95,7 @@ export default function LibraryTabRoute(): ReactElement {
       isReauthRequired={isReauthRequired}
       {...(parsed.openManualAdd ? { initialOpenManualAdd: true } : {})}
       {...(parsed.manualTitle !== undefined ? { initialManualTitle: parsed.manualTitle } : {})}
+      {...(parsed.manualKind !== undefined ? { initialManualKind: parsed.manualKind } : {})}
       {...(parsed.manualNonce !== undefined ? { initialManualNonce: parsed.manualNonce } : {})}
       getUnitsForMedia={getUnitsForMedia}
       getCatalogDetail={getCatalogDetail}

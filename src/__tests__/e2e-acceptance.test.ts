@@ -649,6 +649,7 @@ describe('Mangux End-to-End Acceptance Suite (14 Scenarios)', () => {
       getHomeShelves: (req) => baseRepo.getHomeShelves(req),
       getDiscoverPage: (req) => baseRepo.getDiscoverPage(req),
       getMediaDetails: (req) => baseRepo.getMediaDetails(req),
+      getPersonDetails: (req) => baseRepo.getPersonDetails(req),
       search(request: SearchRequest): Promise<CatalogPageResponse> {
         const deferred = createDeferred<CatalogPageResponse>();
         const aborted = { value: false };

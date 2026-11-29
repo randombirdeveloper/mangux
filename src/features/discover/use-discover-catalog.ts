@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   useInfiniteQuery,
   useQueryClient,
@@ -90,7 +90,16 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
     enabled = true,
   } = options;
 
-  const capabilities = repository.getProviderCapabilities();
+  const [capabilities, setCapabilities] = useState(() => repository.getProviderCapabilities());
+
+  useEffect(() => {
+    setCapabilities(repository.getProviderCapabilities());
+    const unsubscribe = repository.subscribeProviderCapabilities?.(() => {
+      setCapabilities(repository.getProviderCapabilities());
+    });
+    return unsubscribe;
+  }, [repository]);
+
   const [filters, setFilters] = useState<DiscoverFilters>(() =>
     createInitialDiscoverFilters(initialFilters, capabilities),
   );

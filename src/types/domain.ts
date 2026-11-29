@@ -16,6 +16,7 @@ export const primaryMediaKindSchema = z.enum([
   'anime',
   'manga',
   'manhwa',
+  'manhua',
 ]);
 export type PrimaryMediaKind = z.infer<typeof primaryMediaKindSchema>;
 
@@ -76,7 +77,7 @@ export const externalIdRefSchema = z.object({
 export type ExternalIdRef = z.infer<typeof externalIdRefSchema>;
 
 export const mediaSourceRatingSchema = z.object({
-  provider: providerIdSchema,
+  provider: z.union([providerIdSchema, z.literal('imdb')]),
   score: z.number().min(0),
   scale: z.number().positive(),
   voteCount: z.number().int().nonnegative().nullable(),
@@ -106,6 +107,47 @@ export const mediaSeasonSchema = z.object({
 });
 export type MediaSeason = z.infer<typeof mediaSeasonSchema>;
 
+export const mediaVideoSiteSchema = z.enum(['youtube', 'vimeo']);
+export type MediaVideoSite = z.infer<typeof mediaVideoSiteSchema>;
+
+export const mediaVideoTypeSchema = z.enum([
+  'trailer',
+  'teaser',
+  'clip',
+  'opening',
+  'ending',
+]);
+export type MediaVideoType = z.infer<typeof mediaVideoTypeSchema>;
+
+export const mediaVideoSchema = z.object({
+  id: z.string().min(1),
+  site: mediaVideoSiteSchema,
+  key: z.string().min(1),
+  videoType: mediaVideoTypeSchema,
+  title: z.string().min(1),
+  language: z.string().nullable(),
+  isOfficial: z.boolean(),
+  publishedAt: z.string().nullable(),
+  thumbnailUrl: z.string().url().nullable(),
+});
+export type MediaVideo = z.infer<typeof mediaVideoSchema>;
+
+export const mediaCastRoleKindSchema = z.enum(['cast', 'voice']);
+export type MediaCastRoleKind = z.infer<typeof mediaCastRoleKindSchema>;
+
+export const mediaCastMemberSchema = z.object({
+  id: z.string().min(1),
+  personId: z.string().nullable(),
+  personName: z.string().min(1),
+  characterName: z.string().nullable(),
+  roleKind: mediaCastRoleKindSchema,
+  billingOrder: z.number().int().nonnegative(),
+  profileUrl: z.string().url().nullable(),
+  voiceLanguage: z.string().nullable(),
+  episodeCount: z.number().int().nonnegative().nullable(),
+});
+export type MediaCastMember = z.infer<typeof mediaCastMemberSchema>;
+
 export const mediaUnitSchema = z.object({
   id: z.string().min(1),
   mediaId: z.string().min(1),
@@ -121,6 +163,7 @@ export const mediaUnitSchema = z.object({
   isSpecial: z.boolean(),
   isReleased: z.boolean(),
   releaseDate: z.string().nullable(),
+  sourceRating: mediaSourceRatingSchema.nullable().optional(),
 });
 export type MediaUnit = z.infer<typeof mediaUnitSchema>;
 
@@ -157,8 +200,42 @@ export type CatalogMediaItem = z.infer<typeof catalogMediaItemSchema>;
 export const catalogMediaDetailSchema = catalogMediaItemSchema.extend({
   seasons: z.array(mediaSeasonSchema),
   units: z.array(mediaUnitSchema),
+  trailers: z.array(mediaVideoSchema).optional(),
+  cast: z.array(mediaCastMemberSchema).optional(),
+  episodeRatings: z.object({
+    source: z.literal('imdb'),
+    via: z.literal('omdb'),
+    status: z.enum(['ready', 'partial', 'unavailable']),
+    fetchedAt: z.string().datetime(),
+    attribution: z.string(),
+  }).optional(),
 });
 export type CatalogMediaDetail = z.infer<typeof catalogMediaDetailSchema>;
+
+export const catalogPersonCreditSchema = z.object({
+  media: catalogMediaItemSchema,
+  characters: z.array(z.string()),
+  episodeCount: z.number().int().nonnegative().nullable(),
+});
+export type CatalogPersonCredit = z.infer<typeof catalogPersonCreditSchema>;
+
+export const catalogPersonSchema = z.object({
+  id: z.string().min(1),
+  provider: providerIdSchema,
+  name: z.string().min(1),
+  biography: z.string().nullable(),
+  birthday: z.string().date().nullable(),
+  deathday: z.string().date().nullable(),
+  birthplace: z.string().nullable(),
+  department: z.string().nullable(),
+  alsoKnownAs: z.array(z.string()),
+  profileUrl: z.string().url().nullable(),
+  credits: z.array(catalogPersonCreditSchema),
+  nextPage: z.number().int().positive().nullable(),
+  partial: z.boolean(),
+  attribution: z.string().nullable(),
+});
+export type CatalogPerson = z.infer<typeof catalogPersonSchema>;
 
 export const chapterProgressModeSchema = z.discriminatedUnion('mode', [
   z.object({

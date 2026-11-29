@@ -1,6 +1,7 @@
 import type {
   CanonicalMediaDetail,
   CanonicalMediaItem,
+  CanonicalPerson,
   CatalogMediaKind,
   CatalogProviderId,
   CatalogResult,
@@ -38,6 +39,15 @@ export interface ProviderDetailsParams {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface ProviderPersonParams {
+  readonly externalId: string;
+  readonly locale: string;
+  readonly region: string;
+  readonly page: number;
+  readonly safeMode: boolean;
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface ProviderChangesParams {
   readonly kind: CatalogMediaKind;
   readonly startDate: string;
@@ -69,6 +79,7 @@ export interface ProviderPort {
   getPolicy(): ProviderPolicy;
   search(params: ProviderSearchParams): Promise<CatalogResult<ProviderPageResult<CanonicalMediaItem>>>;
   getDetails(params: ProviderDetailsParams): Promise<CatalogResult<CanonicalMediaDetail>>;
+  getPersonDetails?(params: ProviderPersonParams): Promise<CatalogResult<CanonicalPerson>>;
   getDiscoverPage(
     params: ProviderDiscoverParams,
   ): Promise<CatalogResult<ProviderPageResult<CanonicalMediaItem>>>;

@@ -24,6 +24,7 @@ import {
   computeActionPayloadHash,
   resolveQuickProgressTarget,
 } from './rules';
+import { buildAddEntryPayload } from './sqlite/event-store';
 import { LibraryDomainError, SqliteLibraryRepository } from './sqlite-library-repository';
 import {
   GUEST_SCOPE_ID,
@@ -1891,5 +1892,1287 @@ describe('Tracking domain, SQLite repository, outbox, conflict resolution, and g
       expect(manualDescriptor.seasonNumber).toBe(3);
       expect(manualDescriptor.episodeLabel).toBe('3');
     }
+  });
+});
+
+interface LibraryMockElement {
+  readonly type: unknown;
+  readonly props: Record<string, unknown>;
+}
+
+function isLibraryMockElement(node: unknown): node is LibraryMockElement {
+  return typeof node === 'object' && node !== null && 'type' in node && 'props' in node;
+}
+
+function findLibraryElements(
+  root: unknown,
+  predicate: (el: LibraryMockElement) => boolean,
+): LibraryMockElement[] {
+  const matches: LibraryMockElement[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        visit(child);
+      }
+      return;
+    }
+    if (!isLibraryMockElement(node)) {
+      return;
+    }
+    if (predicate(node)) {
+      matches.push(node);
+    }
+    for (const key of ['children', 'ListHeaderComponent', 'ListEmptyComponent']) {
+      if (key in node.props) {
+        visit(node.props[key]);
+      }
+    }
+  };
+  visit(root);
+  return matches;
+}
+
+describe('Multicategory tracking persistence, add payload snapshots, and LibraryScreen manhua support', () => {
+  it('includes snapshot metadata and externalRef in buildAddEntryPayload', () => {
+    const payload = buildAddEntryPayload({
+      mediaId: 'kitsu:manhua:801',
+      mediaKind: 'manhua',
+      trackingFormat: 'chapter',
+      title: 'Cloud Sect',
+      posterUrl: 'https://media.kitsu.app/manga/801/poster.jpg',
+      totalUnits: 85,
+      releaseStatus: 'ongoing',
+      runtimeMinutes: null,
+      isManual: false,
+    });
+
+    expect(payload).toEqual({
+      mediaId: 'kitsu:manhua:801',
+      mediaKind: 'manhua',
+      trackingFormat: 'chapter',
+      isManual: false,
+      snapshotTitle: 'Cloud Sect',
+      snapshotPosterUrl: 'https://media.kitsu.app/manga/801/poster.jpg',
+      totalUnits: 85,
+      releaseStatus: 'ongoing',
+      runtimeMinutes: null,
+      externalRef: 'kitsu:manhua:801',
+    });
+  });
+
+  it('persists chapter counter, fractional 12.5, chapter label, volume count, quick +1 for manga/manhwa/manhua, and anime episode progress across reopen', async () => {
+    const driver = new MemorySqliteDriver();
+    const repo = new SqliteLibraryRepository(driver, { now: makeClock() });
+    await repo.initialize();
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'mangaupdates:manga:101',
+        mediaKind: 'manga',
+        trackingFormat: 'chapter',
+        title: 'Ink Blade',
+        totalUnits: 50,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: null,
+      }),
+    });
+    const mangaCounter = await repo.setChapterCounter({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'mangaupdates:manga:101',
+      chapterCount: 12.5,
+      volumeCount: 2,
+    });
+    expect(mangaCounter.outcome).toBe('applied');
+    if (mangaCounter.outcome === 'applied') {
+      expect(mangaCounter.entry.chapterProgress).toEqual({
+        mode: 'counter',
+        chapterCount: 12.5,
+        volumeCount: 2,
+      });
+    }
+    const mangaQuickPlus = await repo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'mangaupdates:manga:101',
+    });
+    expect(mangaQuickPlus.outcome).toBe('applied');
+    if (mangaQuickPlus.outcome === 'applied') {
+      expect(mangaQuickPlus.entry.chapterProgress).toEqual({
+        mode: 'counter',
+        chapterCount: 13.5,
+        volumeCount: 2,
+      });
+    }
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'mangaupdates:manhwa:202',
+        mediaKind: 'manhwa',
+        trackingFormat: 'chapter',
+        title: 'Crimson Ledger',
+        totalUnits: null,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: null,
+      }),
+    });
+    const manhwaLabel = await repo.setChapterLabel({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'mangaupdates:manhwa:202',
+      lastLabel: 'Season 2 Epilogue',
+      volumeCount: 4,
+    });
+    expect(manhwaLabel.outcome).toBe('applied');
+    if (manhwaLabel.outcome === 'applied') {
+      expect(manhwaLabel.entry.chapterProgress).toEqual({
+        mode: 'label',
+        lastLabel: 'Season 2 Epilogue',
+        volumeCount: 4,
+      });
+    }
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'kitsu:manhua:303',
+        mediaKind: 'manhua',
+        trackingFormat: 'chapter',
+        title: 'Cloud River',
+        totalUnits: 120,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: null,
+      }),
+    });
+    const manhuaCounter = await repo.setChapterCounter({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'kitsu:manhua:303',
+      chapterCount: 12.5,
+      volumeCount: 3,
+    });
+    expect(manhuaCounter.outcome).toBe('applied');
+    const manhuaQuickPlus = await repo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'kitsu:manhua:303',
+    });
+    expect(manhuaQuickPlus.outcome).toBe('applied');
+    if (manhuaQuickPlus.outcome === 'applied') {
+      expect(manhuaQuickPlus.entry.chapterProgress).toEqual({
+        mode: 'counter',
+        chapterCount: 13.5,
+        volumeCount: 3,
+      });
+    }
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'kitsu:anime:404',
+        mediaKind: 'anime',
+        trackingFormat: 'episode',
+        title: 'Clockwork Sky',
+        totalUnits: 24,
+        releaseStatus: 'ongoing',
+        runtimeMinutes: 24,
+      }),
+    });
+    const animeEp = await repo.setEpisodeProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'kitsu:anime:404',
+      seasonNumber: 2,
+      episodeNumber: 7,
+    });
+    expect(animeEp.outcome).toBe('applied');
+    if (animeEp.outcome === 'applied') {
+      expect(animeEp.entry.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 7 });
+    }
+
+    const snapshot = driver.serializeSnapshot();
+    await driver.close();
+    const reopened = new SqliteLibraryRepository(MemorySqliteDriver.fromSnapshot(snapshot), {
+      now: makeClock(),
+    });
+    await reopened.initialize();
+
+    const reopenedManga = await reopened.getEntry(GUEST_SCOPE_ID, 'mangaupdates:manga:101');
+    const reopenedManhwa = await reopened.getEntry(GUEST_SCOPE_ID, 'mangaupdates:manhwa:202');
+    const reopenedManhua = await reopened.getEntry(GUEST_SCOPE_ID, 'kitsu:manhua:303');
+    const reopenedAnime = await reopened.getEntry(GUEST_SCOPE_ID, 'kitsu:anime:404');
+
+    expect(reopenedManga?.chapterProgress).toEqual({
+      mode: 'counter',
+      chapterCount: 13.5,
+      volumeCount: 2,
+    });
+    expect(reopenedManhwa?.chapterProgress).toEqual({
+      mode: 'label',
+      lastLabel: 'Season 2 Epilogue',
+      volumeCount: 4,
+    });
+    expect(reopenedManhua?.mediaKind).toBe('manhua');
+    expect(reopenedManhua?.chapterProgress).toEqual({
+      mode: 'counter',
+      chapterCount: 13.5,
+      volumeCount: 3,
+    });
+    expect(reopenedAnime?.episodeProgress).toEqual({ seasonNumber: 2, episodeNumber: 7 });
+  });
+
+  it('renders manhua category filter in LibraryScreen and forwards initialManualKind to ManualMediaModal', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const states: unknown[] = [];
+      let stateCursor = 0;
+
+      const makeElement = (
+        type: unknown,
+        rawProps: Record<string, unknown> | null,
+        ...children: unknown[]
+      ): LibraryMockElement => {
+        const props = rawProps === null ? {} : { ...rawProps };
+        if (children.length === 1) {
+          props.children = children[0];
+        } else if (children.length > 1) {
+          props.children = children;
+        }
+        return { type, props };
+      };
+
+      jest.doMock('react', () => ({
+        Fragment: 'Fragment',
+        createElement: makeElement,
+        useState: (initial: unknown): [unknown, (next: unknown) => void] => {
+          const index = stateCursor;
+          stateCursor += 1;
+          if (!(index in states)) {
+            states[index] = typeof initial === 'function' ? Reflect.apply(initial, undefined, []) : initial;
+          }
+          const setState = (next: unknown): void => {
+            const prev = states[index];
+            states[index] = typeof next === 'function' ? Reflect.apply(next, undefined, [prev]) : next;
+          };
+          return [states[index], setState];
+        },
+        useEffect: (): void => undefined,
+        useCallback: <T extends (...args: never[]) => unknown>(fn: T): T => fn,
+        useMemo: <T,>(factory: () => T): T => factory(),
+      }));
+      jest.doMock('react/jsx-runtime', () => ({
+        Fragment: 'Fragment',
+        jsx: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+        jsxs: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+      }));
+      jest.doMock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+      jest.doMock('react-native', () => ({
+        FlatList: 'FlatList',
+        Pressable: 'Pressable',
+        StyleSheet: { create: <T,>(styles: T): T => styles },
+        Text: 'Text',
+        View: 'View',
+      }));
+      jest.doMock('react-i18next', () => ({
+        useTranslation: () => ({ t: (key: string) => key }),
+      }));
+      jest.doMock('@/theme', () => ({
+        isPressableHovered: () => false,
+        useTheme: () => ({
+          colors: {
+            surface: '#000',
+            surfaceRaised: '#111',
+            surfaceOverlay: '#222',
+            text: '#fff',
+            muted: '#888',
+            accentSoft: '#300',
+            accentSoftBorder: '#600',
+            accentText: '#f33',
+            border: '#333',
+            borderHover: '#444',
+            borderSubtle: '#222',
+            focus: '#f00',
+            bannerBg: '#111',
+            bannerBorder: '#333',
+          },
+          spacing: { xs: 4, sm: 8, md: 12, lg: 16, xxl: 32 },
+          typography: {
+            headline: { fontSize: 28, lineHeight: 32, fontWeight: '700' },
+            bodyStrong: { fontSize: 15, lineHeight: 20, fontWeight: '700' },
+            caption: { fontSize: 12, lineHeight: 16 },
+            micro: { fontSize: 11, lineHeight: 14 },
+          },
+          highContrast: false,
+        }),
+      }));
+      jest.doMock('@/components/head-bar', () => ({ HeadBar: 'HeadBar' }));
+      jest.doMock('@/components/media-card', () => ({ MediaCard: 'MediaCard' }));
+      jest.doMock('@/components/ui', () => ({
+        Badge: 'Badge',
+        Button: 'Button',
+        Checkbox: 'Checkbox',
+        Chip: 'Chip',
+        ChipRow: 'ChipRow',
+        Dialog: 'Dialog',
+        EmptyState: 'EmptyState',
+        ErrorBanner: 'ErrorBanner',
+        IconButton: 'IconButton',
+        SectionHeader: 'SectionHeader',
+        Select: 'Select',
+        Sheet: 'Sheet',
+        Skeleton: 'Skeleton',
+        TextInput: 'TextInput',
+        Toast: 'Toast',
+      }));
+      jest.doMock('./conflict-resolution-modal', () => ({
+        ConflictResolutionModal: 'ConflictResolutionModal',
+      }));
+      jest.doMock('./manual-media-modal', () => ({
+        ManualMediaModal: 'ManualMediaModal',
+      }));
+      jest.doMock('./tracking-editor-sheet', () => ({
+        TrackingEditorSheet: 'TrackingEditorSheet',
+      }));
+      jest.doMock('./what-next-sheet', () => ({
+        WhatNextSheet: 'WhatNextSheet',
+      }));
+      jest.doMock('./sync-store', () => ({
+        useSyncStore: (selector: (s: {
+          status: 'idle';
+          pendingCount: number;
+          failedCount: number;
+          conflictCount: number;
+          triggerManualSync: null;
+        }) => unknown) =>
+          selector({
+            status: 'idle',
+            pendingCount: 0,
+            failedCount: 0,
+            conflictCount: 0,
+            triggerManualSync: null,
+          }),
+      }));
+      jest.doMock('./use-library', () => ({
+        usePaginatedLibrary: () => ({
+          entries: [],
+          progressSummariesByMediaId: {},
+          statusSummary: {
+            totalCount: 0,
+            byStatus: {
+              planned: 0,
+              inProgress: 0,
+              completed: 0,
+              paused: 0,
+              dropped: 0,
+            },
+          },
+          hasMore: false,
+          isLoading: false,
+          isLoadingMore: false,
+          error: null,
+          loadMore: jest.fn(async () => undefined),
+          refresh: jest.fn(async () => undefined),
+          conflictsByMediaId: {},
+          pendingOutboxCount: 0,
+        }),
+        useLibraryOutboxSummary: () => ({
+          summary: { pendingCount: 0, failedCount: 0 },
+        }),
+        useLibraryTags: () => ({
+          tagsByMediaId: {},
+          scopeTags: [],
+          isLoading: false,
+          error: null,
+          refresh: jest.fn(async () => undefined),
+          setEntryTags: jest.fn(async () => undefined),
+          batchSetEntryTags: jest.fn(async () => undefined),
+          batchUpdateStatus: jest.fn(async () => undefined),
+        }),
+        useLibraryRepository: () => ({
+          initialize: jest.fn(async () => undefined),
+          getLocalMetaFlag: jest.fn(async () => null),
+          setLocalMetaFlag: jest.fn(async () => undefined),
+        }),
+      }));
+      jest.doMock('./use-track-progress', () => ({
+        resolveQuickProgressDescriptor: jest.fn(),
+        useProgressSummaryTranslator: () => (k: string) => k,
+        useTrackProgress: () => ({
+          completeMovie: jest.fn(),
+          completeUnit: jest.fn(),
+          incrementProgress: jest.fn(),
+          updateStatus: jest.fn(),
+          undoAction: jest.fn(),
+          resolveEntryConflict: jest.fn(),
+          isMediaInFlight: () => false,
+          isMutating: false,
+        }),
+      }));
+
+      const { LibraryScreen } = await import('./library-screen');
+      const rendered: unknown = LibraryScreen({
+        scopeId: GUEST_SCOPE_ID,
+        isGuest: true,
+        initialOpenManualAdd: true,
+        initialManualTitle: 'Cloud Sect',
+        initialManualKind: 'manhua',
+        initialManualNonce: 'nonce-1',
+        onOpenMedia: jest.fn(),
+        onOpenSearch: jest.fn(),
+        onOpenSignIn: jest.fn(),
+      });
+
+      expect(isLibraryMockElement(rendered)).toBe(true);
+      if (!isLibraryMockElement(rendered)) {
+        return;
+      }
+
+      const categoryChips = findLibraryElements(
+        rendered,
+        (el) =>
+          typeof el.props.testID === 'string' &&
+          el.props.testID.startsWith('library-category-chip-'),
+      );
+      expect(categoryChips.map((el) => el.props.testID)).toEqual([
+        'library-category-chip-all',
+        'library-category-chip-movie',
+        'library-category-chip-series',
+        'library-category-chip-anime',
+        'library-category-chip-manga',
+        'library-category-chip-manhwa',
+        'library-category-chip-manhua',
+      ]);
+
+      const manualModal = findLibraryElements(
+        rendered,
+        (el) => el.type === 'ManualMediaModal',
+      )[0];
+      expect(manualModal).toBeDefined();
+      expect(manualModal?.props).toMatchObject({
+        visible: true,
+        scopeId: GUEST_SCOPE_ID,
+        initialTitle: 'Cloud Sect',
+        initialKind: 'manhua',
+        nonce: 'nonce-1',
+      });
+
+      expect(
+        findLibraryElements(rendered, (el) => el.props.testID === 'library-what-next-button'),
+      ).toHaveLength(1);
+      expect(
+        findLibraryElements(rendered, (el) => el.props.testID === 'library-batch-toggle'),
+      ).toHaveLength(1);
+    });
+  });
+});
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolveFn: (value: T) => void = () => undefined;
+  let rejectFn: (reason: unknown) => void = () => undefined;
+  const promise = new Promise<T>((resolve, reject) => {
+    resolveFn = resolve;
+    rejectFn = reject;
+  });
+  return { promise, resolve: resolveFn, reject: rejectFn };
+}
+
+async function flushMicrotasks(ticks = 12): Promise<void> {
+  for (let i = 0; i < ticks; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe('Paginated library reads, lightweight progress summaries, and stale-response guards', () => {
+  it('supports SQLite limit/offset with smartFilter (unfinished & stale) and independent getLibrarySummary counts', async () => {
+    let currentTimeMs = Date.parse('2026-01-01T00:00:00.000Z');
+    const driver = new MemorySqliteDriver();
+    const repo = new SqliteLibraryRepository(driver, {
+      now: () => {
+        currentTimeMs += 1000;
+        return new Date(currentTimeMs).toISOString();
+      },
+    });
+    await repo.initialize();
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'stale-inprog', mediaKind: 'anime', title: 'Alpha Old' }),
+      units: [makeUnit({ id: 'ep-1', mediaId: 'stale-inprog' })],
+    });
+    await repo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'stale-inprog',
+      units: [makeUnit({ id: 'ep-1', mediaId: 'stale-inprog' })],
+    });
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'stale-paused', mediaKind: 'manga', trackingFormat: 'chapter', title: 'Beta Paused' }),
+    });
+    await repo.updateStatus({ scopeId: GUEST_SCOPE_ID, mediaId: 'stale-paused', status: 'paused' });
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'planned-1', mediaKind: 'anime', title: 'Gamma Planned' }),
+    });
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'completed-1', mediaKind: 'movie', trackingFormat: 'movie', title: 'Delta Movie' }),
+    });
+    await repo.completeMovie({ scopeId: GUEST_SCOPE_ID, mediaId: 'completed-1' });
+
+    currentTimeMs = Date.parse('2026-03-15T00:00:00.000Z');
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'fresh-inprog', mediaKind: 'anime', title: 'Epsilon Fresh' }),
+      units: [makeUnit({ id: 'ep-1', mediaId: 'fresh-inprog' })],
+    });
+    await repo.incrementProgress({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'fresh-inprog',
+      units: [makeUnit({ id: 'ep-1', mediaId: 'fresh-inprog' })],
+    });
+
+    const unfinishedAll = await repo.listEntries(GUEST_SCOPE_ID, {
+      smartFilter: 'unfinished',
+      sortBy: 'title',
+    });
+    expect(unfinishedAll.map((e) => e.mediaId)).toEqual([
+      'stale-inprog',
+      'stale-paused',
+      'fresh-inprog',
+    ]);
+
+    const unfinishedPage1 = await repo.listEntries(GUEST_SCOPE_ID, {
+      smartFilter: 'unfinished',
+      sortBy: 'title',
+      limit: 2,
+      offset: 0,
+    });
+    const unfinishedPage2 = await repo.listEntries(GUEST_SCOPE_ID, {
+      smartFilter: 'unfinished',
+      sortBy: 'title',
+      limit: 2,
+      offset: 2,
+    });
+    expect(unfinishedPage1.map((e) => e.mediaId)).toEqual(['stale-inprog', 'stale-paused']);
+    expect(unfinishedPage2.map((e) => e.mediaId)).toEqual(['fresh-inprog']);
+
+    const staleEntries = await repo.listEntries(GUEST_SCOPE_ID, {
+      smartFilter: 'stale',
+      staleBeforeIso: '2026-02-15T00:00:00.000Z',
+      sortBy: 'title',
+      limit: 10,
+      offset: 0,
+    });
+    expect(staleEntries.map((e) => e.mediaId)).toEqual(['stale-inprog', 'stale-paused']);
+
+    const fullSummary = await repo.getLibrarySummary(GUEST_SCOPE_ID, {
+      status: 'completed',
+      smartFilter: 'stale',
+      limit: 1,
+      offset: 1,
+    });
+    expect(fullSummary).toEqual({
+      totalCount: 5,
+      byStatus: {
+        planned: 1,
+        inProgress: 2,
+        completed: 1,
+        paused: 1,
+        dropped: 0,
+      },
+    });
+
+    const animeSummary = await repo.getLibrarySummary(GUEST_SCOPE_ID, {
+      mediaKind: 'anime',
+      limit: 1,
+      offset: 0,
+    });
+    expect(animeSummary).toEqual({
+      totalCount: 3,
+      byStatus: {
+        planned: 1,
+        inProgress: 2,
+        completed: 0,
+        paused: 0,
+        dropped: 0,
+      },
+    });
+
+    const searchSummary = await repo.getLibrarySummary(GUEST_SCOPE_ID, {
+      searchQuery: 'Beta',
+    });
+    expect(searchSummary.totalCount).toBe(1);
+    expect(searchSummary.byStatus.paused).toBe(1);
+  });
+
+  it('listEntryProgressSummaries returns only active non-undone unit IDs for the active run', async () => {
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+
+    const units = [
+      makeUnit({ id: 'ep-1', mediaId: 'show-1', numberLabel: '1', sortKey: 1 }),
+      makeUnit({ id: 'ep-2', mediaId: 'show-1', numberLabel: '2', sortKey: 2 }),
+      makeUnit({ id: 'ep-3', mediaId: 'show-1', numberLabel: '3', sortKey: 3 }),
+    ];
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'show-1', totalUnits: 3 }),
+      units,
+    });
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'show-2', totalUnits: 5 }),
+    });
+
+    const ep1 = units[0];
+    const ep2 = units[1];
+    const ep3 = units[2];
+    expect(ep1).toBeDefined();
+    expect(ep2).toBeDefined();
+    expect(ep3).toBeDefined();
+    if (ep1 === undefined || ep2 === undefined || ep3 === undefined) {
+      return;
+    }
+
+    await repo.completeUnit({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'show-1',
+      unit: ep1,
+      allUnits: units,
+      actionId: 'act-ep-1',
+    });
+    await repo.completeUnit({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'show-1',
+      unit: ep2,
+      allUnits: units,
+      actionId: 'act-ep-2',
+    });
+    await repo.undoAction({ scopeId: GUEST_SCOPE_ID, actionId: 'act-ep-2' });
+
+    const run1Entries = await repo.listEntries(GUEST_SCOPE_ID);
+    const run1Summaries = await repo.listEntryProgressSummaries(GUEST_SCOPE_ID, run1Entries);
+    expect(run1Summaries['show-1']).toEqual({
+      mediaId: 'show-1',
+      activeRunId: 'run-1',
+      activeRunCompletedCount: 1,
+      activeRunCompletedUnitIds: ['ep-1'],
+    });
+    expect(run1Summaries['show-2']).toEqual({
+      mediaId: 'show-2',
+      activeRunId: 'run-1',
+      activeRunCompletedCount: 0,
+      activeRunCompletedUnitIds: [],
+    });
+
+    await repo.startRewatch({ scopeId: GUEST_SCOPE_ID, mediaId: 'show-1' });
+    await repo.completeUnit({
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: 'show-1',
+      unit: ep3,
+      allUnits: units,
+      actionId: 'act-run2-ep-3',
+    });
+
+    const run2Entries = await repo.listEntries(GUEST_SCOPE_ID);
+    const run2Summaries = await repo.listEntryProgressSummaries(GUEST_SCOPE_ID, run2Entries);
+    expect(run2Summaries['show-1']).toEqual({
+      mediaId: 'show-1',
+      activeRunId: 'run-2',
+      activeRunCompletedCount: 1,
+      activeRunCompletedUnitIds: ['ep-3'],
+    });
+  });
+
+  it('ignores stale overlapping refresh responses in useLibrary, usePaginatedLibrary, and useTrackingHistory', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const states: unknown[] = [];
+      const refs: Array<{ current: unknown }> = [];
+      const effects: Array<{
+        readonly deps: readonly unknown[] | undefined;
+        cleanup?: (() => void) | void;
+      }> = [];
+      const pendingEffects: Array<{ readonly index: number; readonly fn: () => void | (() => void) }> = [];
+      let stateCursor = 0;
+      let refCursor = 0;
+      let effectCursor = 0;
+
+      const reactMock = {
+        Fragment: 'Fragment',
+        createElement: (type: unknown, props: Record<string, unknown> | null) => ({
+          type,
+          props: props ?? {},
+        }),
+        createContext: <T,>(defaultValue: T) => ({
+          Provider: 'Provider',
+          Consumer: 'Consumer',
+          _currentValue: defaultValue,
+        }),
+        useContext: <T,>(ctx: { readonly _currentValue: T }): T => ctx._currentValue,
+        useState: (initial: unknown): [unknown, (next: unknown) => void] => {
+          const index = stateCursor;
+          stateCursor += 1;
+          if (!(index in states)) {
+            states[index] = typeof initial === 'function' ? Reflect.apply(initial, undefined, []) : initial;
+          }
+          const setState = (next: unknown): void => {
+            const prev = states[index];
+            states[index] = typeof next === 'function' ? Reflect.apply(next, undefined, [prev]) : next;
+          };
+          return [states[index], setState];
+        },
+        useRef: (initial: unknown): { current: unknown } => {
+          const index = refCursor;
+          refCursor += 1;
+          const existing = refs[index];
+          if (existing === undefined) {
+            const created = { current: initial };
+            refs[index] = created;
+            return created;
+          }
+          return existing;
+        },
+        useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]): void => {
+          const index = effectCursor;
+          effectCursor += 1;
+          const prev = effects[index];
+          const changed =
+            prev === undefined ||
+            deps === undefined ||
+            prev.deps === undefined ||
+            deps.length !== prev.deps.length ||
+            deps.some((dep, i) => !Object.is(dep, prev.deps?.[i]));
+          if (changed) {
+            effects[index] = { deps, cleanup: prev?.cleanup };
+            pendingEffects.push({ index, fn });
+          }
+        },
+        useCallback: <T extends (...args: never[]) => unknown>(fn: T): T => fn,
+        useMemo: <T,>(factory: () => T): T => factory(),
+      };
+
+      jest.doMock('react', () => reactMock);
+      jest.dontMock('./use-library');
+
+      const {
+        notifyLibraryScopeChanged,
+        setDefaultLibraryRepository,
+        useLibrary,
+        usePaginatedLibrary,
+        useTrackingHistory,
+      } = await import('./use-library');
+
+      const slowListDeferred = createDeferred<readonly UserMediaEntry[]>();
+      const fastListDeferred = createDeferred<readonly UserMediaEntry[]>();
+      const staleEntry: UserMediaEntry = {
+        id: 'um-stale',
+        scopeId: GUEST_SCOPE_ID,
+        mediaId: 'stale-item',
+        mediaKind: 'anime',
+        trackingFormat: 'episode',
+        status: 'planned',
+        score: null,
+        isFavorite: false,
+        privateNote: null,
+        showInShowcase: false,
+        activeRunId: 'run-1',
+        runCount: 1,
+        chapterProgress: { mode: 'counter', chapterCount: 0, volumeCount: 0 },
+        episodeProgress: null,
+        revision: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        lastProgressAt: null,
+        syncState: 'local',
+        isManual: false,
+        snapshotTitle: 'Stale Title',
+        snapshotPosterUrl: null,
+        snapshotTotalUnits: 12,
+        snapshotReleaseStatus: 'completed',
+        snapshotRuntimeMinutes: 24,
+      };
+      const freshEntry: UserMediaEntry = {
+        ...staleEntry,
+        id: 'um-fresh',
+        mediaId: 'fresh-item',
+        snapshotTitle: 'Fresh Title',
+      };
+
+      let listCallCount = 0;
+      const baseRepo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+      const stubRepo: {
+        -readonly [K in keyof import('./repository').LibraryRepository]: import('./repository').LibraryRepository[K];
+      } = {
+        initialize: async () => undefined,
+        listEntries: async () => {
+          listCallCount += 1;
+          return listCallCount === 1 ? slowListDeferred.promise : fastListDeferred.promise;
+        },
+        getLibrarySummary: async () => ({
+          totalCount: 1,
+          byStatus: { planned: 1, inProgress: 0, completed: 0, paused: 0, dropped: 0 },
+        }),
+        listEntryProgressSummaries: async (_scopeId, entries) => {
+          const result: Record<string, {
+            readonly mediaId: string;
+            readonly activeRunId: string;
+            readonly activeRunCompletedCount: number;
+            readonly activeRunCompletedUnitIds: readonly string[];
+          }> = {};
+          for (const entry of entries) {
+            result[entry.mediaId] = {
+              mediaId: entry.mediaId,
+              activeRunId: entry.activeRunId,
+              activeRunCompletedCount: 0,
+              activeRunCompletedUnitIds: [],
+            };
+          }
+          return result;
+        },
+        listContinueEntries: (s, l) => baseRepo.listContinueEntries(s, l),
+        getEntry: (s, m) => baseRepo.getEntry(s, m),
+        listUnitProgress: (s, m) => baseRepo.listUnitProgress(s, m),
+        listUnitProgressForMediaIds: async () => [],
+        listManualMedia: (s) => baseRepo.listManualMedia(s),
+        listTrackingEvents: (s, m) => baseRepo.listTrackingEvents(s, m),
+        listTrackingEventsPage: (s, o) => baseRepo.listTrackingEventsPage(s, o),
+        listOutbox: (s, st) => baseRepo.listOutbox(s, st),
+        getOutboxSummary: async () => ({ pendingCount: 0, failedCount: 0, conflictCount: 0 }),
+        getLocalMetaFlag: (k) => baseRepo.getLocalMetaFlag(k),
+        setLocalMetaFlag: (k, v) => baseRepo.setLocalMetaFlag(k, v),
+        getEntryConflict: (s, m) => baseRepo.getEntryConflict(s, m),
+        addOrGetEntry: (i) => baseRepo.addOrGetEntry(i),
+        createManualMedia: (i) => baseRepo.createManualMedia(i),
+        completeMovie: (i) => baseRepo.completeMovie(i),
+        incrementProgress: (i) => baseRepo.incrementProgress(i),
+        completeUnit: (i) => baseRepo.completeUnit(i),
+        setEpisodeProgress: (i) => baseRepo.setEpisodeProgress(i),
+        setChapterUnits: (i) => baseRepo.setChapterUnits(i),
+        setChapterCounter: (i) => baseRepo.setChapterCounter(i),
+        setChapterLabel: (i) => baseRepo.setChapterLabel(i),
+        convertChapterModeToUnits: (i) => baseRepo.convertChapterModeToUnits(i),
+        updateStatus: (i) => baseRepo.updateStatus(i),
+        setScore: (i) => baseRepo.setScore(i),
+        setPrivateNote: (i) => baseRepo.setPrivateNote(i),
+        setFavorite: (i) => baseRepo.setFavorite(i),
+        setShowcase: (i) => baseRepo.setShowcase(i),
+        startRewatch: (i) => baseRepo.startRewatch(i),
+        undoAction: (i) => baseRepo.undoAction(i),
+        deleteEntry: (i) => baseRepo.deleteEntry(i),
+        markOutboxSynced: (s, a, r, e) => baseRepo.markOutboxSynced(s, a, r, e),
+        markOutboxFailed: (s, a, e) => baseRepo.markOutboxFailed(s, a, e),
+        incrementOutboxAttempt: (s, a, e) => baseRepo.incrementOutboxAttempt(s, a, e),
+        markEntryConflict: (s, m, a, c) => baseRepo.markEntryConflict(s, m, a, c),
+        resolveEntryConflict: (s, m, c, a) => baseRepo.resolveEntryConflict(s, m, c, a),
+        applyRemoteSnapshot: (s, e, u, mm, o) => baseRepo.applyRemoteSnapshot(s, e, u, mm, o),
+        requeueMissingUnitCompletions: (s, m, u) => baseRepo.requeueMissingUnitCompletions(s, m, u),
+        getScopeSnapshot: (s) => baseRepo.getScopeSnapshot(s),
+        exportScopeData: (s) => baseRepo.exportScopeData(s),
+        purgeScopeData: (s) => baseRepo.purgeScopeData(s),
+      };
+
+      setDefaultLibraryRepository(stubRepo);
+
+      const renderUseLibrary = () => {
+        stateCursor = 0;
+        refCursor = 0;
+        effectCursor = 0;
+        return useLibrary(GUEST_SCOPE_ID);
+      };
+      const flushEffects = () => {
+        while (pendingEffects.length > 0) {
+          const item = pendingEffects.shift();
+          if (item === undefined) {
+            continue;
+          }
+          const prevEffect = effects[item.index];
+          prevEffect?.cleanup?.();
+          const cleanup = item.fn();
+          if (prevEffect !== undefined) {
+            prevEffect.cleanup = cleanup;
+          }
+        }
+      };
+
+      renderUseLibrary();
+      flushEffects();
+
+      notifyLibraryScopeChanged(GUEST_SCOPE_ID);
+
+      fastListDeferred.resolve([freshEntry]);
+      await flushMicrotasks();
+
+      const afterFast = renderUseLibrary();
+      expect(afterFast.entries.map((e) => e.mediaId)).toEqual(['fresh-item']);
+      expect(afterFast.isLoading).toBe(false);
+
+      slowListDeferred.resolve([staleEntry]);
+      await flushMicrotasks();
+
+      const afterSlow = renderUseLibrary();
+      expect(afterSlow.entries.map((e) => e.mediaId)).toEqual(['fresh-item']);
+      expect(afterSlow.isLoading).toBe(false);
+
+      for (const eff of effects) {
+        eff.cleanup?.();
+      }
+      states.length = 0;
+      refs.length = 0;
+      effects.length = 0;
+      pendingEffects.length = 0;
+
+      const slowPage1 = createDeferred<readonly UserMediaEntry[]>();
+      const fastPage1 = createDeferred<readonly UserMediaEntry[]>();
+      let paginatedCall = 0;
+      stubRepo.listEntries = async () => {
+        paginatedCall += 1;
+        return paginatedCall === 1 ? slowPage1.promise : fastPage1.promise;
+      };
+
+      const renderPaginated = () => {
+        stateCursor = 0;
+        refCursor = 0;
+        effectCursor = 0;
+        return usePaginatedLibrary(GUEST_SCOPE_ID, {}, { pageSize: 2 });
+      };
+
+      renderPaginated();
+      flushEffects();
+      notifyLibraryScopeChanged(GUEST_SCOPE_ID);
+
+      fastPage1.resolve([freshEntry]);
+      await flushMicrotasks();
+
+      const paginatedAfterFast = renderPaginated();
+      expect(paginatedAfterFast.entries.map((e) => e.mediaId)).toEqual(['fresh-item']);
+      expect(paginatedAfterFast.isLoading).toBe(false);
+
+      slowPage1.resolve([staleEntry]);
+      await flushMicrotasks();
+
+      const paginatedAfterSlow = renderPaginated();
+      expect(paginatedAfterSlow.entries.map((e) => e.mediaId)).toEqual(['fresh-item']);
+      expect(paginatedAfterSlow.isLoading).toBe(false);
+
+      for (const eff of effects) {
+        eff.cleanup?.();
+      }
+      states.length = 0;
+      refs.length = 0;
+      effects.length = 0;
+      pendingEffects.length = 0;
+
+      const loadMoreDeferred = createDeferred<{
+        readonly items: Array<{
+          readonly actionId: string;
+          readonly scopeId: string;
+          readonly mediaId: string;
+          readonly runId: string;
+          readonly eventType: 'add';
+          readonly payloadJson: string;
+          readonly payloadHash: string;
+          readonly expectedRevision: number;
+          readonly createdAt: string;
+        }>;
+        readonly hasMore: boolean;
+        readonly totalCount: number;
+      }>();
+      const refreshDeferred = createDeferred<{
+        readonly items: Array<{
+          readonly actionId: string;
+          readonly scopeId: string;
+          readonly mediaId: string;
+          readonly runId: string;
+          readonly eventType: 'add';
+          readonly payloadJson: string;
+          readonly payloadHash: string;
+          readonly expectedRevision: number;
+          readonly createdAt: string;
+        }>;
+        readonly hasMore: boolean;
+        readonly totalCount: number;
+      }>();
+
+      let historyCall = 0;
+      stubRepo.listTrackingEventsPage = async () => {
+        historyCall += 1;
+        if (historyCall === 1) {
+          return {
+            items: [
+              {
+                actionId: 'ev-1',
+                scopeId: GUEST_SCOPE_ID,
+                mediaId: 'm-1',
+                runId: 'run-1',
+                eventType: 'add',
+                payloadJson: '{}',
+                payloadHash: 'h-1',
+                expectedRevision: 0,
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+            hasMore: true,
+            totalCount: 2,
+          };
+        }
+        return historyCall === 2 ? loadMoreDeferred.promise : refreshDeferred.promise;
+      };
+
+      const renderHistory = () => {
+        stateCursor = 0;
+        refCursor = 0;
+        effectCursor = 0;
+        return useTrackingHistory(GUEST_SCOPE_ID, 'm-1', 1);
+      };
+
+      renderHistory();
+      flushEffects();
+      await flushMicrotasks();
+
+      const initialHistory = renderHistory();
+      expect(initialHistory.items.map((i) => i.actionId)).toEqual(['ev-1']);
+      expect(initialHistory.hasMore).toBe(true);
+
+      const loadMorePromise = initialHistory.loadMore();
+      await Promise.resolve();
+      const refreshPromise = initialHistory.refresh();
+
+      refreshDeferred.resolve({
+        items: [
+          {
+            actionId: 'ev-fresh',
+            scopeId: GUEST_SCOPE_ID,
+            mediaId: 'm-1',
+            runId: 'run-1',
+            eventType: 'add',
+            payloadJson: '{}',
+            payloadHash: 'h-fresh',
+            expectedRevision: 0,
+            createdAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+        hasMore: false,
+        totalCount: 1,
+      });
+      await refreshPromise;
+
+      loadMoreDeferred.resolve({
+        items: [
+          {
+            actionId: 'ev-stale-page2',
+            scopeId: GUEST_SCOPE_ID,
+            mediaId: 'm-1',
+            runId: 'run-1',
+            eventType: 'add',
+            payloadJson: '{}',
+            payloadHash: 'h-stale',
+            expectedRevision: 1,
+            createdAt: '2026-01-01T00:01:00.000Z',
+          },
+        ],
+        hasMore: false,
+        totalCount: 2,
+      });
+      await loadMorePromise;
+
+      const finalHistory = renderHistory();
+      expect(finalHistory.items.map((i) => i.actionId)).toEqual(['ev-fresh']);
+      expect(finalHistory.isLoadingMore).toBe(false);
+    });
+  });
+});
+
+describe('Personal tags, batch actions, and What Next recommendations', () => {
+  it('persists tags, filters listEntries by tag, and applies batch tag and status mutations', async () => {
+    const repo = new SqliteLibraryRepository(new MemorySqliteDriver(), { now: makeClock() });
+    await repo.initialize();
+
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({ mediaId: 'tag-anime-1', mediaKind: 'anime', title: 'Alpha Show' }),
+    });
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'tag-manga-2',
+        mediaKind: 'manga',
+        trackingFormat: 'chapter',
+        title: 'Beta Manga',
+      }),
+    });
+    await repo.addOrGetEntry({
+      scopeId: GUEST_SCOPE_ID,
+      media: makeMediaSnapshot({
+        mediaId: 'tag-movie-3',
+        mediaKind: 'movie',
+        trackingFormat: 'movie',
+        title: 'Gamma Movie',
+      }),
+    });
+
+    await repo.setEntryTags(GUEST_SCOPE_ID, 'tag-anime-1', ['Weekend', 'weekend', 'Short series']);
+    const animeTags = await repo.listEntryTags(GUEST_SCOPE_ID, 'tag-anime-1');
+    expect(animeTags.map((record) => record.tagName)).toEqual(['Short series', 'Weekend']);
+
+    const weekendMatches = await repo.listEntries(GUEST_SCOPE_ID, { tag: 'weekend' });
+    expect(weekendMatches.map((entry) => entry.mediaId)).toEqual(['tag-anime-1']);
+
+    await repo.batchSetEntryTags(
+      GUEST_SCOPE_ID,
+      ['tag-manga-2', 'tag-movie-3'],
+      ['Watch with friends'],
+      [],
+    );
+    expect(await repo.listScopeTags(GUEST_SCOPE_ID)).toEqual([
+      'Short series',
+      'Watch with friends',
+      'Weekend',
+    ]);
+
+    const friendsMatches = await repo.listEntries(GUEST_SCOPE_ID, {
+      tag: '  watch with friends ',
+      sortBy: 'title',
+    });
+    expect(friendsMatches.map((entry) => entry.mediaId)).toEqual(['tag-manga-2', 'tag-movie-3']);
+
+    await repo.batchSetEntryTags(GUEST_SCOPE_ID, ['tag-manga-2'], [], ['Watch with friends']);
+    const afterRemove = await repo.listEntries(GUEST_SCOPE_ID, { tag: 'Watch with friends' });
+    expect(afterRemove.map((entry) => entry.mediaId)).toEqual(['tag-movie-3']);
+
+    await repo.batchUpdateStatus(GUEST_SCOPE_ID, ['tag-anime-1', 'tag-manga-2'], 'inProgress');
+    const updatedAnime = await repo.getEntry(GUEST_SCOPE_ID, 'tag-anime-1');
+    const updatedManga = await repo.getEntry(GUEST_SCOPE_ID, 'tag-manga-2');
+    const untouchedMovie = await repo.getEntry(GUEST_SCOPE_ID, 'tag-movie-3');
+    expect(updatedAnime?.status).toBe('inProgress');
+    expect(updatedManga?.status).toBe('inProgress');
+    expect(untouchedMovie?.status).toBe('planned');
+  });
+
+  it('filters What Next candidates by status, category, duration bucket, and picks deterministically excluding current pick', async () => {
+    const { classifyEntryDurationBucket, filterWhatNextCandidates, pickWhatNext } = await import('./what-next');
+
+    const baseEntry = (overrides: Partial<UserMediaEntry>): UserMediaEntry => ({
+      id: overrides.id ?? 'id-1',
+      scopeId: GUEST_SCOPE_ID,
+      mediaId: overrides.mediaId ?? 'm-1',
+      mediaKind: overrides.mediaKind ?? 'anime',
+      trackingFormat: overrides.trackingFormat ?? 'episode',
+      status: overrides.status ?? 'planned',
+      score: null,
+      isFavorite: false,
+      privateNote: null,
+      showInShowcase: false,
+      activeRunId: 'run-1',
+      runCount: 1,
+      chapterProgress: { mode: 'counter', chapterCount: 0, volumeCount: 0 },
+      episodeProgress: null,
+      revision: 0,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lastProgressAt: null,
+      syncState: 'local',
+      isManual: false,
+      snapshotTitle: overrides.snapshotTitle ?? 'Title',
+      snapshotPosterUrl: null,
+      snapshotTotalUnits: overrides.snapshotTotalUnits !== undefined ? overrides.snapshotTotalUnits : null,
+      snapshotReleaseStatus: 'completed',
+      snapshotRuntimeMinutes:
+        overrides.snapshotRuntimeMinutes !== undefined ? overrides.snapshotRuntimeMinutes : null,
+    });
+
+    const quickMovie = baseEntry({
+      mediaId: 'movie-quick',
+      mediaKind: 'movie',
+      trackingFormat: 'movie',
+      snapshotTitle: 'Quick Movie',
+      snapshotRuntimeMinutes: 90,
+      snapshotTotalUnits: 1,
+    });
+    const longSeries = baseEntry({
+      mediaId: 'series-long',
+      mediaKind: 'series',
+      trackingFormat: 'episode',
+      snapshotTitle: 'Long Series',
+      snapshotTotalUnits: 60,
+    });
+    const quickAnime = baseEntry({
+      mediaId: 'anime-quick',
+      mediaKind: 'anime',
+      trackingFormat: 'episode',
+      snapshotTitle: 'Quick Anime',
+      snapshotTotalUnits: 12,
+    });
+    const pausedManga = baseEntry({
+      mediaId: 'manga-paused',
+      mediaKind: 'manga',
+      trackingFormat: 'chapter',
+      status: 'paused',
+      snapshotTitle: 'Paused Manga',
+      snapshotTotalUnits: 50,
+    });
+    const unknownManhwa = baseEntry({
+      mediaId: 'manhwa-unknown',
+      mediaKind: 'manhwa',
+      trackingFormat: 'chapter',
+      snapshotTitle: 'Unknown Manhwa',
+      snapshotTotalUnits: null,
+      snapshotRuntimeMinutes: null,
+    });
+    const completedMovie = baseEntry({
+      mediaId: 'movie-done',
+      mediaKind: 'movie',
+      trackingFormat: 'movie',
+      status: 'completed',
+      snapshotTitle: 'Done Movie',
+      snapshotRuntimeMinutes: 95,
+    });
+
+    expect(classifyEntryDurationBucket(quickMovie)).toBe('quick');
+    expect(classifyEntryDurationBucket(longSeries)).toBe('long');
+    expect(classifyEntryDurationBucket(quickAnime)).toBe('quick');
+    expect(classifyEntryDurationBucket(pausedManga)).toBe('medium');
+    expect(classifyEntryDurationBucket(unknownManhwa)).toBe('unknown');
+
+    const allEntries = [quickMovie, longSeries, quickAnime, pausedManga, unknownManhwa, completedMovie];
+
+    expect(filterWhatNextCandidates(allEntries).map((c) => c.entry.mediaId)).toEqual([
+      'movie-quick',
+      'series-long',
+      'anime-quick',
+      'manhwa-unknown',
+    ]);
+
+    expect(
+      filterWhatNextCandidates(allEntries, { includePaused: true, category: 'manga', duration: 'medium' }).map(
+        (c) => c.entry.mediaId,
+      ),
+    ).toEqual(['manga-paused']);
+
+    expect(
+      filterWhatNextCandidates(allEntries, { category: 'tv', duration: 'long' }).map((c) => c.entry.mediaId),
+    ).toEqual(['series-long']);
+
+    expect(
+      filterWhatNextCandidates(allEntries, { category: 'manhwa', duration: 'quick' }),
+    ).toEqual([]);
+    expect(
+      filterWhatNextCandidates(allEntries, { category: 'manhwa', duration: 'any' }).map((c) => c.entry.mediaId),
+    ).toEqual(['manhwa-unknown']);
+
+    const firstQuickPick = pickWhatNext(allEntries, {
+      duration: 'quick',
+      rng: () => 0,
+    });
+    expect(firstQuickPick?.entry.mediaId).toBe('movie-quick');
+    expect(firstQuickPick?.candidateCount).toBe(2);
+
+    const secondQuickPick = pickWhatNext(allEntries, {
+      duration: 'quick',
+      excludeMediaId: 'movie-quick',
+      rng: () => 0,
+    });
+    expect(secondQuickPick?.entry.mediaId).toBe('anime-quick');
   });
 });

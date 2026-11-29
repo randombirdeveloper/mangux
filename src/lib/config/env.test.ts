@@ -24,6 +24,7 @@ const ENV_KEYS: readonly string[] = [
   'EXPO_PUBLIC_ACCOUNT_DELETION_URL',
   'EXPO_PUBLIC_TIER_SHARING_ENABLED',
   'EXPO_PUBLIC_PUBLIC_TIERS_API_URL',
+  'EXPO_PUBLIC_TELEMETRY_URL',
 ];
 
 describe('app config env parsing', () => {
@@ -60,6 +61,7 @@ describe('app config env parsing', () => {
       EXPO_PUBLIC_ACCOUNT_DELETION_URL: ' ',
       EXPO_PUBLIC_TIER_SHARING_ENABLED: ' ',
       EXPO_PUBLIC_PUBLIC_TIERS_API_URL: '  ',
+      EXPO_PUBLIC_TELEMETRY_URL: '   ',
     });
 
     expect(config).toEqual({
@@ -74,6 +76,7 @@ describe('app config env parsing', () => {
       accountDeletionUrl: 'https://mangux.app/delete-account',
       tierSharingEnabled: true,
       publicTiersApiUrl: 'https://mangux.app',
+      telemetryUrl: null,
     });
   });
 
@@ -90,6 +93,7 @@ describe('app config env parsing', () => {
       EXPO_PUBLIC_ACCOUNT_DELETION_URL: 'https://profiles.mangux.app/privacy/delete',
       EXPO_PUBLIC_TIER_SHARING_ENABLED: 'false',
       EXPO_PUBLIC_PUBLIC_TIERS_API_URL: 'https://tiers.mangux.app/v1///',
+      EXPO_PUBLIC_TELEMETRY_URL: ' https://telemetry.mangux.app/ingest ',
     });
 
     expect(config).toEqual({
@@ -104,6 +108,7 @@ describe('app config env parsing', () => {
       accountDeletionUrl: 'https://profiles.mangux.app/privacy/delete',
       tierSharingEnabled: false,
       publicTiersApiUrl: 'https://tiers.mangux.app/v1',
+      telemetryUrl: 'https://telemetry.mangux.app/ingest',
     });
   });
 
@@ -143,6 +148,12 @@ describe('app config env parsing', () => {
         EXPO_PUBLIC_APP_SCHEME: '123-invalid',
       }),
     ).toThrow();
+
+    expect(() =>
+      parseAppConfig({
+        EXPO_PUBLIC_TELEMETRY_URL: 'not-a-url',
+      }),
+    ).toThrow();
   });
 
   it('reads configuration directly from process.env in getAppConfig', () => {
@@ -154,6 +165,7 @@ describe('app config env parsing', () => {
     process.env.EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL = 'https://mangux.app/';
     process.env.EXPO_PUBLIC_TIER_SHARING_ENABLED = '0';
     process.env.EXPO_PUBLIC_PUBLIC_TIERS_API_URL = 'https://tiers.mangux.app/';
+    process.env.EXPO_PUBLIC_TELEMETRY_URL = 'https://telemetry.mangux.app/v1/events';
 
     const config = getAppConfig();
 
@@ -169,6 +181,7 @@ describe('app config env parsing', () => {
       accountDeletionUrl: 'https://mangux.app/delete-account',
       tierSharingEnabled: false,
       publicTiersApiUrl: 'https://tiers.mangux.app',
+      telemetryUrl: 'https://telemetry.mangux.app/v1/events',
     });
   });
 

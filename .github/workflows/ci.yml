@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: 'Application identifier passed to Maestro (${APP_ID})'
+        required: false
+        default: 'app.mangux.mobile.dev'
 
 jobs:
   verify:
@@ -21,8 +27,68 @@ jobs:
       - run: npm run lint
       - run: npm run check:rules
       - run: npm run check:i18n
+      - name: Validate Maestro flows
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import YAML from 'yaml';
+          for (const file of fs.readdirSync('.maestro').filter((name) => name.endsWith('.yaml'))) {
+            const docs = YAML.parseAllDocuments(fs.readFileSync(`.maestro/${file}`, 'utf8'));
+            if (docs.length !== 2) throw new Error(`${file}: expected 2 YAML documents`);
+            for (const doc of docs) {
+              if (doc.errors.length > 0) throw new Error(`${file}: ${doc.errors[0].message}`);
+            }
+            const header = docs[0].toJSON();
+            if (header?.appId !== '${APP_ID}' || typeof header?.name !== 'string' || header.name.length === 0) {
+              throw new Error(`${file}: invalid Maestro header (must declare appId: \${APP_ID} and name)`);
+            }
+            const steps = docs[1].toJSON();
+            if (!Array.isArray(steps) || steps.length === 0) {
+              throw new Error(`${file}: expected non-empty Maestro step list`);
+            }
+          }
+          EOF
+      - name: Run performance benchmarks
+        run: node scripts/benchmark-performance.mjs
       - run: npm test
       - run: npm run export:web
+
+  android-maestro-acceptance:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    needs: [verify]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - name: Build Android debug APK
+        env:
+          EXPO_PUBLIC_APP_ENV: development
+          EXPO_PUBLIC_CATALOG_MODE: prototype
+        run: |
+          npx expo prebuild --platform android --non-interactive
+          cd android && ./gradlew assembleDebug
+      - name: Run Maestro Android acceptance suite
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            curl -Ls "https://get.maestro.mobile.dev" | bash
+            export PATH="$PATH:$HOME/.maestro/bin"
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            maestro test -e APP_ID="${{ inputs.app_id || 'app.mangux.mobile.dev' }}" .maestro/
 
   supabase-db:
     runs-on: ubuntu-latest

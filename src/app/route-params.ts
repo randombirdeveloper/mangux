@@ -12,6 +12,7 @@ import {
   discoverSortSchema,
   primaryMediaKindSchema,
   type DiscoverSort,
+  type PrimaryMediaKind,
 } from '@/types';
 
 const MEDIA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -77,6 +78,7 @@ export const libraryParamsSchema = z.object({
     .max(MAX_MANUAL_TITLE_LENGTH)
     .refine((value) => !CONTROL_CHAR_PATTERN.test(value))
     .optional(),
+  manualKind: primaryMediaKindSchema.optional(),
   manualNonce: z
     .string()
     .trim()
@@ -132,6 +134,14 @@ export function parseMediaIdParam(raw: string | string[] | undefined): string | 
   }
   const parsed = mediaIdParamSchema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
+}
+
+export function parsePersonRouteParams(raw: Readonly<Record<string, string | string[] | undefined>>) {
+  const provider = z.enum(['tmdb', 'kitsu', 'prototype']).safeParse(firstParam(raw.provider));
+  const personId = parseMediaIdParam(raw.id);
+  if (!provider.success || personId === null) return null;
+  if (provider.data !== 'prototype' && !/^[1-9]\d{0,14}$/.test(personId)) return null;
+  return { provider: provider.data, personId };
 }
 
 export function parseUuidParam(raw: string | string[] | undefined): string | null {
@@ -210,6 +220,7 @@ export function parseDiscoverRouteParams(
 export interface ParsedLibraryRouteParams {
   readonly openManualAdd: boolean;
   readonly manualTitle?: string;
+  readonly manualKind?: PrimaryMediaKind;
   readonly manualNonce?: string;
 }
 
@@ -218,6 +229,7 @@ export function parseLibraryRouteParams(
 ): ParsedLibraryRouteParams {
   const rawOpen = firstParam(raw.openManualAdd);
   const rawTitle = firstParam(raw.manualTitle);
+  const rawKind = firstParam(raw.manualKind);
   const rawNonce = firstParam(raw.manualNonce);
 
   const parsedOpen =
@@ -225,6 +237,10 @@ export function parseLibraryRouteParams(
   const parsedTitle =
     rawTitle !== undefined
       ? libraryParamsSchema.shape.manualTitle.safeParse(rawTitle)
+      : null;
+  const parsedKind =
+    rawKind !== undefined
+      ? primaryMediaKindSchema.safeParse(rawKind)
       : null;
   const parsedNonce =
     rawNonce !== undefined
@@ -235,6 +251,9 @@ export function parseLibraryRouteParams(
     openManualAdd: parsedOpen !== null && parsedOpen.success ? parsedOpen.data : false,
     ...(parsedTitle !== null && parsedTitle.success && parsedTitle.data !== undefined
       ? { manualTitle: parsedTitle.data }
+      : {}),
+    ...(parsedKind !== null && parsedKind.success
+      ? { manualKind: parsedKind.data }
       : {}),
     ...(parsedNonce !== null && parsedNonce.success && parsedNonce.data !== undefined
       ? { manualNonce: parsedNonce.data }

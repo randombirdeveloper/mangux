@@ -1,13 +1,33 @@
 {
   "title": "Kaynaklar ve atıflar",
   "intro": "Mangux, katalog verilerini izinli sağlayıcı politikalarına uygun olarak gösterir.",
+  "imdb": {
+    "name": "IMDb",
+    "notice": "IMDb puanları OMDb API üzerinden sağlanır (https://www.omdbapi.com/). OMDb içeriği CC BY-NC 4.0 lisanslıdır."
+  },
   "tmdb": {
     "name": "TMDB",
     "notice": "Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış veya sertifikalandırılmamıştır."
   },
+  "mangaupdates": {
+    "name": "MangaUpdates",
+    "notice": "MangaUpdates manga, manhwa ve manhua verileri MangaUpdates API koşullarına tabidir."
+  },
+  "kitsu": {
+    "name": "Kitsu",
+    "notice": "Kitsu katalog ve keşif verileri Kitsu API koşullarına tabidir."
+  },
+  "anilist": {
+    "name": "AniList",
+    "notice": "AniList katalog ve arama verileri AniList API kullanım koşullarına tabidir."
+  },
+  "mal": {
+    "name": "MyAnimeList",
+    "notice": "MyAnimeList verileri MyAnimeList API sözleşmesine tabidir."
+  },
   "prototype": {
     "name": "Mangux Prototip Kataloğu",
-    "notice": "Yerel geliştirme ve doğrulama için beş kategoride kurgusal örnek veriler kullanılır."
+    "notice": "Yerel geliştirme ve doğrulama için film, dizi, anime, manga, manhwa ve manhua kategorilerinde kurgusal örnek veriler kullanılır."
   },
   "manual": {
     "name": "Kullanıcı tarafından eklenen kayıtlar",

@@ -106,6 +106,43 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
   </tr>
 </table>
 
+### Takip Derinliği · Kişi Detayı, Gelişmiş Aktarım, Etiketler, Günlük ve Takvim
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/14-person-detail.png" alt="Oyuncu Detayı" width="215" /><br />
+      <sub><strong>Oyuncu / Sanatçı Detayı</strong><br />TMDB &amp; Kitsu kişi bilgisi, biyografi ve filtrelenebilir yapımlar</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/19-csv-import-advanced.png" alt="Gelişmiş CSV İçe Aktarma" width="215" /><br />
+      <sub><strong>Gelişmiş CSV Aktarımı</strong><br />Dosya seçici, sütun eşleme, durum/puan/etiket ve çakışma önizleme</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/20-library-tags.png" alt="Koleksiyon Etiketleri ve Listeler" width="215" /><br />
+      <sub><strong>Etiketler &amp; Toplu İşlem</strong><br />Sayfalı liste, başlangıç/özel etiket filtreleri ve çoklu seçim</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/21-what-next.png" alt="Sırada Ne İzlesem?" width="215" /><br />
+      <sub><strong>“Şimdi ne izlesem?”</strong><br />Kategori, uzunluk kovası ve rastgele öneri seçici</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/22-statistics-goals-journal.png" alt="Aylık Hedefler ve İstatistik Özeti" width="215" /><br />
+      <sub><strong>İsteğe Bağlı Aylık Hedefler</strong><br />Aylık film, bölüm ve chapter hedef ilerleme çubukları</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/23-statistics-journal-calendar.png" alt="İzleme ve Okuma Günlüğü Takvimi" width="215" /><br />
+      <sub><strong>İzleme / Okuma Günlüğü</strong><br />Geri alınanları dışlayan günlük takvim, aylık özet ve yıllık rapor</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/24-release-calendar.png" alt="Doğrulanmış Yayın Takvimi" width="215" /><br />
+      <sub><strong>Yayın Takvimi &amp; Hatırlatıcı</strong><br />Yalnız doğrulanmış sağlayıcı tarihleri ve başlık bazlı hatırlatma</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Öne Çıkan Özellikler
@@ -117,7 +154,8 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
 - **Bölüm bazlı puanlar ve 7 kademeli puan tablosu:** Dizi ve puanlı animelerde *Başyapıt (9,7+)*, *Efsane (9,0–9,6)*, *Harika (8,0–8,9)*, *İyi (7,0–7,9)*, *Orta (6,0–6,9)*, *Kötü (5,0–5,9)* ve *Berbat (<5,0)* renk kademeleriyle Sezon × Bölüm matrisi, tek sezonluk kompakt ızgara, sezon ortalamaları, `(i)` eşik bilgisi, spoiler korumalı bölüm inceleyici ve bölüm satırı puan rozetleri. Puan sağlamayan kaynaklarda tablo boş kalmak yerine temiz biçimde gizlenir.
 - **Türe özgü ilerleme modeli:** Film için ikili tamamlama; dizi ve anime için sezon/bölüm, özel bölüm (*special/OVA*), *buraya kadar işaretle* ve spoiler kontrollü birim listesi; manga, manhwa ve manhua için chapter/cilt, kesirli chapter (ör. `12.5`) ve bilinmeyen toplam (`null`) desteği.
 - **Tekrar turları ve geri alma:** Yeniden izleme turları (`run_id`) geçmişi koruyarak ayrı sayılır; geri alma yalnızca ilgili katkıyı tersine çevirir.
-- **Kişisel alanlar ve elle ekleme:** `0–10` yarım adımlı puan (iç ölçek `0–100` / `null`), favori, özel not, vitrin seçimi ve katalogda bulunmayan eserler için 6 türü de kapsayan özel manuel ekleme.
+- **Kişisel alanlar, koleksiyon etiketleri ve elle ekleme:** `0–10` yarım adımlı puan (iç ölçek `0–100` / `null`), favori, özel not, vitrin seçimi, başlangıç/özel koleksiyon etiketleri (`local_entry_tags`), çoklu seçimle toplu etiket ve durum güncelleme, “Şimdi ne izlesem?” yerel seçicisi ve katalogda bulunmayan eserler için 6 türü de kapsayan özel manuel ekleme.
+- **Büyük kitaplık performansı & doğrulanmış yayın takvimi:** `limit/offset` tabanlı sayfalı okuma, SQL düzeyinde sayaçlar ve akıllı filtreler (`unfinished`, `stale`), ortak TanStack Query detay/tembel IMDb yüklemesi, üst üste yenilemelerde eski yanıt koruması ve yalnız sağlayıcıdan gelen doğrulanmış tarihlerle çalışan yayın takvimi + isteğe bağlı hatırlatıcı tercihleri.
 - **İptal edilebilir arama:** ~300 ms debounce, `AbortSignal` iptali, kategori/sorgu bazlı cursor anahtarı, Türkçe `I/İ/ı/i` duyarlı indeksleme ve çevrimdışı kitaplık arama yedeği.
 
 ### Çevrimdışı-Öncelikli (Offline-First) Mimari & Senkron
@@ -134,7 +172,8 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
 ### Paylaşılabilir Profil, İstatistikler ve Veri Yaşam Döngüsü
 - **Gizlilik öncelikli açık profil:** Profiller gizli başlar; kullanıcı benzersiz `@handle`, en fazla 6 izinli eserlik vitrin ve 3 sabitlenen tier yayını seçer.
 - **Web SSR fallback & Derin bağlantılar:** Uygulama kurulu olmayan cihazlar için Edge tabanlı salt okunur HTML/JSON görünümleri (`/u/<handle>`, `/t/<shareId>`, `/templates/<shareId>`), `no-store` / `noindex` başlıkları ve `.well-known` (`AASA` + `assetlinks.json`) manifestleri.
-- **CSV içe aktarma & Hesap verisi:** Önizlemeli ve yinelenen satır atlamalı CSV içe aktarma, hesap verisi dışa aktarma ve durum takip token'lı hesap silme akışı.
+- **Gelişmiş CSV içe aktarma & Hesap verisi:** Dosya seçici (`web` + taşınabilir port), etkileşimli sütun eşleme (`status`, `score`, `progress`, `privateNote`, `tags`), çakışma önizlemesi ve atla/güncelle politikasıyla CSV içe aktarma; hesap verisi dışa aktarma ve durum takip token'lı hesap silme akışı.
+- **İzleme/okuma günlüğü & isteğe bağlı aylık hedefler:** Geri alınan ve silinen eylemleri hariç tutan günlük etkinlik takvimi, aylık özet, yıllık rapor ve isteğe bağlı aylık film/bölüm/chapter hedefleri.
 
 ### Tema, Yerelleştirme ve Erişilebilirlik
 - **Özelleştirilebilir görünüm:** `dark`, `light`, `system` modları; 4 zemin (`black #0B0B0F`, `graphite #20232B`, `cloud #EEF3F8`, `light #FFFFFF`) ve 4 vurgu rengi (`red`, `blue`, `cyan`, `orange`).
@@ -149,11 +188,11 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
 | --- | --- |
 | **Mobil & Yönlendirme** | Expo SDK `55`, React Native `0.83.10`, React `19.2`, Expo Router `55` (Stack + özelleştirilebilir JS Tabs), Expo Dev Client, Expo Linking |
 | **UI & Animasyon** | Semantik tema token'ları (WCAG onaylı 7 kademeli puan paleti dahil), headless UI primitive'leri, React Native Reanimated `4.2`, React Native Gesture Handler `2.30`, React Native Worklets `0.7`, React Native WebView (gömülü fragman oynatıcı), Expo Image, Expo Haptics, Vector Icons |
-| **Durum & Yerel Veri** | Zustand `5` (tercihler ve oturum UI durumu), TanStack Query `5` (sunucu okuması ve önbellek), Expo SQLite `55` (yerel kitaplık, tier panoları ve outbox), Expo SecureStore, AsyncStorage, NetInfo |
+| **Durum & Yerel Veri** | Zustand `5` (tercihler ve oturum UI durumu), TanStack Query `5` (ortak sunucu okuması ve önbellek), Expo SQLite `55` (şema `v5`: sayfalı kitaplık, etiketler, hedefler, hatırlatıcılar, tier panoları ve outbox), Expo SecureStore, AsyncStorage, NetInfo |
 | **Tip Güvenliği & Sözleşme** | TypeScript `5.8` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod `3.24` (çalışma zamanı doğrulama), Postgres şemasından üretilen Supabase tipleri |
 | **Yerelleştirme (i18n)** | `i18next 24`, `react-i18next 15`, `expo-localization`, 13 tipli TR/EN JSON namespace ve CI anahtar/interpolation doğrulaması |
 | **Backend & Sunucu** | Supabase Auth, Supabase Postgres (RLS, RPC, FTS + `pg_trgm`, 10 SQL migration), Supabase Edge Functions (Deno), `catalog-api`, `catalog-worker`, `public-profile`, `public-tiers`, `account-lifecycle` |
-| **Test, Kalite & CI** | Jest `29` + `ts-jest`, pgTAP (`supabase test db`), Maestro E2E akışları (7 senaryo), ESLint `9`, özel mimari/i18n denetim script'leri, GitHub Actions CI, EAS Build |
+| **Test, Kalite & CI** | Jest `29` + `ts-jest` (39 dosya / 395 test), pgTAP (`supabase test db`), Maestro E2E akışları (8 senaryo), yerel performans kıyaslama (`benchmark-performance.mjs`), `ManagedObservabilitySink`, ESLint `9`, GitHub Actions CI, EAS Build |
 
 ---
 
@@ -220,9 +259,9 @@ mangux/
 │   │   └── account-lifecycle/    # Hesap dışa aktarma ve silme yaşam döngüsü işçisi
 │   ├── migrations/               # 10 artımlı Postgres şema, RLS, RPC, tier listesi ve detay zenginleştirme migration'ı
 │   └── tests/                    # pgTAP veritabanı RLS/RPC testleri ve Edge Function testleri
-├── .maestro/                     # 7 mobil E2E test akışı
+├── .maestro/                     # 8 mobil E2E test akışı (büyük kitaplık ve benchmark dahil)
 ├── docs/                         # Web kapsamı, sağlayıcı izin matrisi, ölçüm protokolü, sürüm runbook'u, ekran görüntüleri
-├── scripts/                      # Kod kuralları, i18n tutarlılık ve varlık üretim betikleri
+├── scripts/                      # Kod kuralları, i18n tutarlılık, yerel benchmark ve varlık üretim betikleri
 └── assets/                       # Uygulama ikonu, adaptive icon ve splash varlıkları
 ```
 
@@ -299,14 +338,15 @@ npm run verify
 | `npm run lint` | ESLint 9 kod kalitesi denetimi |
 | `npm run check:rules` | Proje mimari ve kod kuralları doğrulaması (`scripts/check-code-rules.mjs`) |
 | `npm run check:i18n` | TR/EN çeviri anahtarı, değişken ve çoğul tutarlılığı (`scripts/check-i18n.mjs`) |
-| `npm test` | 34 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 332 test (`jest --runInBand`) |
+| `npm test` | 39 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 395 test (`jest --runInBand`) |
+| `node scripts/benchmark-performance.mjs` | 1500 kitaplık kaydı, 5000 birim ilerlemesi ve 150×20 tier panosu için yerel SQLite/arama/tier kıyaslaması |
 | `npm run export:web` | Metro web bundle üretimi (`dist/`) doğrulaması |
 | `npm run db:test` | 2 pgTAP dosyasında 172 RLS/RPC veritabanı doğrulaması (`supabase test db`) |
 | `npm run db:types` | Supabase şemasından `src/lib/supabase/database.types.ts` üretimini yeniler |
 
 ### Otomasyon ve CI Kapsamı
-- **GitHub Actions (`.github/workflows/ci.yml`):** Her push ve PR'da `verify` (`typecheck`, `typecheck:edge`, `lint`, `check:rules`, `check:i18n`, `test`, `export:web`) ve `supabase-db` (`supabase start`, `supabase test db`, `database.types.ts` şema drift kontrolü) işlerini çalıştırır.
-- **Maestro E2E (`.maestro/`):** Misafir çevrimdışı takip, arama iptali, tema/dil/erişilebilirlik, oturum & misafir aktarımı, devam et & geçmiş, senkron çakışması & hesap yaşam döngüsü ve tier listeleri için 7 uçtan uca mobil akış içerir.
+- **GitHub Actions (`.github/workflows/ci.yml`):** Her push ve PR'da `verify` (`typecheck`, `typecheck:edge`, `lint`, `check:rules`, `check:i18n`, Maestro YAML doğrulaması, `benchmark-performance.mjs`, `test`, `export:web`) ve `supabase-db` (`supabase start`, `supabase test db`, `database.types.ts` şema drift kontrolü) işlerini, elle tetiklendiğinde ise Android emülatör üzerinde Maestro kabul işini (`android-maestro-acceptance`) çalıştırır.
+- **Maestro E2E (`.maestro/`):** Misafir çevrimdışı takip, arama iptali, tema/dil/erişilebilirlik, oturum & misafir aktarımı, devam et & geçmiş, senkron çakışması & hesap yaşam döngüsü, tier listeleri ve büyük kitaplık/kıyaslama senaryosu için 8 uçtan uca mobil akış içerir.
 
 ---
 

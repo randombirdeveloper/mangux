@@ -79,29 +79,27 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
   </tr>
 </table>
 
-> **Not:** Mobil ekran görüntüleri çalışan Android derlemesinden (`app.mangux.mobile.dev`), aşağıdaki yeni eser detayı görüntüleri ise canlı Supabase (`catalog-api` · TMDB & Kitsu) verisine bağlı çalışan Expo Web önizlemesinden varsayılan `dark + black + red` teması ve Türkçe arayüzle alınmış gerçek ekran görüntüleridir.
+> **Not:** Tüm ekran görüntüleri telefon çözünürlüğünde (`dark + black + red` teması, Türkçe arayüz) ve telefon mockup çerçevesinde hazırlanmıştır; ilk seri çalışan Android derlemesinden (`app.mangux.mobile.dev`), detay/takip görselleri ise canlı Supabase (`catalog-api` · TMDB & Kitsu) verisine bağlı mobil görünümünden alınmıştır.
 
 ### Yeni Eser Detayı · Fragman, Kadro ve Bölüm Puan Tablosu (Canlı Veri)
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/15-media-detail-cast-trailer.png" alt="Breaking Bad — Fragmanı izle, Özet ve Oyuncular/Karakterler" width="100%" /><br />
-      <sub><strong>Fragman &amp; Oyuncu Kadrosu (TMDB)</strong><br />Kapak altında <em>Fragmanı izle</em> eylemi (gömülü oynatıcı + YouTube’da aç), özet ve karakter/bölüm sayılı oyuncu kartları</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/15-media-detail-cast-trailer.png" alt="Breaking Bad — Fragmanı izle, Özet ve Oyuncular/Karakterler" width="215" /><br />
+      <sub><strong>Fragman &amp; Oyuncu Kadrosu (TMDB)</strong><br /><em>Fragmanı izle</em> eylemi, özet ve karakter/bölüm sayılı oyuncu kartları</sub>
     </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/16-episode-rating-table.png" alt="Breaking Bad — 7 Kademeli Bölüm Puan Tablosu" width="100%" /><br />
-      <sub><strong>Bölüm Puan Tablosu (SeriesGraph Stili)</strong><br />7 kademeli renkli lejant (<em>Başyapıt → Berbat</em>), özet metrikler ve Sezon × Bölüm ısı haritası</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/16-episode-rating-table.png" alt="Breaking Bad — 7 Kademeli Bölüm Puan Tablosu" width="215" /><br />
+      <sub><strong>Bölüm Puan Tablosu</strong><br />7 kademeli renkli lejant (<em>Başyapıt → Berbat</em>), özet ve Sezon × Bölüm matrisi</sub>
     </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/18-episode-ratings-inspector.png" alt="Sezon Ortalamaları, Spoiler Korumalı Bölüm İnceleyici ve Bölüm Puan Rozetleri" width="100%" /><br />
-      <sub><strong>Sezon Ortalamaları &amp; Bölüm İnceleyici</strong><br />Sezon ortalamaları, spoiler ayarına saygılı etkileşimli hücre inceleyici ve bölüm listesinde puan rozetleri</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/18-episode-ratings-inspector.png" alt="Sezon Ortalamaları, Spoiler Korumalı Bölüm İnceleyici ve Bölüm Puan Rozetleri" width="215" /><br />
+      <sub><strong>Sezon Ortalamaları &amp; İnceleyici</strong><br />Sezon ortalamaları, spoiler korumalı hücre inceleyici ve puan rozetleri</sub>
     </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/17-anime-voice-cast.png" alt="Attack on Titan — Canlı Kitsu Anime, Fragman ve Japonca Seslendirmen Kadrosu" width="100%" /><br />
-      <sub><strong>Anime Fragmanı &amp; Seslendirmenler (Kitsu)</strong><br />Canlı anime fragmanı ve <code>JP</code> dil rozetli seslendirmen/karakter kartları; bölüm puanı olmayan kaynaklarda tablo otomatik gizlenir</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/17-anime-voice-cast.png" alt="Attack on Titan — Canlı Kitsu Anime, Fragman ve Japonca Seslendirmen Kadrosu" width="215" /><br />
+      <sub><strong>Anime &amp; Seslendirmenler (Kitsu)</strong><br />Canlı anime detayı ve <code>JP</code> dil rozetli seslendirmen/karakter kartları</sub>
     </td>
   </tr>
 </table>

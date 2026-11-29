@@ -19,6 +19,7 @@
     <a href="#teknoloji-yığını">Teknoloji Yığını</a> ·
     <a href="#mimari">Mimari</a> ·
     <a href="#kurulum-ve-geliştirme">Kurulum</a> ·
+    <a href="https://github.com/randombirdeveloper/mangux/releases/tag/v0.1.0">Android Release APK</a> ·
     <a href="#doğrulama-ve-testler">Testler</a> ·
     <a href="#belgeler">Belgeler</a>
   </p>

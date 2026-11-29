@@ -36,6 +36,7 @@ export interface ProviderDetailsParams {
   readonly kind: CatalogMediaKind;
   readonly locale: string;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 

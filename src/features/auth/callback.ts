@@ -7,6 +7,7 @@ export const authCallbackTypeSchema = z.enum([
   'recovery',
   'magiclink',
   'email_change',
+  'oauth',
 ]);
 export type AuthCallbackType = z.infer<typeof authCallbackTypeSchema>;
 
@@ -168,7 +169,7 @@ export function parseAuthCallbackParams(
   const rawType = normalizeOptionalString(data.type);
   const parsedType =
     rawType !== null ? authCallbackTypeSchema.safeParse(rawType.toLowerCase()) : null;
-  const callbackType: AuthCallbackType | null =
+  const explicitCallbackType: AuthCallbackType | null =
     parsedType !== null && parsedType.success ? parsedType.data : null;
 
   const errorCode = normalizeOptionalString(data.error_code);
@@ -180,7 +181,7 @@ export function parseAuthCallbackParams(
     return {
       ok: false,
       reason,
-      callbackType,
+      callbackType: explicitCallbackType,
       recoveryAction: reason === 'expired' ? 'requestNewLink' : 'backToSignIn',
       error:
         reason === 'expired'
@@ -206,6 +207,19 @@ export function parseAuthCallbackParams(
     };
   }
 
+  const code = normalizeOptionalString(data.code);
+  const tokenHash = normalizeOptionalString(data.token_hash);
+  const accessToken = normalizeOptionalString(data.access_token);
+  const refreshToken = normalizeOptionalString(data.refresh_token);
+  const returnTo = sanitizeInternalReturnRoute(data.returnTo);
+
+  const callbackType: AuthCallbackType | null =
+    explicitCallbackType !== null
+      ? explicitCallbackType
+      : rawType === null && (code !== null || accessToken !== null)
+        ? 'oauth'
+        : null;
+
   if (callbackType === null) {
     return {
       ok: false,
@@ -220,12 +234,6 @@ export function parseAuthCallbackParams(
       }),
     };
   }
-
-  const code = normalizeOptionalString(data.code);
-  const tokenHash = normalizeOptionalString(data.token_hash);
-  const accessToken = normalizeOptionalString(data.access_token);
-  const refreshToken = normalizeOptionalString(data.refresh_token);
-  const returnTo = sanitizeInternalReturnRoute(data.returnTo);
 
   const hasTokenPair = accessToken !== null && refreshToken !== null;
   if (code === null && tokenHash === null && !hasTokenPair) {

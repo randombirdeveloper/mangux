@@ -33,6 +33,7 @@ End-to-end mobile acceptance flows aligned with [plan.md](../plan.md). All flows
 | `04-auth-and-guest-merge.yaml` | Guest manual entry creation, sign-in prompt, guest continuation, and post-sign-in guest merge modal preview/confirm | Requires a configured Supabase staging/dev test user |
 | `05-continue-watching-and-history.yaml` | Continue tracking shelf visibility, quick progress tracking, tracking editor access, and SQLite cold-relaunch persistence | Runs offline against the local prototype catalog |
 | `06-sync-conflict-and-account-lifecycle.yaml` | Voluntary beta telemetry opt-in, JSON export readiness & share button, deletion status lookup, sign-in, and sign-out cleanup | Requires staging test credentials for authenticated sign-in/out steps |
+| `09-design-accessibility.yaml` | Extra large text, light/high contrast, manual form validation, save with keyboard open, progress undo, and nested delete confirmation | Uses a private guest movie. Run on Android and iOS; browser viewport checks do not prove native keyboard or screen reader behavior. |
 
 ## Running the suite
 

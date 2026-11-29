@@ -1,3 +1,14 @@
+const mockOpenAuthSessionAsync = jest.fn();
+const mockMakeRedirectUri = jest.fn(() => 'mangux-dev://auth/callback');
+
+jest.mock('expo-web-browser', () => ({
+  openAuthSessionAsync: mockOpenAuthSessionAsync,
+}));
+
+jest.mock('expo-auth-session', () => ({
+  makeRedirectUri: mockMakeRedirectUri,
+}));
+
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn(async () => null),
   setItemAsync: jest.fn(async () => undefined),
@@ -35,8 +46,8 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(() => ({ top: 0, right: 0, bottom: 0, left: 0 })),
 }));
 
-jest.mock('@expo/vector-icons', () => ({
-  Ionicons: 'Ionicons',
+jest.mock('@expo/vector-icons/Ionicons', () => ({
+  __esModule: true, default: 'Ionicons',
 }));
 
 jest.mock('expo-image', () => ({
@@ -78,6 +89,13 @@ import {
 } from '@/lib/supabase';
 
 import {
+  calculateAge,
+  isAdultAge,
+  parseBirthDateIso,
+  resolveEffectiveSafeMode,
+  useAgePolicyStore,
+} from './age-policy';
+import {
   CallbackDeduplicator,
   parseAuthCallbackUrl,
   sanitizeInternalReturnRoute,
@@ -93,6 +111,7 @@ import {
   executeAuthCallback,
   executeBootstrapAuth,
   executeSignIn,
+  executeSignInWithOAuth,
   executeSignOut,
 } from './use-auth';
 
@@ -137,6 +156,9 @@ function createMockSecureStore(): {
 describe('Auth module', () => {
   beforeEach(() => {
     useAuthStore.getState().resetAuthStore();
+    useAgePolicyStore.getState().setGuestShowAdultContent(false);
+    mockOpenAuthSessionAsync.mockReset();
+    mockMakeRedirectUri.mockClear();
   });
 
   describe('Remember Me restart behavior', () => {
@@ -983,6 +1005,346 @@ describe('Auth module', () => {
         expect(await libraryRepo.listEntries('guest')).toHaveLength(1);
         expect(await libraryRepo.listEntries('user:user-a')).toHaveLength(0);
       }
+    });
+  });
+
+  describe('OAuth callback parsing, signInWithOAuth, and AgePolicy', () => {
+    it('parses OAuth PKCE code and hash token callbacks when type parameter is omitted', () => {
+      const codeCallback = parseAuthCallbackUrl(
+        'mangux-dev://auth/callback?code=pkce_code_abc&returnTo=/discover',
+      );
+      expect(codeCallback.ok).toBe(true);
+      if (codeCallback.ok) {
+        expect(codeCallback.callback.type).toBe('oauth');
+        expect(codeCallback.callback.code).toBe('pkce_code_abc');
+        expect(codeCallback.callback.returnTo).toBe('/discover');
+      }
+
+      const tokenCallback = parseAuthCallbackUrl(
+        'mangux-dev://auth/callback#access_token=oauth_access_1&refresh_token=oauth_refresh_1',
+      );
+      expect(tokenCallback.ok).toBe(true);
+      if (tokenCallback.ok) {
+        expect(tokenCallback.callback.type).toBe('oauth');
+        expect(tokenCallback.callback.accessToken).toBe('oauth_access_1');
+        expect(tokenCallback.callback.refreshToken).toBe('oauth_refresh_1');
+      }
+    });
+
+    it('completes Supabase signInWithOAuth via WebBrowser + PKCE exchange and handles user cancellation cleanly', async () => {
+      const secureStore = createMockSecureStore();
+      const storage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const client = createManguxSupabaseClient({
+        url: 'https://example.supabase.co',
+        publishableKey: 'sb_publishable_test_key',
+        storage,
+      });
+      expect(client).not.toBeNull();
+      if (client === null) {
+        return;
+      }
+
+      const oauthSession: Session = {
+        access_token: 'oauth-access-1',
+        refresh_token: 'oauth-refresh-1',
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        token_type: 'bearer',
+        user: {
+          id: 'oauth-user-1',
+          email: 'oauth@mangux.app',
+          app_metadata: { provider: 'google' },
+          user_metadata: {},
+          aud: 'authenticated',
+          created_at: '2026-11-29T00:00:00.000Z',
+        },
+      };
+
+      const signInOAuthSpy = jest.spyOn(client.auth, 'signInWithOAuth').mockResolvedValue({
+        data: {
+          provider: 'google',
+          url: 'https://accounts.google.com/o/oauth2/v2/auth?state=1',
+        },
+        error: null,
+      });
+
+      const exchangeSpy = jest.spyOn(client.auth, 'exchangeCodeForSession').mockResolvedValue({
+        data: {
+          user: oauthSession.user,
+          session: oauthSession,
+        },
+        error: null,
+      });
+
+      const rpcSpy = jest.spyOn(client, 'rpc').mockResolvedValue({
+        data: {
+          birthDate: null,
+          isAdult: false,
+          requiresBirthDate: true,
+          safeMode: true,
+          safeModeLocked: false,
+        },
+        error: null,
+        count: null,
+        status: 200,
+        statusText: 'OK',
+      });
+
+      mockOpenAuthSessionAsync.mockResolvedValueOnce({
+        type: 'cancel',
+      });
+
+      const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+      const queryClient = createAppQueryClient();
+      const repo = new SupabaseAuthRepository({ client, storage });
+
+      const cancelled = await executeSignInWithOAuth({
+        provider: 'google',
+        rememberMe: true,
+        authRepository: repo,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(cancelled.result.ok).toBe(false);
+      if (!cancelled.result.ok) {
+        expect(cancelled.result.error.kind).toBe('aborted');
+      }
+      expect(useAuthStore.getState().status).toBe('booting');
+      expect(useAuthStore.getState().lastAuthError).toBeNull();
+      expect(exchangeSpy).not.toHaveBeenCalled();
+
+      mockOpenAuthSessionAsync.mockResolvedValueOnce({
+        type: 'success',
+        url: 'mangux-dev://auth/callback?code=pkce_google_99',
+      });
+
+      const succeeded = await executeSignInWithOAuth({
+        provider: 'google',
+        rememberMe: true,
+        authRepository: repo,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(signInOAuthSpy).toHaveBeenCalledWith({
+        provider: 'google',
+        options: {
+          redirectTo: 'mangux-dev://auth/callback',
+          skipBrowserRedirect: true,
+        },
+      });
+      expect(exchangeSpy).toHaveBeenCalledWith('pkce_google_99');
+      expect(rpcSpy).toHaveBeenCalledWith('get_my_age_policy');
+      expect(succeeded.result.ok).toBe(true);
+      expect(useAuthStore.getState().status).toBe('authenticated');
+      expect(useAuthStore.getState().userId).toBe('oauth-user-1');
+      expect(useAgePolicyStore.getState().requiresBirthDate).toBe(true);
+      expect(useAgePolicyStore.getState().accountSafeMode).toBe(true);
+    });
+
+    it('validates birthDate ISO dates, calculates age boundaries, and enforces <18 safeMode lock vs 18+ toggle', async () => {
+      const refDate = new Date('2026-11-29T12:00:00Z');
+      expect(parseBirthDateIso('2000-02-29', refDate)).toBe('2000-02-29');
+      expect(parseBirthDateIso('2001-02-29', refDate)).toBeNull();
+      expect(parseBirthDateIso('1899-12-31', refDate)).toBeNull();
+      expect(parseBirthDateIso('2026-11-30', refDate)).toBeNull();
+      expect(parseBirthDateIso('2026-10-01', refDate)).toBeNull();
+
+      expect(calculateAge('2008-11-29', refDate)).toBe(18);
+      expect(calculateAge('2008-11-30', refDate)).toBe(17);
+      expect(isAdultAge('2008-11-29', refDate)).toBe(true);
+      expect(isAdultAge('2008-11-30', refDate)).toBe(false);
+
+      const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+      const queryClient = createAppQueryClient();
+      const authRepo = new LocalPrototypeAuthRepository({
+        accounts: [
+          {
+            userId: 'minor-user',
+            email: 'minor@mangux.app',
+            password: 'password123',
+            verified: true,
+          },
+          {
+            userId: 'adult-user',
+            email: 'adult@mangux.app',
+            password: 'password123',
+            verified: true,
+          },
+        ],
+      });
+
+      await executeSignIn({
+        email: 'minor@mangux.app',
+        password: 'password123',
+        rememberMe: false,
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+
+      const minorDobRes = await authRepo.setBirthDate('2012-05-10');
+      expect(minorDobRes.ok).toBe(true);
+      if (minorDobRes.ok) {
+        expect(minorDobRes.data.isAdult).toBe(false);
+        expect(minorDobRes.data.safeMode).toBe(true);
+        expect(minorDobRes.data.safeModeLocked).toBe(true);
+        useAgePolicyStore.getState().applyAccountAgePolicy(minorDobRes.data);
+      }
+
+      const minorUnlockAttempt = await authRepo.setSafeMode(false);
+      expect(minorUnlockAttempt.ok).toBe(true);
+      if (minorUnlockAttempt.ok) {
+        expect(minorUnlockAttempt.data.safeMode).toBe(true);
+        expect(minorUnlockAttempt.data.safeModeLocked).toBe(true);
+        useAgePolicyStore.getState().applyAccountAgePolicy(minorUnlockAttempt.data);
+      }
+      expect(
+        resolveEffectiveSafeMode({
+          authStatus: useAuthStore.getState().status,
+          guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+          accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+          accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+        }),
+      ).toBe(true);
+
+      await executeSignOut({
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+      expect(useAgePolicyStore.getState().accountBirthDate).toBeNull();
+      expect(useAgePolicyStore.getState().accountSafeModeLocked).toBe(false);
+      expect(useAgePolicyStore.getState().accountSafeMode).toBe(true);
+
+      await executeSignIn({
+        email: 'adult@mangux.app',
+        password: 'password123',
+        rememberMe: false,
+        authRepository: authRepo,
+        libraryRepository: libraryRepo,
+        queryClient,
+      });
+
+      const adultDobRes = await authRepo.setBirthDate('1998-04-15');
+      expect(adultDobRes.ok).toBe(true);
+      if (adultDobRes.ok) {
+        expect(adultDobRes.data.isAdult).toBe(true);
+        expect(adultDobRes.data.safeModeLocked).toBe(false);
+        useAgePolicyStore.getState().applyAccountAgePolicy(adultDobRes.data);
+      }
+
+      const adultDisable = await authRepo.setSafeMode(false);
+      expect(adultDisable.ok).toBe(true);
+      if (adultDisable.ok) {
+        expect(adultDisable.data.safeMode).toBe(false);
+        expect(adultDisable.data.safeModeLocked).toBe(false);
+        useAgePolicyStore.getState().applyAccountAgePolicy(adultDisable.data);
+      }
+      expect(
+        resolveEffectiveSafeMode({
+          authStatus: useAuthStore.getState().status,
+          guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+          accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+          accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+        }),
+      ).toBe(false);
+
+      const adultEnable = await authRepo.setSafeMode(true);
+      expect(adultEnable.ok).toBe(true);
+      if (adultEnable.ok) {
+        expect(adultEnable.data.safeMode).toBe(true);
+      }
+    });
+
+    it('defaults guest safeMode to true until guest explicitly opts in to adult content', () => {
+      expect(useAgePolicyStore.getState().guestShowAdultContent).toBe(false);
+      expect(
+        resolveEffectiveSafeMode({
+          authStatus: 'guest',
+          guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+          accountSafeMode: false,
+          accountSafeModeLocked: false,
+        }),
+      ).toBe(true);
+
+      useAgePolicyStore.getState().setGuestShowAdultContent(true);
+      expect(
+        resolveEffectiveSafeMode({
+          authStatus: 'guest',
+          guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+          accountSafeMode: true,
+          accountSafeModeLocked: true,
+        }),
+      ).toBe(false);
+    });
+
+    it('passes birth_date metadata during Supabase signUpWithPassword and invokes set_user_birth_date when immediate session is returned', async () => {
+      const secureStore = createMockSecureStore();
+      const storage = new RememberMeStorageAdapter({ driver: secureStore.driver });
+      const client = createManguxSupabaseClient({
+        url: 'https://example.supabase.co',
+        publishableKey: 'sb_publishable_test_key',
+        storage,
+      });
+      expect(client).not.toBeNull();
+      if (client === null) {
+        return;
+      }
+
+      const immediateSession: Session = {
+        access_token: 'signup-access-1',
+        refresh_token: 'signup-refresh-1',
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        token_type: 'bearer',
+        user: {
+          id: 'signup-user-1',
+          email: 'new@mangux.app',
+          app_metadata: {},
+          user_metadata: { birth_date: '2001-09-12' },
+          aud: 'authenticated',
+          created_at: '2026-11-29T00:00:00.000Z',
+        },
+      };
+
+      const signUpSpy = jest.spyOn(client.auth, 'signUp').mockResolvedValue({
+        data: {
+          user: immediateSession.user,
+          session: immediateSession,
+        },
+        error: null,
+      });
+      const rpcSpy = jest.spyOn(client, 'rpc').mockResolvedValue({
+        data: {
+          birthDate: '2001-09-12',
+          isAdult: true,
+          safeMode: true,
+          safeModeLocked: false,
+        },
+        error: null,
+        count: null,
+        status: 200,
+        statusText: 'OK',
+      });
+
+      const repo = new SupabaseAuthRepository({ client, storage });
+      const outcome = await repo.signUpWithPassword({
+        email: 'new@mangux.app',
+        password: 'password123',
+        birthDate: '2001-09-12',
+      });
+
+      expect(outcome.ok).toBe(true);
+      expect(signUpSpy).toHaveBeenCalledWith({
+        email: 'new@mangux.app',
+        password: 'password123',
+        options: {
+          data: { birth_date: '2001-09-12' },
+        },
+      });
+      expect(rpcSpy).toHaveBeenCalledWith('set_user_birth_date', {
+        p_birth_date: '2001-09-12',
+      });
     });
   });
 });

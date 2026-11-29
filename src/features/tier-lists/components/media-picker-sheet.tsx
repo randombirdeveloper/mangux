@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -424,7 +424,10 @@ export function MediaPickerSheet({
                 {search.items.map((item) =>
                   renderSelectableCard({
                     mediaId: item.id,
-                    title: resolveMediaTitle(item.titles, contentLanguage),
+                    title: resolveMediaTitle(item.titles, contentLanguage, {
+                      kind: item.kind,
+                      aliases: item.aliases,
+                    }),
                     kind: item.kind,
                     posterUrl: item.posterUrl,
                     noStoreImage: search.freshness?.noStore ?? false,

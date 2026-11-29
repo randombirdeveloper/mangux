@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { memo, useState, type ReactElement, type ReactNode } from 'react';
 import {
@@ -49,6 +49,7 @@ export interface MediaCardProps {
   readonly onPress?: () => void;
   readonly layout?: MediaCardLayout;
   readonly width?: number;
+  readonly imagePriority?: 'low' | 'normal' | 'high' | undefined;
   readonly testID?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -60,6 +61,7 @@ function resolveUiLanguage(language: string): UiLanguage {
 }
 
 function MediaCardComponent({
+  id,
   title,
   kind,
   posterUrl,
@@ -87,11 +89,12 @@ function MediaCardComponent({
   onPress,
   layout = 'vertical',
   width,
+  imagePriority = 'normal',
   testID,
   style,
 }: MediaCardProps): ReactElement {
   const { t, i18n } = useTranslation(['common', 'catalog']);
-  const { colors, radii, spacing, typography, textScaleMultiplier, highContrast, reduceMotion } =
+  const { colors, radii, spacing, typography, highContrast, reduceMotion } =
     useTheme();
   const [imageError, setImageError] = useState(false);
 
@@ -123,9 +126,11 @@ function MediaCardComponent({
       {hasPoster ? (
         <Image
           source={resolveCatalogImageSource(posterUrl)}
-          style={StyleSheet.absoluteFill}
+          recyclingKey={id}
+          priority={imagePriority}
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.surfaceOverlay }]}
           contentFit="cover"
-          transition={reduceMotion ? 0 : 180}
+          transition={reduceMotion ? 0 : 100}
           cachePolicy={noStoreImage ? 'none' : 'memory-disk'}
           onError={() => setImageError(true)}
           accessibilityLabel={title}
@@ -271,7 +276,6 @@ function MediaCardComponent({
   };
 
   if (layout === 'resume') {
-    const resumeTitleSize = Math.round(14 * Math.min(textScaleMultiplier, 1.25));
     return (
       <View
         testID={testID}
@@ -305,11 +309,11 @@ function MediaCardComponent({
             <Text
               style={{
                 color: colors.text,
-                fontSize: resumeTitleSize,
-                lineHeight: Math.round(resumeTitleSize * 1.24),
+                fontSize: typography.bodyStrong.fontSize,
+                lineHeight: typography.bodyStrong.lineHeight,
                 fontWeight: '700',
               }}
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {title}
             </Text>
@@ -321,7 +325,6 @@ function MediaCardComponent({
                   lineHeight: typography.micro.lineHeight,
                   marginTop: 2,
                 }}
-                numberOfLines={1}
               >
                 {progressText}
               </Text>
@@ -333,7 +336,6 @@ function MediaCardComponent({
                   lineHeight: typography.micro.lineHeight,
                   marginTop: 2,
                 }}
-                numberOfLines={1}
               >
                 {subtitle}
               </Text>
@@ -352,9 +354,7 @@ function MediaCardComponent({
   }
 
   if (layout === 'horizontal') {
-    const rowTitleSize = Math.round(
-      (compactPoster ? 13 : 15) * Math.min(textScaleMultiplier, 1.25),
-    );
+    const rowTitle = compactPoster ? typography.caption : typography.bodyStrong;
     const baseMeta =
       subtitle !== null && subtitle.length > 0
         ? subtitle
@@ -394,12 +394,12 @@ function MediaCardComponent({
             <Text
               style={{
                 color: colors.text,
-                fontSize: rowTitleSize,
-                lineHeight: Math.round(rowTitleSize * 1.24),
+                fontSize: rowTitle.fontSize,
+                lineHeight: rowTitle.lineHeight,
                 fontWeight: '700',
                 letterSpacing: -0.2,
               }}
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {title}
             </Text>
@@ -410,7 +410,6 @@ function MediaCardComponent({
                   fontSize: typography.micro.fontSize,
                   lineHeight: typography.micro.lineHeight,
                 }}
-                numberOfLines={1}
               >
                 {baseMeta}
               </Text>
@@ -441,7 +440,6 @@ function MediaCardComponent({
                       lineHeight: typography.eyebrow.lineHeight,
                       fontWeight: '600',
                     }}
-                    numberOfLines={1}
                   >
                     {statusLabel}
                   </Text>
@@ -461,10 +459,7 @@ function MediaCardComponent({
     );
   }
 
-  const baseVerticalTitleSize = gridMode ? 15 : width !== undefined && width >= 136 ? 14 : 13;
-  const verticalTitleSize = Math.round(
-    baseVerticalTitleSize * Math.min(textScaleMultiplier, 1.25),
-  );
+  const verticalTitle = gridMode ? typography.bodyStrong : typography.caption;
   const verticalMeta =
     subtitle !== null && subtitle.length > 0
       ? subtitle
@@ -498,8 +493,8 @@ function MediaCardComponent({
         <Text
           style={{
             color: colors.text,
-            fontSize: verticalTitleSize,
-            lineHeight: Math.round(verticalTitleSize * 1.22),
+            fontSize: verticalTitle.fontSize,
+            lineHeight: verticalTitle.lineHeight,
             fontWeight: '700',
             marginTop: 6,
           }}

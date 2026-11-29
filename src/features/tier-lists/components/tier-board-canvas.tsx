@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import {
@@ -284,7 +284,10 @@ export function useHydratedTierCards(
         }
         resolved.set(item.id, {
           mediaId: item.mediaId,
-          title: resolveMediaTitle(catalogDetail.titles, contentLanguage),
+          title: resolveMediaTitle(catalogDetail.titles, contentLanguage, {
+            kind: catalogDetail.kind,
+            aliases: catalogDetail.aliases,
+          }),
           posterUrl: catalogDetail.posterUrl,
           kind: catalogDetail.kind,
           releaseYear: catalogDetail.releaseYear,

@@ -94,6 +94,19 @@ Tier listesi yerel prototipi kurgusal veriyle başlayabilir. Hesaplı senkron A�
 - [x] Telemetriyi çalışan `ManagedObservabilitySink` hedefine bağlama (hata oranı, senkron kuyruğu yaşı, API gecikmesi, cache isabeti/boyutu ve PII temizleme); büyük kitaplık/benchmark senaryosu (`.maestro/08-large-library-and-benchmarks.yaml`, `scripts/benchmark-performance.mjs`).
 - [x] Gelişmiş CSV aktarımı (`status`, `score`, `progress`, `privateNote`, `tags`, dosya seçici, sütun eşleştirme, çakışma önizlemesi ve güncelle/atla politikası), kişisel koleksiyon etiketleri ve toplu etiket/durum düzenleme (SQLite v5), geri alınanları hariç tutan izleme/okuma günlüğü (günlük takvim, aylık özet, yıllık rapor), isteğe bağlı aylık hedefler, yerel "Şimdi ne izlesem?" seçicisi ve doğrulanmış tarihli yayın takvimi ile isteğe bağlı hatırlatıcı tercihleri.
 
+## Tasarım düzeltmeleri · 29 Kasım 2026
+
+- [x] Ortak Sheet/Dialog klavye uyarlaması, kaydırılabilir içerik ve erişilebilir eylemler; tema tipografisi, semantik tehlike rengi, ortak içerik genişliği ve yazı ölçeğine göre Keşfet grid hesabı.
+- [x] Ana Sayfa büyük yazı çakışması, açık tema detay okunabilirliği, 44 × 44 dokunma alanları ve sarılabilir geri bildirimler. `npm.cmd run verify`: 40 dosyada 426 test; `npm.cmd run export:web` geçti. Dört pencere boyutunda 32 tarayıcı görünümü ve normal ekleme/ilerletme/geri alma akışı doğrulandı. [Kanıt ve görseller](docs/design-review.md)
+- [ ] Fiziksel Android/iOS üzerinde `.maestro/09-design-accessibility.yaml`, gerçek klavye, VoiceOver/TalkBack, sistem yazı ölçeği, yatay yön ve safe area kabulü. Yeni senaryo eklendi ve YAML ayrıştırması geçti; bu oturumda bağlı cihaz bulunmadı.
+
+## README ve Android release · 29 Kasım 2026
+
+- [x] README galerisini son çalışan arayüzden alınan dokuz ekran ve bir vitrin WebP görseliyle yenile. Galeri toplamı 985.860 bayt; önceki 20 PNG toplamına göre %74,88 daha az veri. Görsel çekimi ve çerçeve üretimi betikleri eklendi.
+- [x] Doğrudan Ionicons importları, kalıcı Expo release ayarları ve iki aşamalı APK/AAB build betiği. ARM64, ARMv7, x86_64 ve universal APK ile AAB üretildi; imza, arşiv hizalaması, ABI kümeleri ve SHA-256 kontrol edildi. Universal APK 44.887.540 → 36.187.525 bayt (%19,38 azalma). [Release raporu](docs/android-release.md)
+- [x] API 35 x86_64 emülatörde son release APK ile canlı katalog, normal detaydan takip ekleme ve SQLite soğuk açılış kalıcılığı. Universal APK güncellemesi ve açılışı doğrulandı. Agresif R8 optimizasyonunun bozduğu native akışlar nedeniyle standart ProGuard ayarı korundu.
+- [ ] Fiziksel ARMv7/ARM64 cihaz ve iOS kabulü; kullanıcıya ait yayın imzası, sürüm kodu ve mağaza dağıtımı.
+
 ## Açık bağımlılıklar
 
 | Karar | Etkilediği iş | Doğrulama |

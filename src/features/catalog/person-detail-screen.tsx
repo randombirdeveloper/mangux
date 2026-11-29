@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useState, type ReactElement } from 'react';
 import {
@@ -354,7 +354,10 @@ export function PersonDetailScreen({
           renderItem={({ item: credit }) => (
             <MediaCard
               id={credit.media.id}
-              title={resolveMediaTitle(credit.media.titles, contentLanguage)}
+              title={resolveMediaTitle(credit.media.titles, contentLanguage, {
+                kind: credit.media.kind,
+                aliases: credit.media.aliases,
+              })}
               kind={credit.media.kind}
               posterUrl={credit.media.posterUrl}
               releaseYear={credit.media.releaseYear}

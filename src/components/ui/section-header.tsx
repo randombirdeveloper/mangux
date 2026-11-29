@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ReactElement, ReactNode } from 'react';
 import {
   Pressable,
@@ -63,7 +63,6 @@ export function SectionHeader({
               fontWeight: typography.sectionTitle.fontWeight,
             },
           ]}
-          numberOfLines={1}
         >
           {title}
         </Text>
@@ -73,7 +72,6 @@ export function SectionHeader({
       ) : actionLabel !== undefined && onAction !== undefined ? (
         <Pressable
           onPress={onAction}
-          hitSlop={6}
           accessibilityRole="button"
           accessibilityLabel={actionLabel}
           style={(state) => {
@@ -92,8 +90,8 @@ export function SectionHeader({
               fontSize: typography.micro.fontSize,
               lineHeight: typography.micro.lineHeight,
               fontWeight: '700',
+              flexShrink: 1,
             }}
-            numberOfLines={1}
           >
             {actionLabel}
           </Text>
@@ -120,13 +118,14 @@ export function SectionHeader({
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
   titleRow: {
     flex: 1,
-    minWidth: 0,
+    minWidth: '50%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -143,7 +142,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 28,
+    minHeight: 44,
+    minWidth: 44,
+    maxWidth: '100%',
     flexShrink: 0,
   },
 });

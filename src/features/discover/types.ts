@@ -37,6 +37,7 @@ export type DiscoverQueryKey = readonly [
   DiscoverSort,
   ContentLanguage,
   string,
+  boolean,
 ];
 
 export const DEFAULT_DISCOVER_FILTERS: DiscoverFilters = {
@@ -147,6 +148,7 @@ export function createDiscoverQueryKey(params: {
   readonly filters: DiscoverFilters;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
 }): DiscoverQueryKey {
   return [
     'catalog',
@@ -158,5 +160,6 @@ export function createDiscoverQueryKey(params: {
     params.filters.sort,
     params.contentLanguage,
     params.region,
+    params.safeMode ?? true,
   ];
 }

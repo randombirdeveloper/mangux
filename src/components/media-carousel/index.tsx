@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
@@ -79,9 +79,9 @@ export function MediaCarousel({
 
   const locale = resolveUiLanguage(i18n.language);
   const effectiveContainerWidth = containerWidth ?? Math.min(windowWidth, 1200);
-  const effectiveInset = horizontalInset ?? 20;
-  const itemGap = 12;
-  const cardWidth = Math.max(260, effectiveContainerWidth - effectiveInset * 2);
+  const effectiveInset = horizontalInset ?? spacing.lg;
+  const itemGap = spacing.sm;
+  const cardWidth = Math.max(1, effectiveContainerWidth - effectiveInset * 2);
   const cardHeight = height ?? (compact ? 224 : 288);
   const snapInterval = cardWidth + itemGap;
   const isSpotlight = cardWidth >= 680;
@@ -99,7 +99,7 @@ export function MediaCarousel({
     if (!prefetchEnabled || !imagePolicy.prefetchEnabled || items.length === 0) {
       return;
     }
-    const candidates = [items[activeIndex], items[activeIndex + 1]];
+    const candidates = [items[activeIndex], items[activeIndex + 1], items[activeIndex + 2]];
     const urls = candidates
       .flatMap((entry) => [entry?.imageUrl ?? null, entry?.posterUrl ?? null])
       .filter((url): url is string => url !== null && url.length > 0)
@@ -203,9 +203,11 @@ export function MediaCarousel({
         hasImage && item.imageUrl !== null ? (
           <Image
             source={resolveCatalogImageSource(item.imageUrl)}
-            style={StyleSheet.absoluteFill}
+            recyclingKey={item.id}
+            priority={index === 0 ? 'high' : 'normal'}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.surfaceOverlay }]}
             contentFit="cover"
-            transition={reduceMotion ? 0 : 200}
+            transition={reduceMotion ? 0 : 100}
             cachePolicy={imagePolicy.cachePolicy}
             onError={() => handleImageError(item.id)}
             accessibilityLabel={item.title}
@@ -234,7 +236,7 @@ export function MediaCarousel({
               styles.slide,
               {
                 width: cardWidth,
-                height: cardHeight,
+                minHeight: cardHeight,
                 borderRadius: radii.lg,
                 backgroundColor: colors.surfaceOverlay,
                 borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
@@ -325,7 +327,7 @@ export function MediaCarousel({
                       return [
                         styles.heroAction,
                         {
-                          backgroundColor: colors.heroActionBg,
+                          backgroundColor: colors.scrimActionBg,
                           borderRadius: radii.sm,
                           paddingHorizontal: spacing.md,
                           opacity: buttonState.pressed ? 0.84 : buttonHovered ? 0.94 : 1,
@@ -338,7 +340,7 @@ export function MediaCarousel({
                   >
                     <Text
                       style={{
-                        color: colors.heroActionText,
+                        color: colors.scrimActionText,
                         fontSize: typography.label.fontSize,
                         lineHeight: typography.label.lineHeight,
                         fontWeight: '700',
@@ -346,7 +348,7 @@ export function MediaCarousel({
                     >
                       {actionText}
                     </Text>
-                    <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+                    <Ionicons name="open-outline" size={17} color={colors.scrimActionText} />
                   </Pressable>
                   {secondaryActionLabel !== undefined && onSecondaryAction !== undefined ? (
                     <Pressable
@@ -402,10 +404,12 @@ export function MediaCarousel({
                 >
                   <Image
                     source={resolveCatalogImageSource(item.posterUrl)}
-                    style={StyleSheet.absoluteFill}
+                    recyclingKey={item.id}
+                    priority={index === 0 ? 'high' : 'normal'}
+                    style={[StyleSheet.absoluteFill, { backgroundColor: colors.surfaceOverlay }]}
                     contentFit="cover"
                     cachePolicy={imagePolicy.cachePolicy}
-                    transition={reduceMotion ? 0 : 200}
+                    transition={reduceMotion ? 0 : 100}
                     onError={() => handlePosterError(item.id)}
                     accessibilityLabel={item.title}
                   />
@@ -431,7 +435,8 @@ export function MediaCarousel({
               styles.slide,
               {
                 width: cardWidth,
-                height: cardHeight,
+                minHeight: cardHeight,
+                justifyContent: 'space-between',
                 borderRadius: radii.lg,
                 backgroundColor: colors.surfaceOverlay,
                 borderColor: hovered
@@ -473,7 +478,7 @@ export function MediaCarousel({
                 fontSize: typography.headline.fontSize,
                 lineHeight: typography.headline.lineHeight,
                 fontWeight: typography.headline.fontWeight,
-                letterSpacing: -1.4,
+                letterSpacing: typography.headline.letterSpacing ?? -1.4,
               }}
               numberOfLines={2}
             >
@@ -496,7 +501,7 @@ export function MediaCarousel({
                 style={[
                   styles.heroAction,
                   {
-                    backgroundColor: colors.heroActionBg,
+                    backgroundColor: colors.scrimActionBg,
                     borderRadius: radii.sm,
                     paddingHorizontal: spacing.md,
                   },
@@ -504,7 +509,7 @@ export function MediaCarousel({
               >
                 <Text
                   style={{
-                    color: colors.heroActionText,
+                    color: colors.scrimActionText,
                     fontSize: typography.label.fontSize,
                     lineHeight: typography.label.lineHeight,
                     fontWeight: '700',
@@ -512,7 +517,7 @@ export function MediaCarousel({
                 >
                   {actionText}
                 </Text>
-                <Ionicons name="open-outline" size={17} color={colors.heroActionText} />
+                <Ionicons name="open-outline" size={17} color={colors.scrimActionText} />
               </View>
             </View>
           </View>
@@ -527,11 +532,11 @@ export function MediaCarousel({
       colors.accentSoftBorder,
       colors.borderHover,
       colors.focus,
-      colors.heroActionBg,
-      colors.heroActionText,
       colors.onScrim,
       colors.onScrimMuted,
       colors.pillOverlayBg,
+      colors.scrimActionBg,
+      colors.scrimActionText,
       colors.surfaceHover,
       colors.surfaceOverlay,
       compact,
@@ -566,6 +571,7 @@ export function MediaCarousel({
       typography.caption.lineHeight,
       typography.headline.fontSize,
       typography.headline.fontWeight,
+      typography.headline.letterSpacing,
       typography.headline.lineHeight,
       typography.label.fontSize,
       typography.label.lineHeight,
@@ -637,7 +643,6 @@ export function MediaCarousel({
               return (
                 <Pressable
                   key={item.id}
-                  hitSlop={8}
                   onPress={() => scrollToSlide(idx)}
                   accessibilityRole="button"
                   accessibilityLabel={t('catalog:carousel.goToSlideA11y', {
@@ -701,7 +706,8 @@ const styles = StyleSheet.create({
     borderRadius: 130,
   },
   spotlightContent: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
@@ -727,11 +733,11 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   heroTop: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    right: 12,
+    paddingTop: 12,
+    paddingHorizontal: 12,
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
     justifyContent: 'space-between',
     alignItems: 'center',
   },
@@ -765,12 +771,14 @@ const styles = StyleSheet.create({
   },
   indicatorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   dotButton: {
-    minHeight: 28,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',

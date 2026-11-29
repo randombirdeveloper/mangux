@@ -24,5 +24,6 @@
   "invalidScoreRange": "Score must be between 0 and 10.",
   "invalidScoreStep": "Score must use 0.5 steps.",
   "chapterConversionRequiresConfirmation": "Confirmation is required to switch to unit tracking.",
+  "ageRestricted": "This action or content is restricted due to age policy.",
   "unknown": "An unexpected error occurred. Please try again."
 }

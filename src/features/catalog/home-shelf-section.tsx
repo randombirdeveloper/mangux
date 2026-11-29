@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import {
   FlatList,
@@ -33,6 +33,7 @@ export interface HomeShelfSectionProps {
   readonly isWide: boolean;
   readonly isTrending: boolean;
   readonly isNoStore: boolean;
+  readonly isFirstShelf?: boolean | undefined;
   readonly onOpenMedia: (mediaId: string) => void;
   readonly onSeeAll: () => void;
 }
@@ -50,6 +51,7 @@ export function HomeShelfSection({
   isWide,
   isTrending,
   isNoStore,
+  isFirstShelf = false,
   onOpenMedia,
   onSeeAll,
 }: HomeShelfSectionProps): ReactElement {
@@ -104,6 +106,7 @@ export function HomeShelfSection({
           isManual={item.isManual}
           sourceRating={item.sourceRating}
           noStoreImage={isNoStore}
+          imagePriority={isFirstShelf ? 'high' : 'normal'}
           layout="vertical"
           width={cardWidth}
           compactPoster={isTrending && !isWide}
@@ -112,7 +115,7 @@ export function HomeShelfSection({
         />
       );
     },
-    [cardWidth, contentLanguage, isNoStore, isTrending, isWide, onOpenMedia],
+    [cardWidth, contentLanguage, isFirstShelf, isNoStore, isTrending, isWide, onOpenMedia],
   );
 
   const rightControls = showScrollControls ? (
@@ -232,6 +235,9 @@ export function HomeShelfSection({
         renderItem={renderItem}
         horizontal
         showsHorizontalScrollIndicator={false}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
         onScroll={handleScroll}
         scrollEventThrottle={32}
         ListFooterComponent={exploreFooter}
@@ -262,7 +268,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 36,
+    minHeight: 44,
+    minWidth: 44,
     flexShrink: 0,
   },
   exploreCard: {

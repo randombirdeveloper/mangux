@@ -147,6 +147,10 @@
     "episodeRatingA11y": "Bölüm puanı {{score}} / {{scale}}",
     "ratingGridSpoilerHiddenTitle": "Bölüm başlığı spoiler koruması nedeniyle gizli",
     "ratingGridCloseSelection": "Seçimi kapat",
+    "ageRestrictedTitle": "18+ yaş kısıtlı içerik",
+    "ageRestrictedLockedBody": "Bu içerik 18 yaş altı hesaplar için kilitli güvenli mod nedeniyle görüntülenemez.",
+    "ageRestrictedToggleBody": "18+ içerikler şu an gizli. İstersen ayarlardan veya aşağıdan gösterimi açabilirsin.",
+    "ageRestrictedShowAction": "18+ içerikleri göster",
     "ratingTiers": {
       "absoluteCinema": "Başyapıt",
       "awesome": "Efsane",

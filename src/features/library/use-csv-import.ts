@@ -527,7 +527,10 @@ export function useCsvImport(scopeId: string, options?: UseCsvImportOptions) {
                 mediaId: media.id,
                 mediaKind: media.kind,
                 trackingFormat: media.trackingFormat,
-                title: resolveMediaTitle(media.titles, contentLanguage),
+                title: resolveMediaTitle(media.titles, contentLanguage, {
+                  kind: media.kind,
+                  aliases: media.aliases,
+                }),
                 posterUrl: media.posterUrl,
                 totalUnits: media.totalUnits,
                 releaseStatus: media.releaseStatus,

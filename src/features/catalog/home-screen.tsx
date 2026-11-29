@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import {
   useCallback,
   useEffect,
@@ -264,7 +265,10 @@ export function HomeScreen({
         primaryGenre !== undefined && primaryGenre.length > 0 ? primaryGenre : overview;
       return {
         id: item.id,
-        title: resolveMediaTitle(item.titles, contentLanguage),
+        title: resolveMediaTitle(item.titles, contentLanguage, {
+          kind: item.kind,
+          aliases: item.aliases,
+        }),
         subtitle,
         overview,
         genres: item.genres.slice(0, 3),
@@ -278,6 +282,24 @@ export function HomeScreen({
       };
     },
   );
+
+  useEffect(() => {
+    if (isNoStore || featured.length === 0 || typeof Image.prefetch !== 'function') {
+      return;
+    }
+    const urls = Array.from(
+      new Set(
+        featured
+          .slice(0, 3)
+          .flatMap((item) => [item.backdropUrl, item.posterUrl])
+          .filter((url): url is string => url !== null && url.length > 0),
+      ),
+    );
+    if (urls.length === 0) {
+      return;
+    }
+    void Image.prefetch(urls).catch(() => undefined);
+  }, [featured, isNoStore]);
 
   const continueCardWidth = layout.resumeCardWidth;
 
@@ -533,7 +555,7 @@ export function HomeScreen({
   );
 
   const renderShelf = useCallback(
-    ({ item: shelf }: ListRenderItemInfo<HomeShelf>) => {
+    ({ item: shelf, index: shelfIndex }: ListRenderItemInfo<HomeShelf>) => {
       const uniqueItems = deduplicateCatalogItems(shelf.items);
       if (uniqueItems.length === 0) {
         return null;
@@ -555,6 +577,7 @@ export function HomeScreen({
             isWide={layout.isWide}
             isTrending={isTrendingShelf}
             isNoStore={isNoStore}
+            isFirstShelf={shelfIndex === 0}
             onOpenMedia={onOpenMedia}
             onSeeAll={() =>
               onOpenDiscover({

@@ -48,6 +48,7 @@ export interface SearchControllerOptions {
   readonly repository: CatalogRepository;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly initialCategory?: SearchCategoryFilter | undefined;
   readonly debounceMs?: number | undefined;
   readonly pageSize?: number | undefined;
@@ -59,6 +60,7 @@ export class SearchController {
   private repository: CatalogRepository;
   private contentLanguage: ContentLanguage;
   private region: string;
+  private safeMode: boolean;
   private readonly debounceMs: number;
   private readonly pageSize: number | undefined;
   private state: CatalogSearchState;
@@ -72,15 +74,11 @@ export class SearchController {
     this.repository = options.repository;
     this.contentLanguage = options.contentLanguage;
     this.region = options.region;
+    this.safeMode = options.safeMode ?? true;
     this.debounceMs = options.debounceMs ?? DEFAULT_SEARCH_DEBOUNCE_MS;
     this.pageSize = options.pageSize;
     const category = options.initialCategory ?? 'all';
-    const normalizedKey = createSearchNormalizedKey({
-      normalizedQuery: '',
-      category,
-      contentLanguage: this.contentLanguage,
-      region: this.region,
-    });
+    const normalizedKey = this.buildNormalizedKey('', category);
 
     this.state = {
       rawQuery: '',
@@ -111,6 +109,21 @@ export class SearchController {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  private buildNormalizedKey(
+    normalizedQuery: string,
+    category: SearchCategoryFilter,
+  ): string {
+    return JSON.stringify([
+      createSearchNormalizedKey({
+        normalizedQuery,
+        category,
+        contentLanguage: this.contentLanguage,
+        region: this.region,
+      }),
+      this.safeMode,
+    ]);
   }
 
   private emit(nextState: CatalogSearchState): void {
@@ -178,12 +191,7 @@ export class SearchController {
 
   setQuery(rawQuery: string): void {
     const normalizedQuery = normalizeSearchQuery(rawQuery);
-    const normalizedKey = createSearchNormalizedKey({
-      normalizedQuery,
-      category: this.state.category,
-      contentLanguage: this.contentLanguage,
-      region: this.region,
-    });
+    const normalizedKey = this.buildNormalizedKey(normalizedQuery, this.state.category);
 
     const keyChanged = normalizedKey !== this.state.normalizedKey;
     if (keyChanged) {
@@ -288,12 +296,7 @@ export class SearchController {
     if (this.state.category === category) {
       return;
     }
-    const normalizedKey = createSearchNormalizedKey({
-      normalizedQuery: this.state.normalizedQuery,
-      category,
-      contentLanguage: this.contentLanguage,
-      region: this.region,
-    });
+    const normalizedKey = this.buildNormalizedKey(this.state.normalizedQuery, category);
 
     if (!shouldTriggerSearch(this.state.rawQuery, this.state.isComposing)) {
       this.resetToIdle({
@@ -328,12 +331,43 @@ export class SearchController {
     }
     this.contentLanguage = contentLanguage;
     this.region = region;
-    const normalizedKey = createSearchNormalizedKey({
-      normalizedQuery: this.state.normalizedQuery,
-      category: this.state.category,
-      contentLanguage: this.contentLanguage,
-      region: this.region,
+    const normalizedKey = this.buildNormalizedKey(
+      this.state.normalizedQuery,
+      this.state.category,
+    );
+
+    if (!shouldTriggerSearch(this.state.rawQuery, this.state.isComposing)) {
+      this.emit({
+        ...this.state,
+        normalizedKey,
+      });
+      return;
+    }
+
+    this.clearDebounce();
+    this.abortInFlight();
+    this.emit({
+      ...this.state,
+      normalizedKey,
+      items: [],
+      nextCursor: null,
+      totalEstimate: null,
+      isLoadingMore: false,
+      error: null,
+      loadMoreError: null,
     });
+    void this.executeFirstPage();
+  }
+
+  setSafeMode(safeMode: boolean): void {
+    if (this.safeMode === safeMode) {
+      return;
+    }
+    this.safeMode = safeMode;
+    const normalizedKey = this.buildNormalizedKey(
+      this.state.normalizedQuery,
+      this.state.category,
+    );
 
     if (!shouldTriggerSearch(this.state.rawQuery, this.state.isComposing)) {
       this.emit({
@@ -394,12 +428,7 @@ export class SearchController {
   }
 
   clear(): void {
-    const normalizedKey = createSearchNormalizedKey({
-      normalizedQuery: '',
-      category: this.state.category,
-      contentLanguage: this.contentLanguage,
-      region: this.region,
-    });
+    const normalizedKey = this.buildNormalizedKey('', this.state.category);
     this.resetToIdle({
       rawQuery: '',
       normalizedQuery: '',
@@ -450,6 +479,7 @@ export class SearchController {
         pageSize: this.pageSize,
         contentLanguage: this.contentLanguage,
         region: this.region,
+        safeMode: this.safeMode,
         signal: controller.signal,
       });
 
@@ -553,6 +583,7 @@ export class SearchController {
         pageSize: this.pageSize,
         contentLanguage: this.contentLanguage,
         region: this.region,
+        safeMode: this.safeMode,
         signal: controller.signal,
       });
 
@@ -625,6 +656,7 @@ export interface UseCatalogSearchOptions {
   readonly repository: CatalogRepository;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly initialCategory?: SearchCategoryFilter | undefined;
   readonly debounceMs?: number | undefined;
   readonly pageSize?: number | undefined;
@@ -645,6 +677,7 @@ export function useCatalogSearch(options: UseCatalogSearchOptions): UseCatalogSe
     repository,
     contentLanguage,
     region,
+    safeMode = true,
     initialCategory = 'all',
     debounceMs = DEFAULT_SEARCH_DEBOUNCE_MS,
     pageSize,
@@ -656,6 +689,7 @@ export function useCatalogSearch(options: UseCatalogSearchOptions): UseCatalogSe
       repository,
       contentLanguage,
       region,
+      safeMode,
       initialCategory,
       debounceMs,
       pageSize,
@@ -670,6 +704,10 @@ export function useCatalogSearch(options: UseCatalogSearchOptions): UseCatalogSe
   useEffect(() => {
     controller.setLocale(contentLanguage, region);
   }, [controller, contentLanguage, region]);
+
+  useEffect(() => {
+    controller.setSafeMode(safeMode);
+  }, [controller, safeMode]);
 
   useEffect(() => {
     return () => {

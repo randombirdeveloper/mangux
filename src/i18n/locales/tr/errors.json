@@ -24,5 +24,6 @@
   "invalidScoreRange": "Puan 0 ile 10 arasında olmalıdır.",
   "invalidScoreStep": "Puan 0,5’lik adımlarla verilmelidir.",
   "chapterConversionRequiresConfirmation": "Bölüm listesi kipine geçiş için onay gerekiyor.",
+  "ageRestricted": "Bu işlem veya içerik yaş kısıtlaması nedeniyle kapalı.",
   "unknown": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene."
 }

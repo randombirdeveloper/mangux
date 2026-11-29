@@ -900,7 +900,7 @@ describe('Multi-category search, SearchScreen refinements, prefillKind, and offl
         setItemAsync: jest.fn(async () => undefined),
         deleteItemAsync: jest.fn(async () => undefined),
       }));
-      jest.doMock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+      jest.doMock('@expo/vector-icons/Ionicons', () => ({ __esModule: true, default: 'Ionicons' }));
       jest.doMock('react-native', () => ({
         FlatList: 'FlatList',
         ScrollView: 'ScrollView',
@@ -934,6 +934,10 @@ describe('Multi-category search, SearchScreen refinements, prefillKind, and offl
       jest.doMock('@/components/head-bar', () => ({ HeadBar: 'HeadBar' }));
       jest.doMock('@/components/media-card', () => ({ MediaCard: 'MediaCard' }));
       jest.doMock('@/components/ui', () => ({
+        useResponsiveLayout: (textScale = 1) =>
+          jest.requireActual<typeof import('@/components/ui/responsive-layout')>(
+            '@/components/ui/responsive-layout',
+          ).computeResponsiveLayout(390, textScale),
         ActionCard: 'ActionCard',
         Badge: 'Badge',
         Button: 'Button',

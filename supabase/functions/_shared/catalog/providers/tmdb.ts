@@ -1120,6 +1120,12 @@ export class TmdbProvider implements ProviderPort {
         };
       }
       const dto = parsed.data;
+      if (params.safeMode !== false && dto.adult === true) {
+        return {
+          ok: false,
+          error: { kind: 'ageRestricted', resource: 'tmdb-media', retryable: false },
+        };
+      }
       const base = this.normalizeMovieSummary(dto, params.locale);
       const imdbId = dto.external_ids?.imdb_id ?? dto.imdb_id;
       const genres =
@@ -1153,6 +1159,12 @@ export class TmdbProvider implements ProviderPort {
       };
     }
     const dto = parsed.data;
+    if (params.safeMode !== false && dto.adult === true) {
+      return {
+        ok: false,
+        error: { kind: 'ageRestricted', resource: 'tmdb-media', retryable: false },
+      };
+    }
     const base = this.normalizeTvSummary(dto, params.locale);
     const mediaId = base.id;
     const genres =

@@ -9,8 +9,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StorageErrorBanner } from '@/components/storage-error-banner';
 import {
   AuthRepositoryProvider,
+  BirthDateGateModal,
   GuestMergeModal,
   getDefaultAuthRepository,
+  useAgePolicyStore,
   useAuth,
   useAuthLifecycle,
   useAuthRepository,
@@ -183,8 +185,12 @@ function RootNavigatorShell(): ReactElement {
     }
   }, []);
 
+  const requiresBirthDate = useAgePolicyStore((state) => state.requiresBirthDate);
+
   const showGlobalGuestMerge =
     pendingGuestMerge && isAuthenticated && pathname !== '/auth/sign-in';
+  const showBirthDateGate =
+    isAuthenticated && requiresBirthDate && !showGlobalGuestMerge;
 
   const handleGlobalMergeFinished = (): void => {
     dismissGuestMerge();
@@ -236,6 +242,7 @@ function RootNavigatorShell(): ReactElement {
         onSkipped={handleGlobalMergeFinished}
         onClose={dismissGuestMerge}
       />
+      <BirthDateGateModal visible={showBirthDateGate} />
     </>
   );
 }

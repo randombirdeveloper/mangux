@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -95,7 +95,7 @@ export function DetailHero({
   const trackingStatus = entry !== null ? t(`library:statuses.${entry.status}`) : null;
 
   return (
-    <View style={[styles.heroContainer, { backgroundColor: '#1B1522' }]}>
+    <View style={[styles.heroContainer, { backgroundColor: colors.heroFallbackBg }]}>
       {activeImageUrl !== null ? (
         <Image
           source={resolveCatalogImageSource(activeImageUrl)}
@@ -108,8 +108,18 @@ export function DetailHero({
         />
       ) : (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <View style={styles.fallbackWarmGlow} />
-          <View style={styles.fallbackCoolGlow} />
+          <View
+            style={[
+              styles.fallbackWarmGlow,
+              { backgroundColor: colors.heroFallbackWarm },
+            ]}
+          />
+          <View
+            style={[
+              styles.fallbackCoolGlow,
+              { backgroundColor: colors.heroFallbackCool },
+            ]}
+          />
         </View>
       )}
       <ScrimGradient variant="detail" />
@@ -119,7 +129,8 @@ export function DetailHero({
           styles.heroContent,
           {
             paddingHorizontal: spacing.lg,
-            paddingBottom: 14,
+            paddingVertical: spacing.md,
+            backgroundColor: colors.surface,
           },
         ]}
       >
@@ -188,10 +199,9 @@ export function DetailHero({
             fontSize: typography.headline.fontSize,
             lineHeight: typography.headline.lineHeight,
             fontWeight: typography.headline.fontWeight,
-            letterSpacing: -1.4,
+            letterSpacing: typography.headline.letterSpacing ?? -1.4,
             marginTop: 7,
           }}
-          numberOfLines={3}
         >
           {displayTitle}
         </Text>
@@ -204,7 +214,6 @@ export function DetailHero({
               lineHeight: typography.micro.lineHeight,
               marginTop: 5,
             }}
-            numberOfLines={1}
           >
             {microParts.join(' · ')}
           </Text>
@@ -217,7 +226,6 @@ export function DetailHero({
               lineHeight: typography.micro.lineHeight,
               marginTop: 4,
             }}
-            numberOfLines={1}
           >
             {t('catalog:detail.trackingStatusLine', { status: trackingStatus })}
           </Text>
@@ -256,7 +264,6 @@ export function DetailHero({
                   lineHeight: typography.caption.lineHeight,
                   fontWeight: '700',
                 }}
-                numberOfLines={1}
               >
                 {t('catalog:detail.watchTrailer')}
               </Text>
@@ -272,7 +279,7 @@ const styles = StyleSheet.create({
   heroContainer: {
     width: '100%',
     minHeight: 288,
-    paddingTop: 56,
+    paddingTop: 128,
     position: 'relative',
     overflow: 'hidden',
     justifyContent: 'flex-end',
@@ -284,7 +291,6 @@ const styles = StyleSheet.create({
     width: 240,
     height: 240,
     borderRadius: 120,
-    backgroundColor: '#A14E3A',
     opacity: 0.42,
   },
   fallbackCoolGlow: {
@@ -294,7 +300,6 @@ const styles = StyleSheet.create({
     width: 260,
     height: 220,
     borderRadius: 130,
-    backgroundColor: '#1E4251',
     opacity: 0.55,
   },
   heroContent: {

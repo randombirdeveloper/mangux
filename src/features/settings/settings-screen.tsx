@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -16,9 +16,10 @@ import {
   Sheet,
   Switch,
   TextInput,
+  useResponsiveLayout,
   type SelectOption,
 } from '@/components/ui';
-import { useAuth } from '@/features/auth';
+import { useAgePolicyStore, useAuth } from '@/features/auth';
 import { resolveAppErrorTranslation } from '@/features/catalog';
 import { CsvImportSheet } from '@/features/library/csv-import-sheet';
 import { useLibraryOutboxSummary } from '@/features/library';
@@ -32,6 +33,7 @@ import {
 import { appConfig } from '@/lib/config';
 import { isBetaTelemetryOptedIn, setBetaTelemetryOptIn } from '@/lib/observability';
 import {
+  resolveTheme,
   useTheme,
   useThemePreferences,
   type LargeTextScale,
@@ -59,17 +61,7 @@ function resolveUiLocale(language: string): UiLanguage {
   return language.startsWith('tr') ? 'tr' : 'en';
 }
 
-interface AccentSwatchItem {
-  readonly value: AccentColor;
-  readonly hex: string;
-}
-
-const ACCENT_SWATCHES: readonly AccentSwatchItem[] = [
-  { value: 'red', hex: '#D72D4C' },
-  { value: 'blue', hex: '#426ACD' },
-  { value: 'cyan', hex: '#007E87' },
-  { value: 'orange', hex: '#AB531F' },
-];
+const ACCENT_OPTIONS: readonly AccentColor[] = ['red', 'blue', 'cyan', 'orange'];
 
 export interface SettingsScreenProps {
   readonly onNavigateProfile?: () => void;
@@ -88,6 +80,7 @@ export function SettingsScreen({
 }: SettingsScreenProps): ReactElement {
   const { t, i18n } = useTranslation(['settings', 'auth', 'profile', 'common', 'errors']);
   const { colors, radii, spacing, typography, resolvedMode, highContrast } = useTheme();
+  const layout = useResponsiveLayout();
   const locale = resolveUiLocale(i18n.language);
 
   const {
@@ -115,7 +108,12 @@ export function SettingsScreen({
     setDiscoveryRegion,
   } = useLanguagePreferences();
 
-  const { isAuthenticated, email, activeScopeId, signOut } = useAuth();
+  const { isAuthenticated, email, activeScopeId, signOut, setSafeMode } = useAuth();
+  const guestShowAdultContent = useAgePolicyStore((state) => state.guestShowAdultContent);
+  const accountSafeMode = useAgePolicyStore((state) => state.accountSafeMode);
+  const accountSafeModeLocked = useAgePolicyStore((state) => state.accountSafeModeLocked);
+  const requiresBirthDate = useAgePolicyStore((state) => state.requiresBirthDate);
+  const setGuestShowAdultContent = useAgePolicyStore((state) => state.setGuestShowAdultContent);
   const { summary: { pendingCount: pendingOutboxCount } } =
     useLibraryOutboxSummary(activeScopeId);
 
@@ -134,6 +132,8 @@ export function SettingsScreen({
   const [betaTelemetryEnabled, setBetaTelemetryEnabled] = useState<boolean>(() =>
     isBetaTelemetryOptedIn(),
   );
+  const [updatingAdultFilter, setUpdatingAdultFilter] = useState(false);
+  const [adultFilterError, setAdultFilterError] = useState<AppError | null>(null);
   const [exportSharePending, setExportSharePending] = useState(false);
   const [exportShareError, setExportShareError] = useState<string | null>(null);
 
@@ -355,6 +355,58 @@ export function SettingsScreen({
     }
   };
 
+  const handleAdultFilterChange = (showAdult: boolean): void => {
+    setAdultFilterError(null);
+    if (!isAuthenticated) {
+      setGuestShowAdultContent(showAdult);
+      return;
+    }
+    if (accountSafeModeLocked || requiresBirthDate) {
+      return;
+    }
+    setUpdatingAdultFilter(true);
+    void setSafeMode(!showAdult)
+      .then((result) => {
+        if (!result.ok) {
+          setAdultFilterError(result.error);
+        }
+      })
+      .finally(() => {
+        setUpdatingAdultFilter(false);
+      });
+  };
+
+  const adultFilterValue = !isAuthenticated
+    ? guestShowAdultContent
+    : accountSafeModeLocked || requiresBirthDate
+      ? false
+      : !accountSafeMode;
+
+  const adultFilterDisabled =
+    isAuthenticated && (accountSafeModeLocked || requiresBirthDate || updatingAdultFilter);
+
+  const adultFilterHint = !isAuthenticated
+    ? t('settings:privacy.adultFilterGuestHint')
+    : requiresBirthDate
+      ? t('settings:privacy.birthDateMissingHint')
+      : accountSafeModeLocked
+        ? t('settings:privacy.adultFilterLockedHint')
+        : t('settings:privacy.adultFilterAdultHint');
+
+  const adultFilterBadgeLabel =
+    isAuthenticated && accountSafeModeLocked
+      ? t('settings:privacy.adultFilterBadgeLocked')
+      : adultFilterValue
+        ? t('settings:privacy.adultFilterBadgeVisible')
+        : t('settings:privacy.adultFilterBadgeHidden');
+
+  const adultFilterBadgeTone =
+    isAuthenticated && accountSafeModeLocked
+      ? 'warning'
+      : adultFilterValue
+        ? 'warning'
+        : 'neutral';
+
   const groupedPanelStyle = {
     backgroundColor: colors.surfaceRaised,
     borderColor: highContrast ? colors.border : colors.borderSubtle,
@@ -406,7 +458,15 @@ export function SettingsScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 28, gap: 20 },
+          {
+            width: '100%',
+            maxWidth: layout.maxContentWidth,
+            alignSelf: 'center',
+            paddingHorizontal: layout.horizontalInset,
+            paddingTop: spacing.xs,
+            paddingBottom: spacing.xxl,
+            gap: spacing.lg,
+          },
         ]}
       >
         <Text
@@ -462,26 +522,34 @@ export function SettingsScreen({
               <Text
                 style={{
                   flex: 1,
+                  minWidth: '50%',
                   color: colors.text,
                   fontSize: typography.caption.fontSize,
                   lineHeight: typography.caption.lineHeight,
                 }}
-                numberOfLines={1}
               >
                 {t('settings:appearance.accentRow')}
               </Text>
               <View style={styles.swatchGroup} accessibilityRole="radiogroup">
-                {ACCENT_SWATCHES.map((item) => {
-                  const selected = accent === item.value;
+                {ACCENT_OPTIONS.map((accentOption) => {
+                  const selected = accent === accentOption;
+                  const swatchTheme = resolveTheme({
+                    mode: resolvedMode,
+                    systemColorScheme: resolvedMode,
+                    darkSurface,
+                    lightSurface,
+                    accent: accentOption,
+                    highContrast,
+                    largeTextScale: 'default',
+                  });
                   return (
                     <Pressable
-                      key={item.value}
-                      onPress={() => setAccent(item.value)}
-                      hitSlop={6}
+                      key={accentOption}
+                      onPress={() => setAccent(accentOption)}
                       accessibilityRole="radio"
-                      accessibilityLabel={t(`settings:appearance.accents.${item.value}`)}
+                      accessibilityLabel={t(`settings:appearance.accents.${accentOption}`)}
                       accessibilityState={{ selected }}
-                      testID={`settings-accent-${item.value}`}
+                      testID={`settings-accent-${accentOption}`}
                       style={[
                         styles.swatchOuter,
                         {
@@ -490,9 +558,18 @@ export function SettingsScreen({
                         },
                       ]}
                     >
-                      <View style={[styles.swatchInner, { backgroundColor: item.hex }]}>
+                      <View
+                        style={[
+                          styles.swatchInner,
+                          { backgroundColor: swatchTheme.colors.accent },
+                        ]}
+                      >
                         {selected ? (
-                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                          <Ionicons
+                            name="checkmark"
+                            size={14}
+                            color={swatchTheme.colors.onAccent}
+                          />
                         ) : null}
                       </View>
                     </Pressable>
@@ -579,6 +656,42 @@ export function SettingsScreen({
         <View style={{ gap: 11 }}>
           <SectionHeader title={t('settings:sections.privacyAndData')} />
           <View style={{ gap: 10 }}>
+            <View
+              style={[
+                groupedPanelStyle,
+                { paddingVertical: 11, gap: 8 },
+              ]}
+              testID="settings-adult-content-card"
+            >
+              <View style={styles.switchRow}>
+                <Ionicons name="shield-checkmark-outline" size={18} color={colors.accentText} />
+                <Switch
+                  label={t('settings:privacy.adultFilterTitle')}
+                  description={adultFilterHint}
+                  value={adultFilterValue}
+                  disabled={adultFilterDisabled}
+                  onValueChange={handleAdultFilterChange}
+                  testID="settings-adult-content-switch"
+                  style={styles.flexSwitch}
+                />
+              </View>
+              <View style={styles.adultFilterBadgeRow}>
+                <Badge
+                  label={adultFilterBadgeLabel}
+                  tone={adultFilterBadgeTone}
+                  testID="settings-adult-content-badge"
+                />
+              </View>
+              {adultFilterError !== null ? (
+                <ErrorBanner
+                  message={translateAppError(adultFilterError)}
+                  tone="danger"
+                  onDismiss={() => setAdultFilterError(null)}
+                  testID="settings-adult-content-error"
+                />
+              ) : null}
+            </View>
+
             {onNavigateProfile !== undefined ? (
               <ActionCard
                 iconName="eye-outline"
@@ -1047,18 +1160,21 @@ const styles = StyleSheet.create({
   accentRow: {
     minHeight: 45,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     paddingVertical: 8,
   },
   swatchGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    marginLeft: 'auto',
     gap: 7,
   },
   swatchOuter: {
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1074,6 +1190,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  adultFilterBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 26,
   },
   flexSwitch: {
     flex: 1,

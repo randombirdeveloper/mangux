@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -19,6 +19,7 @@ import {
   Switch,
   SymbolBlock,
   TextInput,
+  useResponsiveLayout,
 } from '@/components/ui';
 import { formatDurationMinutes, formatLocalizedNumber } from '@/i18n';
 import { useTierLists, type TierBoardKind } from '@/features/tier-lists/core';
@@ -78,7 +79,13 @@ export function ProfileScreen({
     'legal',
     'tierLists',
   ]);
-  const { colors, spacing, typography, highContrast, reduceMotion } = useTheme();
+  const { colors, spacing, typography, highContrast, reduceMotion, textScaleMultiplier } = useTheme();
+  const layout = useResponsiveLayout(textScaleMultiplier);
+  const metricTypography = {
+    fontSize: typography.title.fontSize,
+    lineHeight: typography.title.lineHeight,
+  };
+  const stackMetrics = layout.windowWidth < 360 || textScaleMultiplier > 1;
   const locale = resolveUiLocale(i18n.language);
 
   const {
@@ -397,7 +404,7 @@ export function ProfileScreen({
         <Text
           style={{
             color: colors.accentText,
-            fontSize: 20,
+            fontSize: typography.sectionTitle.fontSize,
             fontWeight: '800',
             letterSpacing: -0.6,
           }}
@@ -419,7 +426,15 @@ export function ProfileScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 20 },
+          {
+            width: '100%',
+            maxWidth: layout.maxContentWidth,
+            alignSelf: 'center',
+            paddingHorizontal: layout.horizontalInset,
+            paddingTop: spacing.xxs,
+            paddingBottom: spacing.xl,
+            gap: spacing.lg,
+          },
         ]}
       >
         {!isOnline ? (
@@ -478,8 +493,8 @@ export function ProfileScreen({
               <Text
                 style={{
                   color: colors.muted,
-                  fontSize: 14,
-                  lineHeight: 21,
+                  fontSize: typography.body.fontSize,
+                  lineHeight: typography.body.lineHeight,
                   marginTop: 8,
                   marginBottom: 14,
                 }}
@@ -506,15 +521,15 @@ export function ProfileScreen({
                   : {})}
                 testID="profile-open-stats"
               />
-              <View style={styles.splitRow}>
+              <View style={[styles.splitRow, stackMetrics ? styles.stackedRow : undefined]}>
                 <View style={[styles.metricCard, metricCardStyle]}>
                   <Ionicons name="time-outline" size={19} color={colors.accentText} />
                   <Text
                     style={[
                       styles.metricValue,
+                      metricTypography,
                       { color: colors.text },
                     ]}
-                    numberOfLines={1}
                   >
                     {formatDurationMinutes(stats.totalWatchMinutes, locale)}
                   </Text>
@@ -524,7 +539,6 @@ export function ProfileScreen({
                       fontSize: typography.micro.fontSize,
                       lineHeight: typography.micro.lineHeight,
                     }}
-                    numberOfLines={1}
                   >
                     {t('stats:watchTime')}
                   </Text>
@@ -535,9 +549,9 @@ export function ProfileScreen({
                   <Text
                     style={[
                       styles.metricValue,
+                      metricTypography,
                       { color: colors.text },
                     ]}
-                    numberOfLines={1}
                   >
                     {formatLocalizedNumber(stats.chaptersRead, locale)}
                   </Text>
@@ -547,7 +561,6 @@ export function ProfileScreen({
                       fontSize: typography.micro.fontSize,
                       lineHeight: typography.micro.lineHeight,
                     }}
-                    numberOfLines={1}
                   >
                     {t('stats:chaptersRead')}
                   </Text>
@@ -632,12 +645,11 @@ export function ProfileScreen({
                   <Text
                     style={{
                       color: colors.text,
-                      fontSize: 30,
-                      lineHeight: 34,
+                      fontSize: typography.headlineMedium.fontSize,
+                      lineHeight: typography.headlineMedium.lineHeight,
                       fontWeight: '700',
                       letterSpacing: -1.1,
                     }}
-                    numberOfLines={1}
                   >
                     {profile.displayName}
                   </Text>
@@ -697,10 +709,10 @@ export function ProfileScreen({
                   : {})}
                 testID="profile-open-stats"
               />
-              <View style={styles.splitRow}>
+              <View style={[styles.splitRow, stackMetrics ? styles.stackedRow : undefined]}>
                 <View style={[styles.metricCard, metricCardStyle]}>
                   <Ionicons name="time-outline" size={19} color={colors.accentText} />
-                  <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1}>
+                  <Text style={[styles.metricValue, metricTypography, { color: colors.text }]}>
                     {formatDurationMinutes(stats.totalWatchMinutes, locale)}
                   </Text>
                   <Text
@@ -709,7 +721,6 @@ export function ProfileScreen({
                       fontSize: typography.micro.fontSize,
                       lineHeight: typography.micro.lineHeight,
                     }}
-                    numberOfLines={1}
                   >
                     {t('stats:watchTime')}
                   </Text>
@@ -717,7 +728,7 @@ export function ProfileScreen({
 
                 <View style={[styles.metricCard, metricCardStyle]}>
                   <Ionicons name="book-outline" size={19} color={colors.accentText} />
-                  <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1}>
+                  <Text style={[styles.metricValue, metricTypography, { color: colors.text }]}>
                     {formatLocalizedNumber(stats.chaptersRead, locale)}
                   </Text>
                   <Text
@@ -726,7 +737,6 @@ export function ProfileScreen({
                       fontSize: typography.micro.fontSize,
                       lineHeight: typography.micro.lineHeight,
                     }}
-                    numberOfLines={1}
                   >
                     {t('stats:chaptersRead')}
                   </Text>
@@ -864,8 +874,8 @@ export function ProfileScreen({
                           <Text
                             style={{
                               color: colors.text,
-                              fontSize: 19,
-                              lineHeight: 24,
+                              fontSize: typography.sectionTitle.fontSize,
+                              lineHeight: typography.sectionTitle.lineHeight,
                               fontWeight: '700',
                               letterSpacing: -0.5,
                               flex: 1,
@@ -1268,6 +1278,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
+  stackedRow: {
+    flexDirection: 'column',
+  },
   flexButton: {
     flex: 1,
   },
@@ -1277,8 +1290,6 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   metricValue: {
-    fontSize: 22,
-    lineHeight: 24,
     fontWeight: '700',
     letterSpacing: -0.6,
     fontVariant: ['tabular-nums'],

@@ -2160,7 +2160,7 @@ describe('Multicategory tracking persistence, add payload snapshots, and Library
         jsx: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
         jsxs: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
       }));
-      jest.doMock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+      jest.doMock('@expo/vector-icons/Ionicons', () => ({ __esModule: true, default: 'Ionicons' }));
       jest.doMock('react-native', () => ({
         FlatList: 'FlatList',
         Pressable: 'Pressable',
@@ -2203,6 +2203,10 @@ describe('Multicategory tracking persistence, add payload snapshots, and Library
       jest.doMock('@/components/head-bar', () => ({ HeadBar: 'HeadBar' }));
       jest.doMock('@/components/media-card', () => ({ MediaCard: 'MediaCard' }));
       jest.doMock('@/components/ui', () => ({
+        useResponsiveLayout: (textScale = 1) =>
+          jest.requireActual<typeof import('@/components/ui/responsive-layout')>(
+            '@/components/ui/responsive-layout',
+          ).computeResponsiveLayout(390, textScale),
         Badge: 'Badge',
         Button: 'Button',
         Checkbox: 'Checkbox',

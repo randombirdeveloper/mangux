@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandWordmark, IconButton, useResponsiveLayout } from '@/components/ui';
-import { useTheme } from '@/theme';
+import { HEAD_BAR_MIN_HEIGHT, useTheme } from '@/theme';
 
 export interface HeadBarProps {
   readonly title: string;
@@ -32,7 +32,7 @@ export function HeadBar({
 }: HeadBarProps): ReactElement {
   const router = useRouter();
   const { t } = useTranslation('common');
-  const { colors, spacing, typography, textScaleMultiplier } = useTheme();
+  const { colors, spacing, typography } = useTheme();
   const insets = useSafeAreaInsets();
   const layout = useResponsiveLayout();
 
@@ -54,8 +54,6 @@ export function HeadBar({
     router.navigate('/(tabs)/search');
   };
 
-  const stackTitleFontSize = Math.round(15 * Math.min(textScaleMultiplier, 1.25));
-
   return (
     <View
       testID={testID}
@@ -69,7 +67,12 @@ export function HeadBar({
         },
       ]}
     >
-      <View style={[styles.row, { maxWidth: layout.maxContentWidth }]}>
+      <View
+        style={[
+          styles.row,
+          { maxWidth: layout.contentWidth - layout.horizontalInset * 2, gap: spacing.xs },
+        ]}
+      >
         {showBack ? (
           <IconButton
             iconName="arrow-back"
@@ -90,12 +93,11 @@ export function HeadBar({
               accessibilityRole="header"
               style={{
                 color: colors.text,
-                fontSize: stackTitleFontSize,
-                lineHeight: Math.round(stackTitleFontSize * 1.25),
+                fontSize: typography.subtitle.fontSize,
+                lineHeight: typography.subtitle.lineHeight,
                 fontWeight: '700',
                 letterSpacing: -0.3,
               }}
-              numberOfLines={1}
             >
               {title}
             </Text>
@@ -106,7 +108,6 @@ export function HeadBar({
                   fontSize: typography.micro.fontSize,
                   lineHeight: typography.micro.lineHeight,
                 }}
-                numberOfLines={1}
               >
                 {subtitle}
               </Text>
@@ -139,8 +140,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 54,
-    gap: 9,
+    minHeight: HEAD_BAR_MIN_HEIGHT,
     width: '100%',
     alignSelf: 'center',
   },

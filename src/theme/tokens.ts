@@ -106,6 +106,11 @@ export interface ThemeColorTokens {
   readonly warningSoft: string;
   readonly heroActionBg: string;
   readonly heroActionText: string;
+  readonly scrimActionBg: string;
+  readonly scrimActionText: string;
+  readonly heroFallbackBg: string;
+  readonly heroFallbackWarm: string;
+  readonly heroFallbackCool: string;
   readonly progressTrack: string;
   readonly sheetBackground: string;
   readonly sheetBorder: string;
@@ -142,6 +147,7 @@ export interface TypographyScaleToken {
   readonly fontSize: number;
   readonly lineHeight: number;
   readonly fontWeight: '400' | '500' | '600' | '700';
+  readonly letterSpacing?: number;
 }
 
 export interface ThemeTypographyTokens {
@@ -1046,6 +1052,7 @@ export function buildTypographyTokens(multiplier: number): ThemeTypographyTokens
       fontSize: scaleFont(36, multiplier),
       lineHeight: scaleFont(40, multiplier),
       fontWeight: '700',
+      letterSpacing: -1.4,
     },
     headlineMedium: {
       fontSize: scaleFont(31, multiplier),
@@ -1217,8 +1224,13 @@ export function resolveTheme(input: ThemeResolutionInput): ResolvedTheme {
       successSoft: surfacePalette.successSoft,
       successSoftBorder: surfacePalette.successSoftBorder,
       warningSoft: surfacePalette.warningSoft,
-      heroActionBg: '#F6EDED',
-      heroActionText: '#26131C',
+      heroActionBg: resolvedMode === 'dark' ? '#F6EDED' : '#26131C',
+      heroActionText: resolvedMode === 'dark' ? '#26131C' : '#F6EDED',
+      scrimActionBg: '#F6EDED',
+      scrimActionText: '#26131C',
+      heroFallbackBg: resolvedMode === 'dark' ? '#1B1522' : '#EEF2F8',
+      heroFallbackWarm: resolvedMode === 'dark' ? '#A14E3A' : '#E39A8A',
+      heroFallbackCool: resolvedMode === 'dark' ? '#1E4251' : '#8AB8CC',
       progressTrack: surfacePalette.progressTrack,
       sheetBackground: surfacePalette.sheetBackground,
       sheetBorder: surfacePalette.sheetBorder,

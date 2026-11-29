@@ -749,6 +749,7 @@ export type Database = {
           visibility: string;
           show_stats: boolean;
           show_showcase: boolean;
+          birth_date: string | null;
           is_deleted: boolean;
           deleted_at: string | null;
           created_at: string;
@@ -765,6 +766,7 @@ export type Database = {
           visibility?: string;
           show_stats?: boolean;
           show_showcase?: boolean;
+          birth_date?: string | null;
           is_deleted?: boolean;
           deleted_at?: string | null;
           created_at?: string;
@@ -781,6 +783,7 @@ export type Database = {
           visibility?: string;
           show_stats?: boolean;
           show_showcase?: boolean;
+          birth_date?: string | null;
           is_deleted?: boolean;
           deleted_at?: string | null;
           created_at?: string;
@@ -1723,6 +1726,22 @@ export type Database = {
           p_user_id: string;
         };
         Returns: boolean;
+      };
+      is_birth_date_adult: {
+        Args: {
+          p_birth_date: string;
+        };
+        Returns: boolean;
+      };
+      set_user_birth_date: {
+        Args: {
+          p_birth_date: string;
+        };
+        Returns: Json;
+      };
+      get_my_age_policy: {
+        Args: Record<string, never>;
+        Returns: Json;
       };
       recompute_user_stats: {
         Args: {

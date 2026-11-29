@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { CatalogPersonCredit } from '@/types';
 import { extractAppError, type CatalogRepository, type PersonDetailsRequest } from './repository';
+import { useEffectiveSafeModePreference } from './use-media-details';
 
 export function mergePersonCredits(credits: readonly CatalogPersonCredit[]): CatalogPersonCredit[] {
   const byId = new Map<string, CatalogPersonCredit>();
@@ -18,6 +19,7 @@ export function usePersonDetails(
   repository: CatalogRepository,
   request: Omit<PersonDetailsRequest, 'page' | 'signal'>,
 ) {
+  const safeMode = useEffectiveSafeModePreference(request.safeMode);
   const query = useInfiniteQuery({
     queryKey: [
       'catalog',
@@ -27,9 +29,10 @@ export function usePersonDetails(
       request.personId,
       request.contentLanguage,
       request.region,
+      safeMode,
     ],
     queryFn: ({ signal, pageParam }) =>
-      repository.getPersonDetails({ ...request, page: pageParam, signal }),
+      repository.getPersonDetails({ ...request, safeMode, page: pageParam, signal }),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => lastPage.person.nextPage ?? undefined,
     staleTime: 0,

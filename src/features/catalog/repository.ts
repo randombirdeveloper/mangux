@@ -74,6 +74,7 @@ export interface PersonDetailsRequest {
   readonly personId: string;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly page?: number | undefined;
   readonly signal?: AbortSignal | undefined;
 }
@@ -81,6 +82,7 @@ export interface PersonDetailsRequest {
 export interface HomeShelvesRequest {
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -93,6 +95,7 @@ export interface DiscoverRequest {
   readonly pageSize?: number | undefined;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -103,6 +106,7 @@ export interface SearchRequest {
   readonly pageSize?: number | undefined;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -110,6 +114,7 @@ export interface MediaDetailsRequest {
   readonly mediaId: string;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly episodeRatings?: 'imdb' | undefined;
   readonly signal?: AbortSignal | undefined;
 }

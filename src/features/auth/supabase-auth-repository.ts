@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { z } from 'zod';
 
 import { getAppConfig } from '@/lib/config';
@@ -10,14 +11,18 @@ import {
 } from '@/lib/supabase';
 import { createAppError, type AppError } from '@/types';
 
+import { isAdultAge, parseBirthDateIso } from './age-policy';
+import { parseAuthCallbackUrl } from './callback';
 import {
   classifyAuthError,
+  type AgePolicySnapshot,
   type AuthActionResult,
   type AuthBootstrapResult,
   type AuthRepository,
   type AuthSession,
   type AuthStateChangeEvent,
   type SignInInput,
+  type SignInWithOAuthInput,
   type SignUpInput,
   type SignUpOutcome,
   type VerifyCallbackInput,
@@ -32,6 +37,77 @@ const persistedLocalSessionSchema = z.object({
   rememberMe: z.boolean(),
   expiresAt: z.string().nullable(),
 });
+
+const agePolicySnapshotSchema = z.object({
+  birthDate: z.string().nullable(),
+  isAdult: z.boolean(),
+  requiresBirthDate: z.boolean().optional().default(false),
+  safeMode: z.boolean(),
+  safeModeLocked: z.boolean(),
+});
+
+interface AuthSessionModule {
+  makeRedirectUri: (options?: { scheme?: string; path?: string }) => string;
+}
+
+interface WebBrowserModule {
+  openAuthSessionAsync: (
+    url: string,
+    redirectUrl?: string,
+  ) => Promise<{ type: string; url?: string }>;
+}
+
+function isAuthSessionModule(value: unknown): value is AuthSessionModule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof Reflect.get(value, 'makeRedirectUri') === 'function'
+  );
+}
+
+function isWebBrowserModule(value: unknown): value is WebBrowserModule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof Reflect.get(value, 'openAuthSessionAsync') === 'function'
+  );
+}
+
+async function resolveOAuthRedirectUri(explicitRedirectTo?: string): Promise<string> {
+  if (explicitRedirectTo !== undefined && explicitRedirectTo.trim().length > 0) {
+    return explicitRedirectTo.trim();
+  }
+  const config = getAppConfig();
+  if (Platform.OS === 'web') {
+    return `${config.publicProfileBaseUrl}/auth/callback`;
+  }
+  try {
+    const mod: unknown = await import('expo-auth-session');
+    if (isAuthSessionModule(mod)) {
+      return mod.makeRedirectUri({
+        scheme: config.appScheme,
+        path: 'auth/callback',
+      });
+    }
+  } catch {
+    return config.appScheme + '://auth/callback';
+  }
+  return config.appScheme + '://auth/callback';
+}
+
+function normalizeAgePolicySnapshot(
+  raw: z.infer<typeof agePolicySnapshotSchema>,
+  forceBirthDateResolved = false,
+): AgePolicySnapshot {
+  const safeMode = raw.safeModeLocked ? true : raw.safeMode;
+  return {
+    birthDate: raw.birthDate,
+    isAdult: raw.isAdult,
+    requiresBirthDate: forceBirthDateResolved ? false : raw.requiresBirthDate,
+    safeMode,
+    safeModeLocked: raw.safeModeLocked,
+  };
+}
 
 function toAuthSession(
   rawSession: {
@@ -272,20 +348,176 @@ export class SupabaseAuthRepository implements AuthRepository {
     }
   }
 
+  public async signInWithOAuth(
+    input: SignInWithOAuthInput,
+  ): Promise<AuthActionResult<AuthSession>> {
+    try {
+      await this.storage.setRememberMe(input.rememberMe);
+      const redirectTo = await resolveOAuthRedirectUri(input.redirectTo);
+      const isWeb = Platform.OS === 'web';
+      const { data, error } = await this.client.auth.signInWithOAuth({
+        provider: input.provider,
+        options: {
+          redirectTo,
+          skipBrowserRedirect: !isWeb,
+        },
+      });
+      if (error !== null) {
+        return { ok: false, error: classifyAuthError(error) };
+      }
+      if (isWeb) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'aborted',
+            messageKey: 'errors:aborted',
+            retryable: false,
+          }),
+        };
+      }
+      if (!data.url) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'unknown',
+            messageKey: 'errors:unknown',
+            retryable: true,
+          }),
+        };
+      }
+
+      const webBrowserMod: unknown = await import('expo-web-browser');
+      if (!isWebBrowserModule(webBrowserMod)) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'unknown',
+            messageKey: 'errors:unknown',
+            retryable: false,
+          }),
+        };
+      }
+
+      const browserResult = await webBrowserMod.openAuthSessionAsync(data.url, redirectTo);
+      if (browserResult.type !== 'success' || typeof browserResult.url !== 'string') {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'aborted',
+            messageKey: 'errors:aborted',
+            retryable: false,
+          }),
+        };
+      }
+
+      const parsedCallback = parseAuthCallbackUrl(browserResult.url);
+      if (!parsedCallback.ok) {
+        return { ok: false, error: parsedCallback.error };
+      }
+
+      const { callback } = parsedCallback;
+      if (callback.code !== null) {
+        const { data: exchangeData, error: exchangeError } =
+          await this.client.auth.exchangeCodeForSession(callback.code);
+        if (exchangeError !== null) {
+          return { ok: false, error: classifyVerifyCallbackError(exchangeError) };
+        }
+        if (exchangeData.session === null) {
+          return {
+            ok: false,
+            error: createAppError({
+              kind: 'unauthorized',
+              messageKey: 'errors:unauthorized',
+              retryable: false,
+            }),
+          };
+        }
+        const session = toAuthSession(exchangeData.session, input.rememberMe);
+        this.lastKnownSession = session;
+        this.emit({ kind: 'signedIn', session }, exchangeData.session.access_token);
+        return { ok: true, data: session };
+      }
+
+      if (callback.accessToken !== null && callback.refreshToken !== null) {
+        const { data: sessionData, error: sessionError } = await this.client.auth.setSession({
+          access_token: callback.accessToken,
+          refresh_token: callback.refreshToken,
+        });
+        if (sessionError !== null) {
+          return { ok: false, error: classifyVerifyCallbackError(sessionError) };
+        }
+        if (sessionData.session === null) {
+          return {
+            ok: false,
+            error: createAppError({
+              kind: 'unauthorized',
+              messageKey: 'errors:unauthorized',
+              retryable: false,
+            }),
+          };
+        }
+        const session = toAuthSession(sessionData.session, input.rememberMe);
+        this.lastKnownSession = session;
+        this.emit({ kind: 'signedIn', session }, sessionData.session.access_token);
+        return { ok: true, data: session };
+      }
+
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'validation',
+          messageKey: 'auth:callback.expiredBody',
+          field: null,
+          retryable: false,
+        }),
+      };
+    } catch (caught) {
+      return { ok: false, error: classifyAuthError(caught) };
+    }
+  }
+
   public async signUpWithPassword(input: SignUpInput): Promise<AuthActionResult<SignUpOutcome>> {
     try {
       const normalizedEmail = input.email.trim();
+      const normalizedBirthDate =
+        input.birthDate !== undefined ? parseBirthDateIso(input.birthDate) : null;
+      if (input.birthDate !== undefined && normalizedBirthDate === null) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'validation',
+            messageKey: 'errors:validation',
+            field: 'birthDate',
+            retryable: false,
+          }),
+        };
+      }
+
+      const signUpOptions: {
+        emailRedirectTo?: string;
+        data?: Record<string, string>;
+      } = {};
+      if (input.redirectTo !== undefined) {
+        signUpOptions.emailRedirectTo = input.redirectTo;
+      }
+      if (normalizedBirthDate !== null) {
+        signUpOptions.data = { birth_date: normalizedBirthDate };
+      }
+
       const { data, error } = await this.client.auth.signUp({
         email: normalizedEmail,
         password: input.password,
-        ...(input.redirectTo !== undefined
-          ? { options: { emailRedirectTo: input.redirectTo } }
-          : {}),
+        ...(Object.keys(signUpOptions).length > 0 ? { options: signUpOptions } : {}),
       });
       if (error !== null) {
         return { ok: false, error: classifyAuthError(error) };
       }
       if (data.session !== null) {
+        if (normalizedBirthDate !== null) {
+          await this.client.rpc('set_user_birth_date', {
+            p_birth_date: normalizedBirthDate,
+          });
+        }
         const session = toAuthSession(data.session, this.storage.isRememberMeEnabled());
         this.lastKnownSession = session;
         this.emit({ kind: 'signedIn', session }, data.session.access_token);
@@ -392,6 +624,17 @@ export class SupabaseAuthRepository implements AuthRepository {
       }
 
       if (callback.tokenHash !== null) {
+        if (callback.type === 'oauth') {
+          return {
+            ok: false,
+            error: createAppError({
+              kind: 'validation',
+              messageKey: 'auth:callback.expiredBody',
+              field: 'token',
+              retryable: false,
+            }),
+          };
+        }
         const { data, error } = await this.client.auth.verifyOtp({
           type: callback.type,
           token_hash: callback.tokenHash,
@@ -454,6 +697,95 @@ export class SupabaseAuthRepository implements AuthRepository {
       };
     } catch (caught) {
       return { ok: false, error: classifyVerifyCallbackError(caught) };
+    }
+  }
+
+  public async getAgePolicy(): Promise<AuthActionResult<AgePolicySnapshot>> {
+    try {
+      const { data, error } = await this.client.rpc('get_my_age_policy');
+      if (error !== null) {
+        return { ok: false, error: classifyAuthError(error) };
+      }
+      const parsed = agePolicySnapshotSchema.safeParse(data);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'unknown',
+            messageKey: 'errors:unknown',
+            retryable: true,
+          }),
+        };
+      }
+      return { ok: true, data: normalizeAgePolicySnapshot(parsed.data) };
+    } catch (caught) {
+      return { ok: false, error: classifyAuthError(caught) };
+    }
+  }
+
+  public async setBirthDate(birthDate: string): Promise<AuthActionResult<AgePolicySnapshot>> {
+    const normalized = parseBirthDateIso(birthDate);
+    if (normalized === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'validation',
+          messageKey: 'errors:validation',
+          field: 'birthDate',
+          retryable: false,
+        }),
+      };
+    }
+    try {
+      const { data, error } = await this.client.rpc('set_user_birth_date', {
+        p_birth_date: normalized,
+      });
+      if (error !== null) {
+        return { ok: false, error: classifyAuthError(error) };
+      }
+      const parsed = agePolicySnapshotSchema.safeParse(data);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'unknown',
+            messageKey: 'errors:unknown',
+            retryable: true,
+          }),
+        };
+      }
+      return { ok: true, data: normalizeAgePolicySnapshot(parsed.data, true) };
+    } catch (caught) {
+      return { ok: false, error: classifyAuthError(caught) };
+    }
+  }
+
+  public async setSafeMode(safeMode: boolean): Promise<AuthActionResult<AgePolicySnapshot>> {
+    try {
+      const { data: sessionData, error: sessionError } = await this.client.auth.getSession();
+      if (sessionError !== null) {
+        return { ok: false, error: classifyAuthError(sessionError) };
+      }
+      const userId = sessionData.session?.user.id ?? this.lastKnownSession?.userId ?? null;
+      if (userId === null) {
+        return {
+          ok: false,
+          error: createAppError({
+            kind: 'unauthorized',
+            messageKey: 'errors:unauthorized',
+            retryable: false,
+          }),
+        };
+      }
+      const { error: upsertError } = await this.client
+        .from('user_preferences')
+        .upsert({ user_id: userId, safe_mode: safeMode }, { onConflict: 'user_id' });
+      if (upsertError !== null) {
+        return { ok: false, error: classifyAuthError(upsertError) };
+      }
+      return this.getAgePolicy();
+    } catch (caught) {
+      return { ok: false, error: classifyAuthError(caught) };
     }
   }
 
@@ -552,6 +884,8 @@ export interface LocalPrototypeAccount {
   readonly email: string;
   readonly password: string;
   readonly verified: boolean;
+  readonly birthDate?: string | null | undefined;
+  readonly safeMode?: boolean | undefined;
 }
 
 export interface LocalPrototypeAuthRepositoryOptions {
@@ -562,6 +896,8 @@ export interface LocalPrototypeAuthRepositoryOptions {
 export class LocalPrototypeAuthRepository implements AuthRepository {
   private readonly storage: RememberMeStorageAdapter;
   private readonly accounts = new Map<string, LocalPrototypeAccount>();
+  private readonly birthDateByUserId = new Map<string, string | null>();
+  private readonly safeModeByUserId = new Map<string, boolean>();
   private readonly listeners = new Set<(event: AuthStateChangeEvent) => void>();
   private readonly verifiedTokens = new Set<string>();
   private currentSession: AuthSession | null = null;
@@ -590,6 +926,8 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
     ];
     for (const account of seedAccounts) {
       this.accounts.set(account.email.toLowerCase(), account);
+      this.birthDateByUserId.set(account.userId, account.birthDate ?? null);
+      this.safeModeByUserId.set(account.userId, account.safeMode ?? true);
     }
   }
 
@@ -777,6 +1115,40 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
     return { ok: true, data: session };
   }
 
+  public async signInWithOAuth(
+    input: SignInWithOAuthInput,
+  ): Promise<AuthActionResult<AuthSession>> {
+    if (this.networkOffline) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'network',
+          messageKey: 'errors:network',
+          retryable: true,
+        }),
+      };
+    }
+    await this.storage.setRememberMe(input.rememberMe);
+    const userId = `proto-oauth-${input.provider}`;
+    const session: AuthSession = {
+      userId,
+      email: `${input.provider}@mangux.app`,
+      rememberMe: input.rememberMe,
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    };
+    if (!this.birthDateByUserId.has(userId)) {
+      this.birthDateByUserId.set(userId, null);
+    }
+    if (!this.safeModeByUserId.has(userId)) {
+      this.safeModeByUserId.set(userId, true);
+    }
+    this.currentSession = session;
+    this.sessionRejected = false;
+    await this.storage.setItem(LOCAL_SESSION_STORAGE_KEY, JSON.stringify(session));
+    this.emit({ kind: 'signedIn', session });
+    return { ok: true, data: session };
+  }
+
   public async signUpWithPassword(input: SignUpInput): Promise<AuthActionResult<SignUpOutcome>> {
     if (this.networkOffline) {
       return {
@@ -785,6 +1157,19 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
           kind: 'network',
           messageKey: 'errors:network',
           retryable: true,
+        }),
+      };
+    }
+    const normalizedBirthDate =
+      input.birthDate !== undefined ? parseBirthDateIso(input.birthDate) : null;
+    if (input.birthDate !== undefined && normalizedBirthDate === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'validation',
+          messageKey: 'errors:validation',
+          field: 'birthDate',
+          retryable: false,
         }),
       };
     }
@@ -801,13 +1186,18 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
       };
     }
     this.accountSequence += 1;
+    const userId = `proto-user-${this.accountSequence}`;
     const account: LocalPrototypeAccount = {
-      userId: `proto-user-${this.accountSequence}`,
+      userId,
       email: normalizedEmail,
       password: input.password,
       verified: false,
+      birthDate: normalizedBirthDate,
+      safeMode: true,
     };
     this.accounts.set(normalizedEmail, account);
+    this.birthDateByUserId.set(userId, normalizedBirthDate);
+    this.safeModeByUserId.set(userId, true);
     return {
       ok: true,
       data: {
@@ -953,6 +1343,114 @@ export class LocalPrototypeAuthRepository implements AuthRepository {
         requiresPasswordUpdate: callback.type === 'recovery',
       },
     };
+  }
+
+  public async getAgePolicy(): Promise<AuthActionResult<AgePolicySnapshot>> {
+    if (this.networkOffline) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'network',
+          messageKey: 'errors:network',
+          retryable: true,
+        }),
+      };
+    }
+    if (this.currentSession === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors:unauthorized',
+          retryable: false,
+        }),
+      };
+    }
+    const userId = this.currentSession.userId;
+    const birthDate = this.birthDateByUserId.get(userId) ?? null;
+    const isAdult = birthDate !== null && isAdultAge(birthDate);
+    const safeModeLocked = birthDate !== null && !isAdult;
+    const storedSafeMode = this.safeModeByUserId.get(userId) ?? true;
+    const safeMode = safeModeLocked ? true : storedSafeMode;
+    return {
+      ok: true,
+      data: {
+        birthDate,
+        isAdult,
+        requiresBirthDate: birthDate === null,
+        safeMode,
+        safeModeLocked,
+      },
+    };
+  }
+
+  public async setBirthDate(birthDate: string): Promise<AuthActionResult<AgePolicySnapshot>> {
+    if (this.networkOffline) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'network',
+          messageKey: 'errors:network',
+          retryable: true,
+        }),
+      };
+    }
+    if (this.currentSession === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors:unauthorized',
+          retryable: false,
+        }),
+      };
+    }
+    const normalized = parseBirthDateIso(birthDate);
+    if (normalized === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'validation',
+          messageKey: 'errors:validation',
+          field: 'birthDate',
+          retryable: false,
+        }),
+      };
+    }
+    const userId = this.currentSession.userId;
+    this.birthDateByUserId.set(userId, normalized);
+    if (!isAdultAge(normalized)) {
+      this.safeModeByUserId.set(userId, true);
+    }
+    return this.getAgePolicy();
+  }
+
+  public async setSafeMode(safeMode: boolean): Promise<AuthActionResult<AgePolicySnapshot>> {
+    if (this.networkOffline) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'network',
+          messageKey: 'errors:network',
+          retryable: true,
+        }),
+      };
+    }
+    if (this.currentSession === null) {
+      return {
+        ok: false,
+        error: createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors:unauthorized',
+          retryable: false,
+        }),
+      };
+    }
+    const userId = this.currentSession.userId;
+    const birthDate = this.birthDateByUserId.get(userId) ?? null;
+    const locked = birthDate !== null && !isAdultAge(birthDate);
+    this.safeModeByUserId.set(userId, locked ? true : safeMode);
+    return this.getAgePolicy();
   }
 
   public async signOut(): Promise<AuthActionResult<void>> {

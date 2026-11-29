@@ -3,6 +3,8 @@ import { create } from 'zustand';
 import { GUEST_SCOPE_ID, createUserScopeId } from '@/features/library';
 import type { AppError, AuthStatus } from '@/types';
 
+import { useAgePolicyStore } from './age-policy';
+
 export interface AuthStoreState {
   readonly status: AuthStatus;
   readonly userId: string | null;
@@ -67,7 +69,7 @@ export const useAuthStore = create<AuthStoreState>()((set) => ({
       status: 'booting',
       lastAuthError: null,
     }),
-  setGuest: (options) =>
+  setGuest: (options) => {
     set((state) => ({
       status: 'guest',
       userId: null,
@@ -76,7 +78,9 @@ export const useAuthStore = create<AuthStoreState>()((set) => ({
       activeScopeId: GUEST_SCOPE_ID,
       pendingGuestMerge: false,
       lastAuthError: options?.error !== undefined ? options.error : null,
-    })),
+    }));
+    useAgePolicyStore.getState().resetAccountAgePolicy();
+  },
   setAuthenticated: (input) =>
     set({
       status: 'authenticated',
@@ -87,7 +91,7 @@ export const useAuthStore = create<AuthStoreState>()((set) => ({
       pendingGuestMerge: input.pendingGuestMerge ?? false,
       lastAuthError: null,
     }),
-  setReauthRequired: (error) =>
+  setReauthRequired: (error) => {
     set({
       status: 'reauthRequired',
       userId: null,
@@ -95,10 +99,15 @@ export const useAuthStore = create<AuthStoreState>()((set) => ({
       activeScopeId: GUEST_SCOPE_ID,
       pendingGuestMerge: false,
       lastAuthError: error ?? null,
-    }),
+    });
+    useAgePolicyStore.getState().resetAccountAgePolicy();
+  },
   setRememberMe: (rememberMe) => set({ rememberMe }),
   setPendingReturnRoute: (pendingReturnRoute) => set({ pendingReturnRoute }),
   setPendingGuestMerge: (pendingGuestMerge) => set({ pendingGuestMerge }),
   setLastAuthError: (lastAuthError) => set({ lastAuthError }),
-  resetAuthStore: () => set({ ...INITIAL_AUTH_STATE }),
+  resetAuthStore: () => {
+    set({ ...INITIAL_AUTH_STATE });
+    useAgePolicyStore.getState().resetAccountAgePolicy();
+  },
 }));

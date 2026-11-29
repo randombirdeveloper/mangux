@@ -18,7 +18,7 @@ import {
   type PrimaryMediaKind,
   type ProviderPolicy,
 } from '../_shared/catalog/index.ts';
-import type { SupabaseRestClient } from '../_shared/supabase-admin.ts';
+import type { SupabaseRestClient, SupabaseRestResult } from '../_shared/supabase-admin.ts';
 import type {
   CatalogHomeShelf,
   CatalogIndexQueryResult,
@@ -276,6 +276,31 @@ async function computeItemContentHash(item: CanonicalMediaItem): Promise<string>
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+function parseShelfPageOutcome(
+  shelfRes: SupabaseRestResult<unknown>,
+):
+  | { readonly ok: false }
+  | {
+      readonly ok: true;
+      readonly items: CanonicalMediaItem[];
+      readonly snapshotVersion: string;
+      readonly partial: boolean;
+    } {
+  if (!shelfRes.ok) {
+    return { ok: false };
+  }
+  const parsedShelf = rpcPageResultSchema.safeParse(shelfRes.data);
+  if (!parsedShelf.success) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    items: normalizeParsedItems(parsedShelf.data.items),
+    snapshotVersion: parsedShelf.data.snapshotVersion,
+    partial: parsedShelf.data.partial,
+  };
+}
+
 export class PostgresCatalogIndexRepository implements CatalogIndexRepository {
   private readonly client: SupabaseRestClient;
 
@@ -332,39 +357,37 @@ export class PostgresCatalogIndexRepository implements CatalogIndexRepository {
     const shelves: CatalogHomeShelf[] = [];
 
     if (shelfMetaRows.length > 0) {
-      for (const meta of shelfMetaRows) {
-        const shelfRes = await this.client.rpc('get_discovery_shelf_page', {
-          p_kind: null,
-          p_genre: null,
-          p_year: null,
-          p_sort: meta.sort,
-          p_locale: meta.locale,
-          p_region: meta.region,
-          p_safe_mode: params.safeMode,
-          p_offset: 0,
-          p_limit: 12,
-          p_shelf_key: meta.shelfKey,
-        });
-
-        if (!shelfRes.ok) {
+      const shelfResults = await Promise.all(
+        shelfMetaRows.map(async (meta) => ({
+          meta,
+          shelfRes: await this.client.rpc('get_discovery_shelf_page', {
+            p_kind: null,
+            p_genre: null,
+            p_year: null,
+            p_sort: meta.sort,
+            p_locale: meta.locale,
+            p_region: meta.region,
+            p_safe_mode: params.safeMode,
+            p_offset: 0,
+            p_limit: 12,
+            p_shelf_key: meta.shelfKey,
+          }),
+        })),
+      );
+      for (const { meta, shelfRes } of shelfResults) {
+        const outcome = parseShelfPageOutcome(shelfRes);
+        if (!outcome.ok) {
           partial = true;
           failedShelfIds.push(meta.shelfKey);
           continue;
         }
-        const parsedShelf = rpcPageResultSchema.safeParse(shelfRes.data);
-        if (!parsedShelf.success) {
-          partial = true;
-          failedShelfIds.push(meta.shelfKey);
-          continue;
+        if (outcome.snapshotVersion > snapshotVersion) {
+          snapshotVersion = outcome.snapshotVersion;
         }
-        if (parsedShelf.data.snapshotVersion > snapshotVersion) {
-          snapshotVersion = parsedShelf.data.snapshotVersion;
-        }
-        if (parsedShelf.data.partial) {
+        if (outcome.partial) {
           partial = true;
         }
-        const items = normalizeParsedItems(parsedShelf.data.items);
-        if (items.length === 0) {
+        if (outcome.items.length === 0) {
           continue;
         }
         shelves.push({
@@ -374,48 +397,46 @@ export class PostgresCatalogIndexRepository implements CatalogIndexRepository {
           sort: meta.sort,
           provider: meta.provider,
           timeWindow: meta.timeWindow,
-          items,
-          partial: parsedShelf.data.partial,
+          items: outcome.items,
+          partial: outcome.partial,
         });
       }
     } else {
       const defaultQueries = buildDefaultHomeShelfQueries();
-      for (const query of defaultQueries) {
-        const shelfRes = await this.client.rpc('get_discovery_shelf_page', {
-          p_kind: query.kind,
-          p_genre: null,
-          p_year: null,
-          p_sort: query.sort,
-          p_locale: normalizedLocale,
-          p_region: normalizedRegion,
-          p_safe_mode: params.safeMode,
-          p_offset: 0,
-          p_limit: 12,
-          p_shelf_key: null,
-        });
-
-        if (!shelfRes.ok) {
+      const shelfResults = await Promise.all(
+        defaultQueries.map(async (query) => ({
+          query,
+          shelfRes: await this.client.rpc('get_discovery_shelf_page', {
+            p_kind: query.kind,
+            p_genre: null,
+            p_year: null,
+            p_sort: query.sort,
+            p_locale: normalizedLocale,
+            p_region: normalizedRegion,
+            p_safe_mode: params.safeMode,
+            p_offset: 0,
+            p_limit: 12,
+            p_shelf_key: null,
+          }),
+        })),
+      );
+      for (const { query, shelfRes } of shelfResults) {
+        const outcome = parseShelfPageOutcome(shelfRes);
+        if (!outcome.ok) {
           partial = true;
           failedShelfIds.push(query.id);
           continue;
         }
-        const parsedShelf = rpcPageResultSchema.safeParse(shelfRes.data);
-        if (!parsedShelf.success) {
-          partial = true;
-          failedShelfIds.push(query.id);
-          continue;
+        if (outcome.snapshotVersion > snapshotVersion) {
+          snapshotVersion = outcome.snapshotVersion;
         }
-        if (parsedShelf.data.snapshotVersion > snapshotVersion) {
-          snapshotVersion = parsedShelf.data.snapshotVersion;
-        }
-        if (parsedShelf.data.partial) {
+        if (outcome.partial) {
           partial = true;
         }
-        const items = normalizeParsedItems(parsedShelf.data.items);
-        if (items.length === 0) {
+        if (outcome.items.length === 0) {
           continue;
         }
-        const firstProvider = items[0]?.provider ?? 'prototype';
+        const firstProvider = outcome.items[0]?.provider ?? 'prototype';
         shelves.push({
           id: query.id,
           titleKey: query.titleKey,
@@ -423,8 +444,8 @@ export class PostgresCatalogIndexRepository implements CatalogIndexRepository {
           sort: query.sort,
           provider: firstProvider,
           timeWindow: query.timeWindow,
-          items,
-          partial: parsedShelf.data.partial,
+          items: outcome.items,
+          partial: outcome.partial,
         });
       }
     }

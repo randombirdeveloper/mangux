@@ -5,6 +5,11 @@ import {
   type InfiniteData,
   type UseInfiniteQueryResult,
 } from '@tanstack/react-query';
+import {
+  resolveEffectiveSafeMode,
+  useAgePolicyStore,
+  useAuthStore,
+} from '@/features/auth';
 import type { AppError, CatalogMediaItem, DiscoverSort, PrimaryMediaKind, ProviderId } from '@/types';
 import {
   deduplicateCatalogItems,
@@ -36,10 +41,22 @@ const DEFAULT_DISCOVER_STALE_TIME_MS = 5 * 60 * 1000;
 const DEFAULT_DISCOVER_GC_TIME_MS = 5 * 60 * 1000;
 const INITIAL_DISCOVER_CURSOR: string | null = null;
 
+function readEffectiveSafeModeSnapshot(): boolean {
+  const authStatus = useAuthStore.getState().status;
+  const agePolicy = useAgePolicyStore.getState();
+  return resolveEffectiveSafeMode({
+    authStatus,
+    guestShowAdultContent: agePolicy.guestShowAdultContent,
+    accountSafeMode: agePolicy.accountSafeMode,
+    accountSafeModeLocked: agePolicy.accountSafeModeLocked,
+  });
+}
+
 export interface UseDiscoverCatalogOptions {
   readonly repository: CatalogRepository;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly initialFilters?: DiscoverFiltersPatch | undefined;
   readonly pageSize?: number | undefined;
   readonly enabled?: boolean | undefined;
@@ -91,6 +108,21 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
   } = options;
 
   const [capabilities, setCapabilities] = useState(() => repository.getProviderCapabilities());
+  const [effectiveSafeMode, setEffectiveSafeMode] = useState<boolean>(readEffectiveSafeModeSnapshot);
+  const safeMode = options.safeMode ?? effectiveSafeMode;
+
+  useEffect(() => {
+    const syncSafeMode = (): void => {
+      setEffectiveSafeMode(readEffectiveSafeModeSnapshot());
+    };
+    syncSafeMode();
+    const unsubscribeAuth = useAuthStore.subscribe(syncSafeMode);
+    const unsubscribeAgePolicy = useAgePolicyStore.subscribe(syncSafeMode);
+    return () => {
+      unsubscribeAuth();
+      unsubscribeAgePolicy();
+    };
+  }, []);
 
   useEffect(() => {
     setCapabilities(repository.getProviderCapabilities());
@@ -116,6 +148,7 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
     filters,
     contentLanguage,
     region,
+    safeMode,
   });
   const cachedData =
     queryClient.getQueryData<InfiniteData<CatalogPageResponse, string | null>>(queryKey);
@@ -148,6 +181,7 @@ export function useDiscoverCatalog(options: UseDiscoverCatalogOptions): UseDisco
         pageSize,
         contentLanguage,
         region,
+        safeMode,
         signal,
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor,

@@ -141,13 +141,13 @@ describe('theme tokens and WCAG contrast', () => {
             WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.danger, colors.dangerSoft)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.muted, colors.surface)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.muted, colors.surfaceRaised)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.border, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
@@ -164,6 +164,15 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.warning, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
+          expect(contrastRatio(colors.heroActionText, colors.heroActionBg)).toBeGreaterThanOrEqual(
+            WCAG_NORMAL_TEXT_RATIO,
+          );
+          expect(contrastRatio(colors.heroActionBg, colors.surface)).toBeGreaterThanOrEqual(
+            WCAG_UI_COMPONENT_RATIO,
+          );
+          expect(
+            contrastRatio(colors.scrimActionText, colors.scrimActionBg),
+          ).toBeGreaterThanOrEqual(WCAG_NORMAL_TEXT_RATIO);
           for (const key of TIER_COLOR_KEYS) {
             const swatch = theme.tierColors[key];
             expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
@@ -217,13 +226,13 @@ describe('theme tokens and WCAG contrast', () => {
             WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.danger, colors.dangerSoft)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.muted, colors.surface)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.muted, colors.surfaceRaised)).toBeGreaterThanOrEqual(
-            WCAG_UI_COMPONENT_RATIO,
+            WCAG_NORMAL_TEXT_RATIO,
           );
           expect(contrastRatio(colors.border, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
@@ -240,6 +249,15 @@ describe('theme tokens and WCAG contrast', () => {
           expect(contrastRatio(colors.warning, colors.surface)).toBeGreaterThanOrEqual(
             WCAG_UI_COMPONENT_RATIO,
           );
+          expect(contrastRatio(colors.heroActionText, colors.heroActionBg)).toBeGreaterThanOrEqual(
+            WCAG_NORMAL_TEXT_RATIO,
+          );
+          expect(contrastRatio(colors.heroActionBg, colors.surface)).toBeGreaterThanOrEqual(
+            WCAG_UI_COMPONENT_RATIO,
+          );
+          expect(
+            contrastRatio(colors.scrimActionText, colors.scrimActionBg),
+          ).toBeGreaterThanOrEqual(WCAG_NORMAL_TEXT_RATIO);
           for (const key of TIER_COLOR_KEYS) {
             const swatch = theme.tierColors[key];
             expect(contrastRatio(swatch.text, swatch.background)).toBeGreaterThanOrEqual(minText);
@@ -256,6 +274,40 @@ describe('theme tokens and WCAG contrast', () => {
             expect(contrastRatio(swatch.dot, colors.surface)).toBeGreaterThanOrEqual(
               WCAG_UI_COMPONENT_RATIO,
             );
+          }
+        }
+      }
+    }
+  });
+
+  test('secondary text stays readable on the panels and overlays that render it', () => {
+    for (const mode of ['dark', 'light'] as const) {
+      for (const darkSurface of DARK_SURFACES) {
+        for (const lightSurface of LIGHT_SURFACES) {
+          for (const accent of ACCENTS) {
+            for (const highContrast of HIGH_CONTRAST_OPTIONS) {
+              const { colors } = resolveTheme({
+                mode,
+                systemColorScheme: mode,
+                darkSurface,
+                lightSurface,
+                accent,
+                highContrast,
+                largeTextScale: 'default',
+              });
+              for (const background of [
+                colors.surface,
+                colors.surfaceRaised,
+                colors.surfaceOverlay,
+                colors.sheetBackground,
+                colors.metricPanelBg,
+                colors.bannerBg,
+              ]) {
+                expect(contrastRatio(colors.muted, background)).toBeGreaterThanOrEqual(
+                  WCAG_NORMAL_TEXT_RATIO,
+                );
+              }
+            }
           }
         }
       }

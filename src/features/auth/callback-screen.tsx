@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
@@ -177,7 +177,7 @@ export function AuthCallbackScreen({
         withRefreshIcon: true,
       };
     }
-    if (failureReason === 'expired' && !canResendVerification && onNavigateResetPassword !== undefined) {
+    if (failureReason === 'expired' && failedCallbackType === 'magiclink' && onNavigateResetPassword !== undefined) {
       return {
         label: t('auth:callback.requestNewLink'),
         onPress: () => onNavigateResetPassword(failedCallbackType),

@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState, type ReactElement } from 'react';
 import {
   KeyboardAvoidingView,
@@ -19,12 +19,14 @@ import {
   ErrorBanner,
   ScrimGradient,
   TextInput,
+  type IoniconName,
 } from '@/components/ui';
 import type { GuestMergeRemoteAdapter } from '@/features/library';
 import { useTheme } from '@/theme';
 import type { AppError } from '@/types';
 
 import { GuestMergeModal } from './guest-merge-modal';
+import type { OAuthProviderId } from './repository';
 import { useAuth } from './use-auth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -76,31 +78,141 @@ const bannerStyles = StyleSheet.create({
   },
 });
 
-function resolveAuthErrorMessage(
-  error: AppError,
-  translate: (key: string) => string,
-): string {
+export type AuthErrorTranslationKey =
+  | 'errors:network'
+  | 'errors:timeout'
+  | 'errors:aborted'
+  | 'errors:rateLimited'
+  | 'errors:unauthorized'
+  | 'errors:reauthRequired'
+  | 'errors:validation'
+  | 'errors:storage'
+  | 'errors:ageRestricted'
+  | 'errors:unknown';
+
+export function getAuthErrorTranslationKey(error: AppError): AuthErrorTranslationKey {
+  if (error.messageKey === 'errors:ageRestricted') {
+    return 'errors:ageRestricted';
+  }
   switch (error.kind) {
     case 'network':
-      return translate('errors:network');
+      return 'errors:network';
     case 'timeout':
-      return translate('errors:timeout');
+      return 'errors:timeout';
     case 'aborted':
-      return translate('errors:aborted');
+      return 'errors:aborted';
     case 'rateLimited':
-      return translate('errors:rateLimited');
+      return 'errors:rateLimited';
     case 'unauthorized':
-      return translate('errors:unauthorized');
+      return 'errors:unauthorized';
     case 'reauthRequired':
-      return translate('errors:reauthRequired');
+      return 'errors:reauthRequired';
     case 'validation':
-      return translate('errors:validation');
+      return 'errors:validation';
     case 'storage':
-      return translate('errors:storage');
+      return 'errors:storage';
     default:
-      return translate('errors:unknown');
+      return 'errors:unknown';
   }
 }
+
+const OAUTH_PROVIDER_ORDER = ['google', 'facebook', 'apple', 'discord'] as const;
+
+const OAUTH_PROVIDER_ICONS: Record<OAuthProviderId, IoniconName> = {
+  google: 'logo-google',
+  facebook: 'logo-facebook',
+  apple: 'logo-apple',
+  discord: 'logo-discord',
+};
+
+export interface OAuthProviderSectionProps {
+  readonly activeProvider: OAuthProviderId | null;
+  readonly disabled?: boolean;
+  readonly cancelled?: boolean;
+  readonly onSelectProvider: (provider: OAuthProviderId) => void;
+  readonly onDismissCancelled?: () => void;
+}
+
+export function OAuthProviderSection({
+  activeProvider,
+  disabled = false,
+  cancelled = false,
+  onSelectProvider,
+  onDismissCancelled,
+}: OAuthProviderSectionProps): ReactElement {
+  const { t } = useTranslation(['auth']);
+  const { colors, typography } = useTheme();
+
+  return (
+    <View style={oauthStyles.section}>
+      <View style={oauthStyles.dividerRow}>
+        <View style={[oauthStyles.dividerLine, { backgroundColor: colors.borderSubtle }]} />
+        <Text
+          style={{
+            color: colors.muted,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
+            fontWeight: '600',
+          }}
+        >
+          {t('auth:oauth.divider')}
+        </Text>
+        <View style={[oauthStyles.dividerLine, { backgroundColor: colors.borderSubtle }]} />
+      </View>
+
+      {cancelled ? (
+        <ErrorBanner
+          message={t('auth:oauth.cancelled')}
+          tone="info"
+          iconName="information-circle-outline"
+          {...(onDismissCancelled !== undefined ? { onDismiss: onDismissCancelled } : {})}
+          testID="auth-oauth-cancelled-banner"
+        />
+      ) : null}
+
+      <View style={oauthStyles.list}>
+        {OAUTH_PROVIDER_ORDER.map((provider) => {
+          const providerName = t(`auth:oauth.providers.${provider}`);
+          const label = t('auth:oauth.continueWith', { provider: providerName });
+          const isCurrent = activeProvider === provider;
+          return (
+            <Button
+              key={provider}
+              label={label}
+              onPress={() => onSelectProvider(provider)}
+              variant="secondary"
+              size="md"
+              fullWidth
+              loading={isCurrent}
+              disabled={disabled || (activeProvider !== null && !isCurrent)}
+              leftSlot={<Ionicons name={OAUTH_PROVIDER_ICONS[provider]} size={18} color={colors.text} />}
+              accessibilityLabel={label}
+              testID={`auth-oauth-${provider}`}
+            />
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const oauthStyles = StyleSheet.create({
+  section: {
+    gap: 12,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  list: {
+    gap: 8,
+  },
+});
 
 export interface SignInScreenProps {
   readonly returnTo?: string;
@@ -131,6 +243,7 @@ export function SignInScreen({
     pendingGuestMerge,
     lastAuthError,
     signIn,
+    signInWithOAuth,
     continueAsGuest,
     setPendingReturnRoute,
     consumePendingReturnRoute,
@@ -144,6 +257,8 @@ export function SignInScreen({
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [activeOAuthProvider, setActiveOAuthProvider] = useState<OAuthProviderId | null>(null);
+  const [oauthCancelled, setOauthCancelled] = useState(false);
 
   const finishAuthFlow = (): void => {
     const targetRoute = returnTo ?? consumePendingReturnRoute();
@@ -154,6 +269,7 @@ export function SignInScreen({
 
   const handleSubmit = async (): Promise<void> => {
     clearAuthError();
+    setOauthCancelled(false);
     const trimmedEmail = emailInput.trim();
     let hasValidationError = false;
 
@@ -193,6 +309,30 @@ export function SignInScreen({
     }
   };
 
+  const handleOAuthSignIn = async (provider: OAuthProviderId): Promise<void> => {
+    clearAuthError();
+    setOauthCancelled(false);
+    if (returnTo !== undefined) {
+      setPendingReturnRoute(returnTo);
+    }
+
+    setActiveOAuthProvider(provider);
+    try {
+      const outcome = await signInWithOAuth(provider, rememberMe);
+      if (!outcome.result.ok) {
+        if (outcome.result.error.kind === 'aborted') {
+          setOauthCancelled(true);
+        }
+        return;
+      }
+      if (!outcome.hasGuestRecords) {
+        finishAuthFlow();
+      }
+    } finally {
+      setActiveOAuthProvider(null);
+    }
+  };
+
   const handleGuestContinue = async (): Promise<void> => {
     await continueAsGuest();
     if (onContinueAsGuest !== undefined) {
@@ -201,30 +341,7 @@ export function SignInScreen({
   };
 
   const bannerMessage =
-    lastAuthError !== null
-      ? resolveAuthErrorMessage(lastAuthError, (key) => {
-          switch (key) {
-            case 'errors:network':
-              return t('errors:network');
-            case 'errors:timeout':
-              return t('errors:timeout');
-            case 'errors:aborted':
-              return t('errors:aborted');
-            case 'errors:rateLimited':
-              return t('errors:rateLimited');
-            case 'errors:unauthorized':
-              return t('errors:unauthorized');
-            case 'errors:reauthRequired':
-              return t('errors:reauthRequired');
-            case 'errors:validation':
-              return t('errors:validation');
-            case 'errors:storage':
-              return t('errors:storage');
-            default:
-              return t('errors:unknown');
-          }
-        })
-      : null;
+    lastAuthError !== null ? t(getAuthErrorTranslationKey(lastAuthError)) : null;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface }]}>
@@ -366,10 +483,21 @@ export function SignInScreen({
               variant="primary"
               leftSlot={<Ionicons name="arrow-forward" size={19} color={colors.onAccent} />}
               loading={submitting}
+              disabled={activeOAuthProvider !== null}
               fullWidth
               testID="sign-in-submit"
             />
           </View>
+
+          <OAuthProviderSection
+            activeProvider={activeOAuthProvider}
+            disabled={submitting}
+            cancelled={oauthCancelled}
+            onSelectProvider={(provider) => {
+              void handleOAuthSignIn(provider);
+            }}
+            onDismissCancelled={() => setOauthCancelled(false)}
+          />
 
           <View style={styles.footerBlock}>
             {onNavigateSignUp !== undefined ? (

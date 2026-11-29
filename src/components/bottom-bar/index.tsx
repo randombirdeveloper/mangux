@@ -1,11 +1,11 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps, ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isPressableHovered, useTheme } from '@/theme';
+import { isPressableHovered, TAB_BAR_MIN_HEIGHT, useTheme } from '@/theme';
 
 import {
   BOTTOM_TAB_ORDER,
@@ -103,7 +103,7 @@ export function BottomBar({
   testID,
 }: BottomBarProps): ReactElement {
   const { t } = useTranslation('navigation');
-  const { colors, textScaleMultiplier, reduceMotion, highContrast } = useTheme();
+  const { colors, radii, spacing, typography, reduceMotion, highContrast } = useTheme();
   const insets = useSafeAreaInsets();
 
   const { isMeasured, handleTabLayout, indicatorAnimatedStyle } = useTabIndicator({
@@ -116,8 +116,6 @@ export function BottomBar({
     return found ?? BOTTOM_TAB_ITEMS[0];
   }).filter((item): item is TabVisualConfig => item !== undefined);
 
-  const labelFontSize = Math.min(Math.round(10 * textScaleMultiplier), 13);
-
   return (
     <View
       accessibilityRole="tablist"
@@ -129,13 +127,13 @@ export function BottomBar({
           backgroundColor: colors.tabBar,
           borderTopColor: colors.tabBarBorder,
           borderTopWidth: highContrast ? 2 : 1,
-          paddingBottom: Math.max(insets.bottom, 4),
-          paddingTop: 8,
-          paddingHorizontal: 6,
+          paddingBottom: Math.max(insets.bottom, spacing.xxs),
+          paddingTop: spacing.xs,
+          paddingHorizontal: spacing.xs,
         },
       ]}
     >
-      <View style={styles.trackRow}>
+      <View style={[styles.trackRow, { gap: spacing.xxs }]}>
         {isMeasured ? (
           <Animated.View
             pointerEvents="none"
@@ -145,6 +143,7 @@ export function BottomBar({
                 backgroundColor: colors.accentSoft,
                 borderColor: highContrast ? colors.focus : colors.accentSoftBorder,
                 borderWidth: highContrast ? 1.5 : 1,
+                borderRadius: radii.md,
               },
               indicatorAnimatedStyle,
             ]}
@@ -175,6 +174,10 @@ export function BottomBar({
                 return [
                   styles.tabButton,
                   {
+                    borderRadius: radii.md,
+                    paddingTop: spacing.xs,
+                    paddingBottom: spacing.xxs,
+                    gap: spacing.xxs,
                     backgroundColor:
                       hovered && !selected ? colors.surfaceHover : 'transparent',
                     opacity: state.pressed ? 0.82 : 1,
@@ -188,6 +191,7 @@ export function BottomBar({
               <View
                 style={[
                   styles.iconContainer,
+                  { borderRadius: radii.sm },
                   selected && !isMeasured
                     ? {
                         backgroundColor: colors.accentSoft,
@@ -217,14 +221,13 @@ export function BottomBar({
               <Text
                 style={{
                   color: contentColor,
-                  fontSize: labelFontSize,
-                  lineHeight: Math.round(labelFontSize * 1.3),
+                  fontSize: typography.label.fontSize,
+                  lineHeight: typography.label.lineHeight,
                   fontWeight: selected ? '700' : '500',
                   textAlign: 'center',
+                  maxWidth: '100%',
                   letterSpacing: selected ? -0.1 : 0,
                 }}
-                numberOfLines={1}
-                ellipsizeMode="tail"
               >
                 {label}
               </Text>
@@ -251,7 +254,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'stretch',
     position: 'relative',
-    gap: 2,
     maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
@@ -260,24 +262,19 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 2,
     bottom: 2,
-    borderRadius: 14,
     left: 0,
   },
   tabButton: {
     flex: 1,
-    minHeight: 55,
-    paddingTop: 6,
-    paddingBottom: 4,
-    borderRadius: 14,
+    minWidth: 0,
+    minHeight: TAB_BAR_MIN_HEIGHT,
     alignItems: 'center',
     justifyContent: 'flex-start',
-    gap: 3,
   },
   iconContainer: {
     position: 'relative',
     width: 36,
     height: 30,
-    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

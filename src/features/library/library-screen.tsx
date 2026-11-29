@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,7 @@ import {
   Skeleton,
   TextInput,
   Toast,
+  useResponsiveLayout,
   type BadgeTone,
   type SelectOption,
   type TabOption,
@@ -156,7 +157,11 @@ export function LibraryScreen({
     'errors',
     'tierLists',
   ]);
-  const { colors, spacing, typography, highContrast } = useTheme();
+  const { colors, spacing, typography, highContrast, textScaleMultiplier } = useTheme();
+  const layout = useResponsiveLayout();
+  const { windowWidth } = layout;
+  const effectiveTextScale = typeof textScaleMultiplier === 'number' ? textScaleMultiplier : 1;
+  const stackHeaderActions = windowWidth < 430 || effectiveTextScale > 1.1;
   const repository = useLibraryRepository();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('all');
@@ -847,69 +852,92 @@ export function LibraryScreen({
 
   const showListControls = totalCount > 0 || entries.length > 0 || hasActiveFilter;
 
+  const headerTitleBlock = (
+    <View style={stackHeaderActions ? styles.leadTitleFull : styles.leadTitleInline}>
+      <Text
+        accessibilityRole="header"
+        style={{
+          color: colors.text,
+          fontSize: typography.headline.fontSize,
+          lineHeight: typography.headline.lineHeight,
+          fontWeight: typography.headline.fontWeight,
+          letterSpacing: -1.4,
+        }}
+        numberOfLines={1}
+      >
+        {t('library:title')}
+      </Text>
+      {totalCount > 0 ? (
+        <Text
+          style={{
+            color: colors.muted,
+            fontSize: typography.micro.fontSize,
+            lineHeight: typography.micro.lineHeight,
+          }}
+        >
+          {t('library:summaryLine', {
+            total: totalCount,
+            inProgress: inProgressCount,
+          })}
+        </Text>
+      ) : null}
+    </View>
+  );
+
+  const headerActionButtons = (
+    <View style={stackHeaderActions ? styles.leadActionsWrapped : styles.leadActionsRow}>
+      <IconButton
+        iconName="sparkles-outline"
+        variant="tinted"
+        onPress={() => setWhatNextVisible(true)}
+        accessibilityLabel={t('library:whatNext.openA11y')}
+        testID="library-what-next-button"
+      />
+      <IconButton
+        iconName={batchMode ? 'close' : 'checkbox-outline'}
+        variant={batchMode ? 'default' : 'tinted'}
+        onPress={() => {
+          setBatchMode((prev) => !prev);
+          setSelectedMediaIds([]);
+        }}
+        accessibilityLabel={
+          batchMode ? t('library:batch.exitA11y') : t('library:batch.enterA11y')
+        }
+        testID="library-batch-toggle"
+      />
+      <IconButton
+        iconName="add"
+        variant="tinted"
+        onPress={() => setManualModalVisible(true)}
+        accessibilityLabel={t('library:actions.addManual')}
+        testID="library-manual-add-button"
+      />
+      {onOpenTierLists !== undefined ? (
+        <IconButton
+          iconName="bar-chart-outline"
+          variant="tinted"
+          onPress={onOpenTierLists}
+          accessibilityLabel={t('library:tierListsCardTitle')}
+          testID="library-tier-lists-button"
+        />
+      ) : null}
+    </View>
+  );
+
   const listHeader = (
     <View style={styles.headerContainer}>
       <View style={styles.leadBlock}>
-        <View style={styles.leadRow}>
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: typography.headline.fontSize,
-              lineHeight: typography.headline.lineHeight,
-              fontWeight: typography.headline.fontWeight,
-              letterSpacing: -1.4,
-              flex: 1,
-            }}
-            numberOfLines={1}
-          >
-            {t('library:title')}
-          </Text>
-          <IconButton
-            iconName="sparkles-outline"
-            variant="tinted"
-            onPress={() => setWhatNextVisible(true)}
-            accessibilityLabel={t('library:whatNext.openA11y')}
-            testID="library-what-next-button"
-          />
-          <IconButton
-            iconName={batchMode ? 'close' : 'checkbox-outline'}
-            variant={batchMode ? 'default' : 'tinted'}
-            onPress={() => {
-              setBatchMode((prev) => !prev);
-              setSelectedMediaIds([]);
-            }}
-            accessibilityLabel={
-              batchMode ? t('library:batch.exitA11y') : t('library:batch.enterA11y')
-            }
-            testID="library-batch-toggle"
-          />
-          <IconButton
-            iconName="add"
-            variant="tinted"
-            onPress={() => setManualModalVisible(true)}
-            accessibilityLabel={t('library:actions.addManual')}
-            testID="library-manual-add-button"
-          />
-          {onOpenTierLists !== undefined ? (
-            <IconButton iconName="bar-chart-outline" variant="tinted" onPress={onOpenTierLists}
-              accessibilityLabel={t('library:tierListsCardTitle')} testID="library-tier-lists-button" />
-          ) : null}
-        </View>
-        {totalCount > 0 ? (
-          <Text
-            style={{
-              color: colors.muted,
-              fontSize: typography.micro.fontSize,
-              lineHeight: typography.micro.lineHeight,
-            }}
-          >
-            {t('library:summaryLine', {
-              total: totalCount,
-              inProgress: inProgressCount,
-            })}
-          </Text>
-        ) : null}
+        {stackHeaderActions ? (
+          <>
+            {headerTitleBlock}
+            {headerActionButtons}
+          </>
+        ) : (
+          <View style={styles.leadRow}>
+            {headerTitleBlock}
+            {headerActionButtons}
+          </View>
+        )}
       </View>
 
       {isReauthRequired ? (
@@ -1266,7 +1294,10 @@ export function LibraryScreen({
         }}
         onEndReachedThreshold={0.4}
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          width: '100%',
+          maxWidth: layout.maxContentWidth,
+          alignSelf: 'center',
+          paddingHorizontal: layout.horizontalInset,
           paddingTop: 8,
           paddingBottom: spacing.xxl * 2,
         }}
@@ -1590,13 +1621,35 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   leadBlock: {
-    gap: 6,
+    gap: 8,
     marginBottom: 4,
   },
   leadRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  leadTitleFull: {
+    width: '100%',
+    minWidth: 0,
+    gap: 6,
+  },
+  leadTitleInline: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  leadActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexShrink: 0,
+  },
+  leadActionsWrapped: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 10,
   },
   compactCard: {

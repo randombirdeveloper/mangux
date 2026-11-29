@@ -1,0 +1,71 @@
+appId: ${APP_ID}
+name: Large Text Forms, Keyboard Access, Undo, and Nested Confirmation
+tags:
+  - guest
+  - accessibility
+  - design
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: bottom-tab-profile
+- tapOn:
+    id: profile-open-settings
+- tapOn:
+    id: settings-text-scale
+- tapOn: Extra large
+- tapOn:
+    id: settings-high-contrast
+- tapOn:
+    id: settings-theme-mode
+- tapOn: Light
+- tapOn: Go back
+- tapOn:
+    id: bottom-tab-library
+- tapOn:
+    id: library-manual-add-button
+- assertVisible:
+    id: manual-media-save-button
+- tapOn:
+    id: manual-media-save-button
+- assertVisible:
+    id: manual-media-modal
+- scrollUntilVisible:
+    element:
+      id: manual-media-title-input
+    direction: DOWN
+- tapOn:
+    id: manual-media-title-input
+- inputText: Design accessibility regression with a deliberately long movie title
+- assertVisible:
+    id: manual-media-save-button
+- tapOn:
+    id: manual-media-save-button
+- assertNotVisible:
+    id: manual-media-modal
+- scrollUntilVisible:
+    element:
+      id: library-card-.*-quick-action
+    direction: DOWN
+- tapOn:
+    id: library-card-.*-quick-action
+- assertVisible:
+    id: library-progress-toast-action
+- tapOn:
+    id: library-progress-toast-action
+- tapOn:
+    id: library-edit-.*
+- scrollUntilVisible:
+    element:
+      id: tracking-editor-delete-button
+    direction: DOWN
+- tapOn:
+    id: tracking-editor-delete-button
+- assertVisible:
+    id: tracking-editor-delete-dialog
+- tapOn: Cancel
+- assertNotVisible:
+    id: tracking-editor-delete-dialog
+- tapOn: Close sheet
+- assertNotVisible:
+    id: tracking-editor-sheet

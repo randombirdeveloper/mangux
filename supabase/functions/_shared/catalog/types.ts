@@ -307,6 +307,11 @@ export type CatalogError =
       readonly retryable: false;
     }
   | {
+      readonly kind: 'ageRestricted';
+      readonly resource: string;
+      readonly retryable: false;
+    }
+  | {
       readonly kind: 'circuitOpen';
       readonly provider: CatalogProviderId;
       readonly retryable: true;

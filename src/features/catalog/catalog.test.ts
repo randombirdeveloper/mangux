@@ -15,6 +15,7 @@ import {
   resolveAppErrorTranslation,
   resolveCatalogRepositoryForConfig,
 } from './catalog-context';
+import { isLatinScriptTitle } from './normalizer';
 import { RemoteCatalogRepository } from './remote-catalog-repository';
 import {
   PROTOTYPE_CATALOG_DETAILS,
@@ -135,6 +136,80 @@ describe('catalog prototype dataset and normalizer', () => {
     expect(resolveMediaTitle({ original: '紅の時計塔' }, 'tr')).toBe('紅の時計塔');
     expect(resolveMediaOverview({ en: 'English only' }, 'tr')).toBe('English only');
     expect(resolveMediaOverview({}, 'en')).toBeNull();
+  });
+
+  test('detects Latin script titles and avoids native CJK/Hangul for manga, manhwa, and manhua', () => {
+    expect(isLatinScriptTitle('Solo Leveling')).toBe(true);
+    expect(isLatinScriptTitle('Na Honjaman Lebel-eop')).toBe(true);
+    expect(isLatinScriptTitle('Yalnız Seviyeleme')).toBe(true);
+    expect(isLatinScriptTitle('나 혼자만 레벨업')).toBe(false);
+    expect(isLatinScriptTitle('鬼滅の刃')).toBe(false);
+    expect(isLatinScriptTitle('全职高手')).toBe(false);
+    expect(isLatinScriptTitle('1984')).toBe(false);
+    expect(isLatinScriptTitle('   ')).toBe(false);
+
+    const manhwaTitles = { en: 'Solo Leveling', original: '나 혼자만 레벨업' };
+    const manhwaAliases = ['나 혼자만 레벨업', 'Na Honjaman Lebel-eop', 'Solo Leveling'];
+    expect(
+      resolveMediaTitle(manhwaTitles, 'tr', { kind: 'manhwa', aliases: manhwaAliases }),
+    ).toBe('Solo Leveling');
+    expect(
+      resolveMediaTitle(manhwaTitles, 'en', { kind: 'manhwa', aliases: manhwaAliases }),
+    ).toBe('Solo Leveling');
+    expect(
+      resolveMediaTitle(manhwaTitles, 'original', { kind: 'manhwa', aliases: manhwaAliases }),
+    ).toBe('Na Honjaman Lebel-eop');
+
+    const mangaRomanizedOnly = { original: '鬼滅の刃' };
+    expect(
+      resolveMediaTitle(mangaRomanizedOnly, 'tr', {
+        kind: 'manga',
+        aliases: ['鬼滅の刃', 'Kimetsu no Yaiba'],
+      }),
+    ).toBe('Kimetsu no Yaiba');
+    expect(
+      resolveMediaTitle(mangaRomanizedOnly, 'original', {
+        kind: 'manga',
+        aliases: ['鬼滅の刃', 'Kimetsu no Yaiba'],
+      }),
+    ).toBe('Kimetsu no Yaiba');
+
+    const manhuaWithTurkish = {
+      tr: 'Kralın Avatarı',
+      en: "The King's Avatar",
+      original: '全职高手',
+    };
+    expect(
+      resolveMediaTitle(manhuaWithTurkish, 'tr', {
+        kind: 'manhua',
+        aliases: ['全职高手', 'Quan Zhi Gao Shou'],
+      }),
+    ).toBe('Kralın Avatarı');
+    expect(
+      resolveMediaTitle(manhuaWithTurkish, 'en', {
+        kind: 'manhua',
+        aliases: ['全职高手', 'Quan Zhi Gao Shou'],
+      }),
+    ).toBe("The King's Avatar");
+    expect(
+      resolveMediaTitle(manhuaWithTurkish, 'original', {
+        kind: 'manhua',
+        aliases: ['全职高手', 'Quan Zhi Gao Shou'],
+      }),
+    ).toBe('Quan Zhi Gao Shou');
+
+    expect(
+      resolveMediaTitle({ en: 'Solo Leveling', original: '나 혼자만 레벨업' }, 'original', {
+        kind: 'manhwa',
+        aliases: ['나 혼자만 레벨업'],
+      }),
+    ).toBe('Solo Leveling');
+    expect(
+      resolveMediaTitle({ original: '나 혼자만 레벨업' }, 'tr', {
+        kind: 'manhwa',
+        aliases: [],
+      }),
+    ).toBe('나 혼자만 레벨업');
   });
 
   test('deduplicates catalog items preserving first occurrence', () => {

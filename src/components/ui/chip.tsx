@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ReactElement, ReactNode } from 'react';
 import {
   Pressable,
@@ -72,7 +72,6 @@ export function Chip({
     <Pressable
       onPress={onPress}
       disabled={disabled || onPress === undefined}
-      hitSlop={{ top: 4, bottom: 4 }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? textLabel}
       accessibilityState={{ selected, disabled: disabled || onPress === undefined }}
@@ -208,7 +207,6 @@ export function SegmentedControl<T extends string>({
                 fontWeight: selected ? '700' : '600',
                 textAlign: 'center',
               }}
-              numberOfLines={1}
             >
               {displayLabel}
             </Text>
@@ -221,7 +219,9 @@ export function SegmentedControl<T extends string>({
 
 const styles = StyleSheet.create({
   chip: {
-    minHeight: 36,
+    minHeight: 44,
+    minWidth: 44,
+    paddingVertical: 8,
     paddingHorizontal: 11,
     borderRadius: 9,
     flexDirection: 'row',
@@ -238,13 +238,16 @@ const styles = StyleSheet.create({
   },
   segmentedOuter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     padding: 4,
     borderRadius: 13,
     gap: 4,
   },
   segmentedItem: {
     flex: 1,
-    minHeight: 34,
+    minHeight: 44,
+    minWidth: 88,
+    paddingVertical: 8,
     paddingHorizontal: 8,
     borderRadius: 9,
     alignItems: 'center',

@@ -142,6 +142,25 @@ function findMatchingRemoteShelfIndex(
   );
 }
 
+function isFailedSupplementalSlot(
+  slot: SupplementalHomeSlot,
+  failedShelfIds: readonly string[],
+): boolean {
+  if (failedShelfIds.includes(slot.shelfId)) {
+    return true;
+  }
+  if (slot.category === null) {
+    return false;
+  }
+  const categoryToken = `:${slot.category}:`;
+  return failedShelfIds.some(
+    (id) =>
+      id === slot.category ||
+      id === `category-${slot.category}` ||
+      id.includes(categoryToken),
+  );
+}
+
 function getRemoteHomeShelfOrder(shelf: HomeShelf): number {
   if (shelf.id === 'trending' || (shelf.category === null && shelf.sort === 'trending')) {
     return 0;
@@ -569,7 +588,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
       );
     }
 
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       throw new CatalogRepositoryError(
         createAppError({
           kind: 'unauthorized',
@@ -596,6 +615,28 @@ export class RemoteCatalogRepository implements CatalogRepository {
       rawErrorBody = null;
     }
     const errorInfo = extractRemoteErrorInfo(rawErrorBody);
+
+    if (response.status === 403) {
+      if (
+        errorInfo !== null &&
+        (errorInfo.code === 'age_restricted' || errorInfo.kind === 'ageRestricted')
+      ) {
+        throw new CatalogRepositoryError(
+          createAppError({
+            kind: 'unauthorized',
+            messageKey: 'errors:ageRestricted',
+            retryable: false,
+          }),
+        );
+      }
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors.unauthorized',
+          retryable: false,
+        }),
+      );
+    }
 
     if (response.status === 409) {
       const conflictError = createAppError({
@@ -682,9 +723,11 @@ export class RemoteCatalogRepository implements CatalogRepository {
   }
 
   async getHomeShelves(request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
+    const safeMode = request.safeMode ?? true;
     const query = new URLSearchParams();
     appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
+    query.set('safeMode', String(safeMode));
 
     const { data, noStore } = await this.requestJson('/v1/home', query, request.signal);
     const envelope = rawHomeEnvelopeSchema.safeParse(data);
@@ -735,10 +778,17 @@ export class RemoteCatalogRepository implements CatalogRepository {
     const enabledCategories = getEnabledDiscoveryCategories(this.capabilities);
     if (enabledCategories.length > 0) {
       const candidateSlots = buildSupplementalHomeSlots(enabledCategories);
+      const allowSparseBackfill = shelves.length === 0 || freshness.source === 'index';
       const missingOrSparseSlots = candidateSlots.filter((slot) => {
+        if (isFailedSupplementalSlot(slot, failedShelfIds)) {
+          return false;
+        }
         const existingIndex = findMatchingRemoteShelfIndex(shelves, slot);
         if (existingIndex === -1) {
           return true;
+        }
+        if (!allowSparseBackfill) {
+          return false;
         }
         const existingShelf = shelves[existingIndex];
         return existingShelf === undefined || existingShelf.items.length < HOME_MIN_SHELF_ITEMS;
@@ -760,6 +810,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
               pageSize: HOME_MAX_SHELF_ITEMS,
               contentLanguage: request.contentLanguage,
               region: request.region,
+              safeMode,
               signal: request.signal,
             }),
           ),
@@ -858,6 +909,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
     query.set('sort', request.sort);
     appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
+    query.set('safeMode', String(request.safeMode ?? true));
     if (request.genre !== null && request.genre.trim().length > 0) {
       query.set('genre', request.genre);
     }
@@ -918,6 +970,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
     }
     appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
+    query.set('safeMode', String(request.safeMode ?? true));
     if (request.cursor !== null) {
       query.set('cursor', request.cursor);
     }
@@ -965,7 +1018,11 @@ export class RemoteCatalogRepository implements CatalogRepository {
   }
 
   async getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse> {
-    const query = new URLSearchParams({ region: request.region, page: String(request.page ?? 1) });
+    const query = new URLSearchParams({
+      region: request.region,
+      page: String(request.page ?? 1),
+      safeMode: String(request.safeMode ?? true),
+    });
     appendLocaleQueryParams(query, request.contentLanguage);
     const { data } = await this.requestJson(
       `/v1/people/${encodeURIComponent(request.provider)}/${encodeURIComponent(request.personId)}`,
@@ -992,6 +1049,7 @@ export class RemoteCatalogRepository implements CatalogRepository {
     const query = new URLSearchParams();
     appendLocaleQueryParams(query, request.contentLanguage);
     query.set('region', request.region);
+    query.set('safeMode', String(request.safeMode ?? true));
     if (request.episodeRatings === 'imdb') {
       query.set('episodeRatings', 'imdb');
     }

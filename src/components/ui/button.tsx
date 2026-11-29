@@ -51,7 +51,7 @@ export function Button({
   testID,
   style,
 }: ButtonProps): ReactElement {
-  const { colors, spacing, typography, highContrast, reduceMotion } = useTheme();
+  const { colors, radii, spacing, typography, highContrast, reduceMotion } = useTheme();
   const isDisabled = disabled || loading;
 
   const backgroundColor =
@@ -69,9 +69,7 @@ export function Button({
     variant === 'primary'
       ? colors.onAccent
       : variant === 'danger'
-        ? highContrast
-          ? colors.danger
-          : colors.accentText
+        ? colors.danger
         : variant === 'hero'
           ? colors.heroActionText
           : variant === 'ghost'
@@ -88,7 +86,9 @@ export function Button({
           ? colors.danger
           : colors.dangerSoftBorder
         : variant === 'hero'
-          ? colors.heroActionBg
+          ? highContrast
+            ? colors.focus
+            : colors.borderSubtle
           : variant === 'primary' && highContrast
             ? colors.focus
             : 'transparent';
@@ -105,27 +105,19 @@ export function Button({
       : 0;
 
   const paddingHorizontal =
-    size === 'sm' ? 11 : size === 'lg' ? spacing.xl : 15;
+    size === 'sm' ? spacing.sm : size === 'lg' ? spacing.xl : spacing.md;
   const paddingVertical =
     size === 'sm' ? spacing.xs : size === 'lg' ? spacing.md : spacing.xs;
-  const minHeight =
-    variant === 'hero'
-      ? 42
-      : size === 'sm'
-        ? 36
-        : size === 'lg'
-          ? 50
-          : 46;
-  const borderRadius = size === 'sm' ? 10 : 13;
+  const minHeight = size === 'sm' ? 44 : size === 'lg' ? 50 : 46;
+  const borderRadius = size === 'sm' ? radii.sm : radii.md;
 
-  const fontSpec = size === 'sm' ? typography.micro : typography.caption;
+  const fontSpec = size === 'sm' ? typography.label : typography.bodyStrong;
   const fontWeight = size === 'sm' ? '600' : '700';
 
   return (
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
-      hitSlop={size === 'sm' ? { top: 4, bottom: 4 } : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
@@ -140,7 +132,7 @@ export function Button({
               : colors.surfaceHover
             : backgroundColor;
         const resolvedBorderColor =
-          hovered && (variant === 'outline' || variant === 'secondary')
+          hovered && (variant === 'outline' || variant === 'secondary' || variant === 'hero')
             ? colors.borderHover
             : borderColor;
 
@@ -154,6 +146,7 @@ export function Button({
             paddingHorizontal,
             paddingVertical,
             minHeight,
+            minWidth: 44,
             opacity: isDisabled ? 0.5 : state.pressed ? 0.84 : hovered ? 0.94 : 1,
             transform: reduceMotion
               ? undefined
@@ -176,8 +169,8 @@ export function Button({
               lineHeight: fontSpec.lineHeight,
               fontWeight,
               textAlign: 'center',
+              flexShrink: 1,
             }}
-            numberOfLines={2}
           >
             {label}
           </Text>
@@ -194,6 +187,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   content: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

@@ -25,6 +25,7 @@ import {
   type ProviderPolicy,
 } from '../functions/_shared/catalog/index';
 import { SupabaseRestClient } from '../functions/_shared/supabase-admin';
+import { PostgresCatalogCache } from '../functions/_shared/catalog/persistent-cache';
 import {
   handleCatalogRequest,
   type CatalogIndexRepository,
@@ -2487,7 +2488,7 @@ describe('Upgraded MangaUpdatesProvider and multi-provider catalog-api orchestra
     expect(discoverRes.ok).toBe(true);
     if (discoverRes.ok) {
       expect(discoverRes.data.items).toHaveLength(1);
-      expect(discoverRes.data.items[0]?.posterUrl).toBe('https://cdn.mangaupdates.com/image/orig.jpg');
+      expect(discoverRes.data.items[0]?.posterUrl).toBe('https://cdn.mangaupdates.com/image/thumb.jpg');
       expect(discoverRes.data.items[0]?.sourceRating?.score).toBe(8.76);
     }
     const discoverBody = z
@@ -3728,6 +3729,702 @@ describe('Trailers, cast, episode ratings, and policy filtering (Wave 2)', () =>
       expect(muDetail.data.trailers).toEqual([]);
       expect(muDetail.data.cast).toEqual([]);
     }
+  });
+
+  it('normalizes Kitsu and MangaUpdates English/Latin display titles, multi-script aliases, and shelf vs detail posters', async () => {
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'live',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async (url) => {
+        if (url.includes('/manga/901')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                id: '901',
+                type: 'manga',
+                attributes: {
+                  canonicalTitle: '나 혼자만 레벨업',
+                  titles: {
+                    en: 'Solo Leveling',
+                    en_kr: 'Na Honjaman Lebel-eop',
+                    ko_kr: '나 혼자만 레벨업',
+                    ja_jp: '俺だけレベルアップな件',
+                  },
+                  abbreviatedTitles: ['SL'],
+                  subtype: 'manhwa',
+                  status: 'finished',
+                  nsfw: false,
+                  posterImage: {
+                    small: 'https://media.kitsu.app/manga/901/small.jpg',
+                    medium: 'https://media.kitsu.app/manga/901/medium.jpg',
+                    large: 'https://media.kitsu.app/manga/901/large.jpg',
+                    original: 'https://media.kitsu.app/manga/901/original.jpg',
+                  },
+                },
+              },
+            }),
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '901',
+                type: 'manga',
+                attributes: {
+                  canonicalTitle: '나 혼자만 레벨업',
+                  titles: {
+                    en: 'Solo Leveling',
+                    en_kr: 'Na Honjaman Lebel-eop',
+                    ko_kr: '나 혼자만 레벨업',
+                    ja_jp: '俺だけレベルアップな件',
+                  },
+                  abbreviatedTitles: ['SL'],
+                  subtype: 'manhwa',
+                  status: 'finished',
+                  nsfw: false,
+                  posterImage: {
+                    small: 'https://media.kitsu.app/manga/901/small.jpg',
+                    medium: 'https://media.kitsu.app/manga/901/medium.jpg',
+                    large: 'https://media.kitsu.app/manga/901/large.jpg',
+                    original: 'https://media.kitsu.app/manga/901/original.jpg',
+                  },
+                },
+              },
+              {
+                id: '902',
+                type: 'manga',
+                attributes: {
+                  canonicalTitle: '全职高手',
+                  titles: {
+                    en_cn: 'Quan Zhi Gao Shou',
+                    zh_cn: '全职高手',
+                  },
+                  subtype: 'manhua',
+                  status: 'finished',
+                  nsfw: false,
+                },
+              },
+            ],
+            meta: { count: 2 },
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      },
+    });
+
+    const shelfRes = await kitsu.search({
+      query: 'Solo Leveling',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(shelfRes.ok).toBe(true);
+    if (shelfRes.ok) {
+      const solo = shelfRes.data.items[0];
+      expect(solo?.titles).toEqual({ en: 'Solo Leveling', original: 'Na Honjaman Lebel-eop' });
+      expect(solo?.aliases).toEqual(
+        expect.arrayContaining([
+          '나 혼자만 레벨업',
+          'Solo Leveling',
+          'Na Honjaman Lebel-eop',
+          '俺だけレベルアップな件',
+          'SL',
+        ]),
+      );
+      expect(solo?.posterUrl).toBe('https://media.kitsu.app/manga/901/medium.jpg');
+    }
+
+    const manhuaRes = await kitsu.search({
+      query: 'Quan Zhi Gao Shou',
+      kind: 'manhua',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(manhuaRes.ok).toBe(true);
+    if (manhuaRes.ok) {
+      const manhua = manhuaRes.data.items[0];
+      expect(manhua?.titles).toEqual({ en: 'Quan Zhi Gao Shou', original: 'Quan Zhi Gao Shou' });
+      expect(manhua?.aliases).toEqual(expect.arrayContaining(['全职高手', 'Quan Zhi Gao Shou']));
+    }
+
+    const detailRes = await kitsu.getDetails({
+      externalId: '901',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(detailRes.ok).toBe(true);
+    if (detailRes.ok) {
+      expect(detailRes.data.posterUrl).toBe('https://media.kitsu.app/manga/901/large.jpg');
+    }
+
+    const muPolicy: ProviderPolicy = {
+      ...makeEnabledMangaUpdatesPolicy(),
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'disabled',
+        external_ids: 'live',
+      },
+    };
+    const muRecord = {
+      series_id: 551234,
+      title: '나 혼자만 레벨업',
+      type: 'Manhwa',
+      associated: [
+        { title: 'Na Honjaman Lebel-eop' },
+        { title: 'Solo Leveling' },
+        { title: '俺だけレベルアップな件' },
+      ],
+      image: {
+        url: {
+          original: 'https://cdn.mangaupdates.com/image/solo-orig.jpg',
+          thumb: 'https://cdn.mangaupdates.com/image/solo-thumb.jpg',
+        },
+      },
+      genres: [{ genre: 'Action' }],
+    };
+    const mu = new MangaUpdatesProvider({
+      policy: muPolicy,
+      fetchFn: async (input) =>
+        new Response(
+          JSON.stringify(
+            input.endsWith('/series/search')
+              ? { total_hits: 1, page: 1, per_page: 20, results: [{ record: muRecord, hit_title: 'Solo Leveling' }] }
+              : muRecord,
+          ),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+
+    const muSearch = await mu.search({
+      query: '나 혼자만 레벨업',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+      page: 1,
+      safeMode: true,
+    });
+    expect(muSearch.ok).toBe(true);
+    if (muSearch.ok) {
+      expect(muSearch.data.items[0]?.titles).toEqual({
+        en: 'Na Honjaman Lebel-eop',
+        original: '나 혼자만 레벨업',
+      });
+      expect(muSearch.data.items[0]?.aliases).toEqual([
+        'Solo Leveling',
+        'Na Honjaman Lebel-eop',
+        '俺だけレベルアップな件',
+      ]);
+      expect(muSearch.data.items[0]?.posterUrl).toBe(
+        'https://cdn.mangaupdates.com/image/solo-thumb.jpg',
+      );
+    }
+
+    const muDetailRes = await mu.getDetails({
+      externalId: '551234',
+      kind: 'manhwa',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(muDetailRes.ok).toBe(true);
+    if (muDetailRes.ok) {
+      expect(muDetailRes.data.posterUrl).toBe('https://cdn.mangaupdates.com/image/solo-orig.jpg');
+    }
+  });
+});
+
+describe('Wave 2 Task 5: safeMode detail enforcement and /v1/home startup optimization', () => {
+  it('blocks adult TMDB movie/series, R18/nsfw Kitsu, and adult-genre MangaUpdates details when safeMode is enabled and allows them when safeMode=false', async () => {
+    const tmdb = new TmdbProvider({
+      bearerToken: 'token',
+      policy: makeEnabledTmdbPolicy(),
+      fetchFn: async (input) => {
+        if (input.includes('/movie/901')) {
+          return new Response(
+            JSON.stringify({ id: 901, title: 'Adult Movie', adult: true, runtime: 95 }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({ id: 902, name: 'Adult Series', adult: true, number_of_episodes: 10 }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const tmdbMovieBlocked = await tmdb.getDetails({
+      externalId: '901',
+      kind: 'movie',
+      locale: 'en',
+      region: 'US',
+      safeMode: true,
+    });
+    expect(tmdbMovieBlocked).toEqual({
+      ok: false,
+      error: { kind: 'ageRestricted', resource: 'tmdb-media', retryable: false },
+    });
+
+    const tmdbSeriesBlocked = await tmdb.getDetails({
+      externalId: '902',
+      kind: 'series',
+      locale: 'en',
+      region: 'US',
+    });
+    expect(tmdbSeriesBlocked).toEqual({
+      ok: false,
+      error: { kind: 'ageRestricted', resource: 'tmdb-media', retryable: false },
+    });
+
+    const tmdbAllowed = await tmdb.getDetails({
+      externalId: '901',
+      kind: 'movie',
+      locale: 'en',
+      region: 'US',
+      safeMode: false,
+    });
+    expect(tmdbAllowed.ok).toBe(true);
+
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'disabled',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async (input) => {
+        if (input.includes('/anime/401')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                id: '401',
+                type: 'anime',
+                attributes: { canonicalTitle: 'R18 Anime', ageRating: 'R18', nsfw: false },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: '402',
+              type: 'manga',
+              attributes: { canonicalTitle: 'NSFW Manga', subtype: 'manga', ageRating: 'PG', nsfw: true },
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    expect(
+      await kitsu.getDetails({
+        externalId: '401',
+        kind: 'anime',
+        locale: 'en',
+        region: 'US',
+        safeMode: true,
+      }),
+    ).toEqual({
+      ok: false,
+      error: { kind: 'ageRestricted', resource: 'kitsu-media', retryable: false },
+    });
+    expect(
+      await kitsu.getDetails({
+        externalId: '402',
+        kind: 'manga',
+        locale: 'en',
+        region: 'US',
+        safeMode: true,
+      }),
+    ).toEqual({
+      ok: false,
+      error: { kind: 'ageRestricted', resource: 'kitsu-media', retryable: false },
+    });
+    expect(
+      (
+        await kitsu.getDetails({
+          externalId: '401',
+          kind: 'anime',
+          locale: 'en',
+          region: 'US',
+          safeMode: false,
+        })
+      ).ok,
+    ).toBe(true);
+
+    const mu = new MangaUpdatesProvider({
+      policy: makeEnabledMangaUpdatesPolicy(),
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            series_id: 77777,
+            title: 'Adult Manhwa',
+            type: 'Manhwa',
+            genres: [{ genre: 'Romance' }, { genre: 'Smut' }],
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+
+    expect(
+      await mu.getDetails({
+        externalId: '77777',
+        kind: 'manhwa',
+        locale: 'en',
+        region: 'US',
+        safeMode: true,
+      }),
+    ).toEqual({
+      ok: false,
+      error: { kind: 'ageRestricted', resource: 'mangaupdates-series', retryable: false },
+    });
+    expect(
+      (
+        await mu.getDetails({
+          externalId: '77777',
+          kind: 'manhwa',
+          locale: 'en',
+          region: 'US',
+          safeMode: false,
+        })
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('returns 403 age_restricted on /v1/media/{id} when safeMode=true for both live and indexed adult media, and allows when safeMode=false', async () => {
+    const tmdbPolicy = makeEnabledTmdbPolicy();
+    const kitsuPolicy: ProviderPolicy = {
+      ...DEFAULT_PROVIDER_POLICIES.kitsu,
+      policyVersion: 2,
+      killSwitch: false,
+      defaultMode: 'live',
+      fieldCapabilities: {
+        core: 'live',
+        titles: 'live',
+        overview: 'live',
+        artwork: 'live',
+        ratings: 'live',
+        units: 'disabled',
+        external_ids: 'live',
+      },
+      allowedKinds: ['anime', 'manga', 'manhwa', 'manhua'],
+      noStore: true,
+    };
+    const muPolicy = makeEnabledMangaUpdatesPolicy();
+
+    const tmdb = new TmdbProvider({
+      bearerToken: 'token',
+      policy: tmdbPolicy,
+      fetchFn: async () =>
+        new Response(JSON.stringify({ id: 901, title: 'Adult Movie', adult: true, runtime: 95 }), {
+          status: 200,
+        }),
+    });
+    const kitsu = new KitsuProvider({
+      policy: kitsuPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              id: '401',
+              type: 'anime',
+              attributes: { canonicalTitle: 'R18 Anime', ageRating: 'R18', nsfw: true },
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+    const mu = new MangaUpdatesProvider({
+      policy: muPolicy,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            series_id: 77777,
+            title: 'Adult Manhwa',
+            type: 'Manhwa',
+            genres: [{ genre: 'Hentai' }],
+          }),
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        ),
+    });
+
+    const indexedAdult: CanonicalMediaDetail = {
+      ...makeSampleMediaItem('idx-adult-1', {
+        genres: ['Drama', 'Erotica'],
+      }),
+      seasons: [],
+      units: [],
+    };
+
+    const indexRepository: CatalogIndexRepository = {
+      async getHomeShelves() {
+        return { featured: [], shelves: [], snapshotVersion: 'v1', partial: false };
+      },
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async getMediaById({ id }) {
+        return id === 'idx-adult-1' ? indexedAdult : null;
+      },
+    };
+
+    const deps = {
+      indexRepository,
+      liveProviders: [tmdb, kitsu, mu],
+      policies: { tmdb: tmdbPolicy, kitsu: kitsuPolicy, mangaupdates: muPolicy },
+    };
+
+    for (const mediaId of ['tmdb:movie:901', 'kitsu:anime:401', 'mangaupdates:manhwa:77777', 'idx-adult-1']) {
+      const blockedRes = await handleCatalogRequest(
+        new Request(`https://catalog.invalid/v1/media/${mediaId}?locale=en&region=US&safeMode=true`),
+        deps,
+      );
+      expect(blockedRes.status).toBe(403);
+      expect(blockedRes.headers.get('Cache-Control')).toBe('no-store');
+      expect(await blockedRes.json()).toEqual({
+        code: 'age_restricted',
+        error: { kind: 'ageRestricted', message: 'AGE_RESTRICTED' },
+      });
+
+      const allowedRes = await handleCatalogRequest(
+        new Request(`https://catalog.invalid/v1/media/${mediaId}?locale=en&region=US&safeMode=false`),
+        deps,
+      );
+      expect(allowedRes.status).toBe(200);
+    }
+  });
+
+  it('caps /v1/home live supplement timeout at 2000ms when indexed shelves exist and uses persistentCache', async () => {
+    jest.useFakeTimers();
+    try {
+      const tmdbPolicy = makeEnabledTmdbPolicy();
+      const kitsuPolicy: ProviderPolicy = {
+        ...DEFAULT_PROVIDER_POLICIES.kitsu,
+        policyVersion: 2,
+        killSwitch: false,
+        defaultMode: 'live',
+        fieldCapabilities: {
+          core: 'live',
+          titles: 'live',
+          overview: 'live',
+          artwork: 'live',
+          ratings: 'live',
+          units: 'disabled',
+          external_ids: 'live',
+        },
+        allowedKinds: ['anime'],
+        noStore: true,
+      };
+      const slowKitsu = new KitsuProvider({
+        policy: kitsuPolicy,
+        fetchFn: (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('Aborted'));
+            });
+          }),
+      });
+
+      const homeItems = Array.from({ length: 6 }, (_, index) =>
+        makeSampleMediaItem(`movie-${index}`, { kind: 'movie', provider: 'tmdb' }),
+      );
+      const indexRepository: CatalogIndexRepository = {
+        async getHomeShelves() {
+          return {
+            featured: homeItems.slice(0, 3),
+            shelves: [
+              {
+                id: 'trending',
+                titleKey: 'catalog.shelves.trending',
+                category: null,
+                sort: 'trending',
+                provider: 'tmdb',
+                timeWindow: 'week',
+                items: homeItems,
+                partial: false,
+              },
+            ],
+            snapshotVersion: 'v1',
+            partial: false,
+          };
+        },
+        async discover() {
+          return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+        },
+        async search() {
+          return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+        },
+        async getMediaById() {
+          return null;
+        },
+      };
+
+      let resolved = false;
+      const responsePromise = handleCatalogRequest(
+        new Request('https://catalog.invalid/v1/home?locale=en&region=US'),
+        {
+          indexRepository,
+          liveProviders: [slowKitsu],
+          policies: { tmdb: tmdbPolicy, kitsu: kitsuPolicy },
+          liveFallbackTimeoutMs: 4500,
+        },
+      ).then((res) => {
+        resolved = true;
+        return res;
+      });
+
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(resolved).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(resolved).toBe(true);
+
+      const response = await responsePromise;
+      expect(response.status).toBe(200);
+      const parsed = homeShelvesResponseSchema.parse(await response.json());
+      expect(parsed.shelves).toHaveLength(1);
+      expect(parsed.partial).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    const tmdbPolicy = makeEnabledTmdbPolicy();
+    const cacheRecords = new Map<string, Record<string, unknown>>();
+    const rpcFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const args: unknown = JSON.parse(String(init?.body));
+      if (typeof args !== 'object' || args === null || !('p_cache_key' in args)) {
+        throw new Error('Invalid RPC');
+      }
+      const key = String(args.p_cache_key);
+      if (url.endsWith('/read_catalog_response_cache')) {
+        return new Response(JSON.stringify(cacheRecords.get(key) ?? null));
+      }
+      if (
+        !('p_payload' in args) ||
+        !('p_provider' in args) ||
+        !('p_policy_version' in args) ||
+        !('p_fetched_at' in args) ||
+        !('p_expires_at' in args)
+      ) {
+        throw new Error('Invalid write');
+      }
+      cacheRecords.set(key, {
+        payload: args.p_payload,
+        provider: args.p_provider,
+        policy_version: args.p_policy_version,
+        fetched_at: args.p_fetched_at,
+        expires_at: args.p_expires_at,
+      });
+      return new Response('true');
+    });
+    const persistentCache = new PostgresCatalogCache(
+      new SupabaseRestClient({
+        supabaseUrl: 'https://db.invalid',
+        serviceRoleKey: 'private-service-key',
+        fetchFn: rpcFetch,
+      }),
+    );
+
+    const homeItems = Array.from({ length: 6 }, (_, index) =>
+      makeSampleMediaItem(`cached-movie-${index}`, { kind: 'movie', provider: 'tmdb' }),
+    );
+    const getHomeShelves = jest.fn(async () => ({
+      featured: homeItems.slice(0, 3),
+      shelves: [
+        {
+          id: 'trending',
+          titleKey: 'catalog.shelves.trending',
+          category: null,
+          sort: 'trending' as const,
+          provider: 'tmdb' as const,
+          timeWindow: 'week' as const,
+          items: homeItems,
+          partial: false,
+        },
+      ],
+      snapshotVersion: 'v1',
+      partial: false,
+    }));
+
+    const repo: CatalogIndexRepository = {
+      getHomeShelves,
+      async discover() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async search() {
+        return { items: [], totalCount: 0, snapshotVersion: 'v1' };
+      },
+      async getMediaById() {
+        return null;
+      },
+    };
+
+    const firstHomeRes = await handleCatalogRequest(
+      new Request('https://catalog.invalid/v1/home?locale=en&region=US'),
+      {
+        indexRepository: repo,
+        policies: { tmdb: tmdbPolicy },
+        persistentCache,
+      },
+    );
+    expect(firstHomeRes.status).toBe(200);
+    expect(getHomeShelves).toHaveBeenCalledTimes(1);
+    expect(cacheRecords.size).toBe(1);
+
+    const secondHomeRes = await handleCatalogRequest(
+      new Request('https://catalog.invalid/v1/home?locale=en&region=US'),
+      {
+        indexRepository: repo,
+        policies: { tmdb: tmdbPolicy },
+        persistentCache,
+      },
+    );
+    expect(secondHomeRes.status).toBe(200);
+    expect(getHomeShelves).toHaveBeenCalledTimes(1);
+    const secondHomeParsed = homeShelvesResponseSchema.parse(await secondHomeRes.json());
+    expect(secondHomeParsed.freshness.source).toBe('cache');
   });
 });
 

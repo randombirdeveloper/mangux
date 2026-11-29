@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState, type ReactElement } from 'react';
 import {
   KeyboardAvoidingView,
@@ -16,7 +16,13 @@ import { HeadBar } from '@/components/head-bar';
 import { BrandMark, Button, ErrorBanner, SymbolBlock, TextInput } from '@/components/ui';
 import { useTheme } from '@/theme';
 
-import { AuthBanner } from './sign-in-screen';
+import { formatBirthDateInput, validateBirthDateInput } from './birth-date-gate-modal';
+import type { OAuthProviderId } from './repository';
+import {
+  AuthBanner,
+  OAuthProviderSection,
+  getAuthErrorTranslationKey,
+} from './sign-in-screen';
 import { useAuth } from './use-auth';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -43,6 +49,7 @@ export function SignUpScreen({
   const {
     lastAuthError,
     signUp,
+    signInWithOAuth,
     resendVerification,
     continueAsGuest,
     consumePendingReturnRoute,
@@ -52,15 +59,20 @@ export function SignUpScreen({
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [birthDateInput, setBirthDateInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [birthDateError, setBirthDateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [activeOAuthProvider, setActiveOAuthProvider] = useState<OAuthProviderId | null>(null);
+  const [oauthCancelled, setOauthCancelled] = useState(false);
   const [resending, setResending] = useState(false);
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
 
   const handleSubmit = async (): Promise<void> => {
     clearAuthError();
+    setOauthCancelled(false);
     const trimmedEmail = emailInput.trim();
     let hasError = false;
 
@@ -91,13 +103,26 @@ export function SignUpScreen({
       setConfirmError(null);
     }
 
-    if (hasError) {
+    const birthDateValidation = validateBirthDateInput(birthDateInput);
+    if (!birthDateValidation.ok) {
+      setBirthDateError(t(birthDateValidation.errorKey));
+      hasError = true;
+    } else {
+      setBirthDateError(null);
+    }
+
+    if (hasError || !birthDateValidation.ok) {
       return;
     }
 
     setSubmitting(true);
     try {
-      const outcome = await signUp(trimmedEmail, passwordInput, redirectTo);
+      const outcome = await signUp(
+        trimmedEmail,
+        passwordInput,
+        redirectTo,
+        birthDateValidation.value,
+      );
       if (outcome.ok) {
         if (outcome.data.verificationRequired) {
           setVerificationEmail(outcome.data.email);
@@ -107,6 +132,26 @@ export function SignUpScreen({
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleOAuthSignIn = async (provider: OAuthProviderId): Promise<void> => {
+    clearAuthError();
+    setOauthCancelled(false);
+    setActiveOAuthProvider(provider);
+    try {
+      const outcome = await signInWithOAuth(provider, true, redirectTo);
+      if (!outcome.result.ok) {
+        if (outcome.result.error.kind === 'aborted') {
+          setOauthCancelled(true);
+        }
+        return;
+      }
+      if (!outcome.hasGuestRecords && onAuthenticated !== undefined) {
+        onAuthenticated(consumePendingReturnRoute());
+      }
+    } finally {
+      setActiveOAuthProvider(null);
     }
   };
 
@@ -130,15 +175,7 @@ export function SignUpScreen({
   };
 
   const errorBannerText =
-    lastAuthError !== null
-      ? lastAuthError.kind === 'network'
-        ? t('errors:network')
-        : lastAuthError.kind === 'validation'
-          ? t('errors:validation')
-          : lastAuthError.kind === 'rateLimited'
-            ? t('errors:rateLimited')
-            : t('errors:unknown')
-      : null;
+    lastAuthError !== null ? t(getAuthErrorTranslationKey(lastAuthError)) : null;
 
   const backAction = onNavigateSignIn ?? onBack;
 
@@ -345,11 +382,32 @@ export function SignUpScreen({
                   showPasswordToggle
                   autoCapitalize="none"
                   autoCorrect={false}
+                  returnKeyType="next"
+                  testID="sign-up-confirm-password-input"
+                />
+
+                <TextInput
+                  label={t('auth:signUp.birthDateLabel')}
+                  value={birthDateInput}
+                  onChangeText={(text) => {
+                    setBirthDateInput(formatBirthDateInput(text));
+                    if (birthDateError !== null) {
+                      setBirthDateError(null);
+                    }
+                  }}
+                  placeholder={t('auth:signUp.birthDatePlaceholder')}
+                  hint={t('auth:signUp.birthDateHint')}
+                  error={birthDateError}
+                  rightSlot={<Ionicons name="calendar-outline" size={20} color={colors.muted} />}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="numbers-and-punctuation"
+                  maxLength={10}
                   returnKeyType="done"
                   onSubmitEditing={() => {
                     void handleSubmit();
                   }}
-                  testID="sign-up-confirm-password-input"
+                  testID="sign-up-birth-date-input"
                 />
 
                 <Button
@@ -360,10 +418,21 @@ export function SignUpScreen({
                   variant="primary"
                   leftSlot={<Ionicons name="arrow-forward" size={19} color={colors.onAccent} />}
                   loading={submitting}
+                  disabled={activeOAuthProvider !== null}
                   fullWidth
                   testID="sign-up-submit"
                 />
               </View>
+
+              <OAuthProviderSection
+                activeProvider={activeOAuthProvider}
+                disabled={submitting}
+                cancelled={oauthCancelled}
+                onSelectProvider={(provider) => {
+                  void handleOAuthSignIn(provider);
+                }}
+                onDismissCancelled={() => setOauthCancelled(false)}
+              />
 
               <View style={styles.footerBlock}>
                 {onNavigateSignIn !== undefined ? (

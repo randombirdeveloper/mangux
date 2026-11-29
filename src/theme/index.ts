@@ -18,6 +18,7 @@ export {
   useThemePreferencesStore,
 } from './store';
 export type { PersistedThemePreferences, ThemePreferencesState } from './store';
+export { HEAD_BAR_MIN_HEIGHT, TAB_BAR_MIN_HEIGHT } from './layout-constants';
 export {
   buildTypographyTokens,
   DARK_SURFACE_HEX,

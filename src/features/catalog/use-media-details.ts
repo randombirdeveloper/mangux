@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   useQueries,
   useQuery,
@@ -20,6 +20,114 @@ const DEFAULT_DETAIL_GC_TIME_MS = 15 * 60 * 1000;
 const DEFAULT_BATCH_MAX_ITEMS = 12;
 const EMPTY_MEDIA_UNITS: readonly MediaUnit[] = [];
 
+interface AuthSafeModeBridge {
+  readonly readSafeMode: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+function isContainerValue(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+function readAuthSafeModeBridge(): AuthSafeModeBridge | null {
+  try {
+    const mod: unknown = require('@/features/auth');
+    if (!isContainerValue(mod)) {
+      return null;
+    }
+    const authStore: unknown = Reflect.get(mod, 'useAuthStore');
+    const agePolicyStore: unknown = Reflect.get(mod, 'useAgePolicyStore');
+    const resolveFn: unknown = Reflect.get(mod, 'resolveEffectiveSafeMode');
+    if (
+      isContainerValue(authStore) &&
+      isContainerValue(agePolicyStore) &&
+      typeof resolveFn === 'function'
+    ) {
+      const getAuthState: unknown = Reflect.get(authStore, 'getState');
+      const subscribeAuth: unknown = Reflect.get(authStore, 'subscribe');
+      const getAgeState: unknown = Reflect.get(agePolicyStore, 'getState');
+      const subscribeAge: unknown = Reflect.get(agePolicyStore, 'subscribe');
+      if (
+        typeof getAuthState === 'function' &&
+        typeof subscribeAuth === 'function' &&
+        typeof getAgeState === 'function' &&
+        typeof subscribeAge === 'function'
+      ) {
+        return {
+          readSafeMode: () => {
+            const authState: unknown = Reflect.apply(getAuthState, authStore, []);
+            const ageState: unknown = Reflect.apply(getAgeState, agePolicyStore, []);
+            if (!isContainerValue(authState) || !isContainerValue(ageState)) {
+              return true;
+            }
+            const resolved: unknown = Reflect.apply(resolveFn, undefined, [
+              {
+                authStatus: Reflect.get(authState, 'status'),
+                guestShowAdultContent: Reflect.get(ageState, 'guestShowAdultContent'),
+                accountSafeMode: Reflect.get(ageState, 'accountSafeMode'),
+                accountSafeModeLocked: Reflect.get(ageState, 'accountSafeModeLocked'),
+              },
+            ]);
+            return typeof resolved === 'boolean' ? resolved : true;
+          },
+          subscribe: (listener: () => void) => {
+            const unsubAuth: unknown = Reflect.apply(subscribeAuth, authStore, [listener]);
+            const unsubAge: unknown = Reflect.apply(subscribeAge, agePolicyStore, [listener]);
+            return () => {
+              if (typeof unsubAuth === 'function') {
+                Reflect.apply(unsubAuth, undefined, []);
+              }
+              if (typeof unsubAge === 'function') {
+                Reflect.apply(unsubAge, undefined, []);
+              }
+            };
+          },
+        };
+      }
+    }
+    const useEffectiveFn: unknown = Reflect.get(mod, 'useEffectiveSafeMode');
+    if (typeof useEffectiveFn === 'function') {
+      return {
+        readSafeMode: () => {
+          const resolved: unknown = Reflect.apply(useEffectiveFn, undefined, []);
+          return typeof resolved === 'boolean' ? resolved : true;
+        },
+        subscribe: () => () => undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function useEffectiveSafeModePreference(override?: boolean | undefined): boolean {
+  const [effectiveSafeMode, setEffectiveSafeMode] = useState<boolean>(() => {
+    if (override !== undefined) {
+      return override;
+    }
+    const bridge = readAuthSafeModeBridge();
+    return bridge !== null ? bridge.readSafeMode() : true;
+  });
+
+  useEffect(() => {
+    if (override !== undefined) {
+      return;
+    }
+    const bridge = readAuthSafeModeBridge();
+    if (bridge === null) {
+      return;
+    }
+    const sync = (): void => {
+      setEffectiveSafeMode(bridge.readSafeMode());
+    };
+    sync();
+    return bridge.subscribe(sync);
+  }, [override]);
+
+  return override ?? effectiveSafeMode;
+}
+
 export type MediaDetailsEpisodeRatingsVariant = 'base' | 'imdb';
 
 export type MediaDetailsQueryKey = readonly [
@@ -29,6 +137,7 @@ export type MediaDetailsQueryKey = readonly [
   string,
   ContentLanguage,
   string,
+  boolean,
   MediaDetailsEpisodeRatingsVariant,
 ];
 
@@ -37,6 +146,7 @@ export interface MediaDetailsQueryKeyParams {
   readonly mediaId: string;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly episodeRatings?: MediaDetailsEpisodeRatingsVariant | undefined;
 }
 
@@ -52,6 +162,7 @@ export function createMediaDetailsQueryKey(
     params.mediaId,
     params.contentLanguage,
     params.region,
+    params.safeMode ?? true,
     variant,
   ];
 }
@@ -61,6 +172,7 @@ export interface UseMediaDetailsOptions {
   readonly mediaId: string;
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly episodeRatings?: 'imdb' | undefined;
   readonly enabled?: boolean | undefined;
 }
@@ -88,6 +200,7 @@ export function useMediaDetails(options: UseMediaDetailsOptions): UseMediaDetail
     episodeRatings,
     enabled = true,
   } = options;
+  const safeMode = useEffectiveSafeModePreference(options.safeMode);
   const queryClient = useQueryClient();
   const trimmedMediaId = mediaId.trim();
   const variant: MediaDetailsEpisodeRatingsVariant =
@@ -100,9 +213,10 @@ export function useMediaDetails(options: UseMediaDetailsOptions): UseMediaDetail
         mediaId: trimmedMediaId,
         contentLanguage,
         region,
+        safeMode,
         episodeRatings: variant,
       }),
-    [contentLanguage, region, repository.mode, trimmedMediaId, variant],
+    [contentLanguage, region, repository.mode, safeMode, trimmedMediaId, variant],
   );
 
   const cachedData = queryClient.getQueryData<MediaDetailResponse>(queryKey);
@@ -119,6 +233,7 @@ export function useMediaDetails(options: UseMediaDetailsOptions): UseMediaDetail
         mediaId: trimmedMediaId,
         contentLanguage,
         region,
+        safeMode,
         ...(episodeRatings === 'imdb' ? { episodeRatings: 'imdb' } : {}),
         signal,
       }),
@@ -163,6 +278,7 @@ export interface UseBatchMediaDetailsOptions {
   readonly mediaIds: readonly string[];
   readonly contentLanguage: ContentLanguage;
   readonly region: string;
+  readonly safeMode?: boolean | undefined;
   readonly maxItems?: number | undefined;
   readonly enabled?: boolean | undefined;
 }
@@ -184,6 +300,7 @@ export function useBatchMediaDetails(
     maxItems = DEFAULT_BATCH_MAX_ITEMS,
     enabled = true,
   } = options;
+  const safeMode = useEffectiveSafeModePreference(options.safeMode);
   const queryClient = useQueryClient();
 
   const normalizedMediaIds = useMemo(() => {
@@ -215,6 +332,7 @@ export function useBatchMediaDetails(
           mediaId,
           contentLanguage,
           region,
+          safeMode,
           episodeRatings: 'base',
         });
         const cachedData = queryClient.getQueryData<MediaDetailResponse>(queryKey);
@@ -224,7 +342,7 @@ export function useBatchMediaDetails(
           isKnownNoStore: cachedData?.freshness.noStore === true,
         };
       }),
-    [contentLanguage, normalizedMediaIds, queryClient, region, repository.mode],
+    [contentLanguage, normalizedMediaIds, queryClient, region, repository.mode, safeMode],
   );
 
   const results = useQueries({
@@ -239,6 +357,7 @@ export function useBatchMediaDetails(
           mediaId: entry.mediaId,
           contentLanguage,
           region,
+          safeMode,
           signal,
         }),
     })),

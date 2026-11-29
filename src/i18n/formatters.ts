@@ -1,12 +1,44 @@
 import { z } from 'zod';
 
-import type { LocalizedOverviewMap, LocalizedTitleMap, UiLanguage } from '@/types';
+import type { LocalizedOverviewMap, LocalizedTitleMap, MediaKind, UiLanguage } from '@/types';
 
 export const contentLanguageSchema = z.enum(['tr', 'en', 'original']);
 export type ContentLanguage = z.infer<typeof contentLanguageSchema>;
 
 export const discoveryRegionSchema = z.enum(['TR', 'US', 'JP', 'KR', 'GB']);
 export type DiscoveryRegion = z.infer<typeof discoveryRegionSchema>;
+
+const LATIN_LETTER_PATTERN = /[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0100-\u017E]/;
+const CJK_OR_HANGUL_PATTERN = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF]/;
+
+export function isLatinScriptTitle(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  return LATIN_LETTER_PATTERN.test(trimmed) && !CJK_OR_HANGUL_PATTERN.test(trimmed);
+}
+
+function isMangaFamilyKind(kind: MediaKind | undefined): boolean {
+  return kind === 'manga' || kind === 'manhwa' || kind === 'manhua';
+}
+
+function asLatinTitle(value: string | null): string | null {
+  return value !== null && isLatinScriptTitle(value) ? value : null;
+}
+
+function firstLatinAlias(aliases: readonly string[] | undefined): string | null {
+  if (aliases === undefined) {
+    return null;
+  }
+  for (const alias of aliases) {
+    const trimmed = alias.trim();
+    if (trimmed.length > 0 && isLatinScriptTitle(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
 
 function toBcp47Locale(locale: UiLanguage): string {
   return locale === 'tr' ? 'tr-TR' : 'en-US';
@@ -73,10 +105,38 @@ function nonEmpty(value: string | undefined): string | null {
 export function resolveMediaTitle(
   titles: LocalizedTitleMap,
   contentLanguage: ContentLanguage,
+  options?: {
+    readonly kind?: MediaKind | undefined;
+    readonly aliases?: readonly string[] | undefined;
+  },
 ): string {
   const tr = nonEmpty(titles.tr);
   const en = nonEmpty(titles.en);
   const original = nonEmpty(titles.original);
+
+  if (isMangaFamilyKind(options?.kind)) {
+    const latinOriginal = asLatinTitle(original);
+    const latinAlias = firstLatinAlias(options?.aliases);
+    const latinEn = asLatinTitle(en);
+
+    if (contentLanguage === 'original') {
+      return latinOriginal ?? latinAlias ?? latinEn ?? en ?? tr ?? original ?? titles.original;
+    }
+    const preferredTr =
+      contentLanguage === 'tr'
+        ? (asLatinTitle(tr) ?? (tr !== null && !CJK_OR_HANGUL_PATTERN.test(tr) ? tr : null))
+        : null;
+    return (
+      preferredTr ??
+      latinEn ??
+      en ??
+      latinOriginal ??
+      latinAlias ??
+      tr ??
+      original ??
+      titles.original
+    );
+  }
 
   if (contentLanguage === 'original') {
     return original ?? en ?? tr ?? titles.original;

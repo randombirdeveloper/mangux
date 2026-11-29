@@ -49,6 +49,8 @@ const MANGA_SUBTYPE_FILTER = 'manga,oneshot,doujin,oel';
 const YOUTUBE_KEY_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_URL_KEY_PATTERN =
   /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/))([A-Za-z0-9_-]{11})/;
+const LATIN_LETTER_PATTERN = /[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0100-\u017E]/;
+const CJK_OR_HANGUL_PATTERN = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF]/;
 
 const kitsuTitlesSchema = z.object({
   en: z.string().nullable().optional(),
@@ -301,6 +303,24 @@ function firstNonEmpty(...values: readonly (string | null | undefined)[]): strin
       if (trimmed.length > 0) {
         return trimmed;
       }
+    }
+  }
+  return undefined;
+}
+
+function isLatinScriptTitle(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  return LATIN_LETTER_PATTERN.test(trimmed) && !CJK_OR_HANGUL_PATTERN.test(trimmed);
+}
+
+function firstLatinNonEmpty(...values: readonly (string | null | undefined)[]): string | undefined {
+  for (const value of values) {
+    const cleaned = firstNonEmpty(value);
+    if (cleaned !== undefined && isLatinScriptTitle(cleaned)) {
+      return cleaned;
     }
   }
   return undefined;
@@ -867,6 +887,15 @@ export class KitsuProvider implements ProviderPort {
         },
       };
     }
+    if (
+      params.safeMode !== false &&
+      (resource.attributes.nsfw === true || resource.attributes.ageRating === 'R18')
+    ) {
+      return {
+        ok: false,
+        error: { kind: 'ageRestricted', resource: 'kitsu-media', retryable: false },
+      };
+    }
 
     const retention = responseResult.data.retention;
     const retentionCap = retention.noStore || retention.cacheMaxAgeSeconds === 0
@@ -1248,23 +1277,48 @@ export class KitsuProvider implements ProviderPort {
     upstreamMaxAgeSeconds: number | null,
   ): CanonicalMediaItem {
     const attrs = resource.attributes;
-    const enTitle = firstNonEmpty(
-      attrs.titles?.en,
-      attrs.titles?.en_us,
-      attrs.canonicalTitle,
-      attrs.titles?.en_jp,
-      attrs.titles?.en_kr,
-      attrs.titles?.en_cn,
-    );
-    const originalTitle =
-      firstNonEmpty(
-        attrs.titles?.ja_jp,
-        attrs.titles?.ko_kr,
-        attrs.titles?.zh_cn,
-        attrs.canonicalTitle,
-        attrs.titles?.en_jp,
-        enTitle,
-      ) ?? 'Untitled';
+    const isMangaFamily = kind === 'manga' || kind === 'manhwa' || kind === 'manhua';
+    const enTitle = isMangaFamily
+      ? firstLatinNonEmpty(
+          attrs.titles?.en,
+          attrs.titles?.en_us,
+          attrs.canonicalTitle,
+          attrs.titles?.en_kr,
+          attrs.titles?.en_jp,
+          attrs.titles?.en_cn,
+        )
+      : firstNonEmpty(
+          attrs.titles?.en,
+          attrs.titles?.en_us,
+          attrs.canonicalTitle,
+          attrs.titles?.en_jp,
+          attrs.titles?.en_kr,
+          attrs.titles?.en_cn,
+        );
+    const originalTitle = isMangaFamily
+      ? (firstLatinNonEmpty(
+          attrs.titles?.en_kr,
+          attrs.titles?.en_jp,
+          attrs.titles?.en_cn,
+          attrs.canonicalTitle,
+          enTitle,
+        ) ??
+        firstNonEmpty(
+          attrs.titles?.ja_jp,
+          attrs.titles?.ko_kr,
+          attrs.titles?.zh_cn,
+          attrs.canonicalTitle,
+          enTitle,
+        ) ??
+        'Untitled')
+      : (firstNonEmpty(
+          attrs.titles?.ja_jp,
+          attrs.titles?.ko_kr,
+          attrs.titles?.zh_cn,
+          attrs.canonicalTitle,
+          attrs.titles?.en_jp,
+          enTitle,
+        ) ?? 'Untitled');
 
     const titles: { tr?: string; en?: string; original: string } = {
       original: originalTitle,
@@ -1286,19 +1340,31 @@ export class KitsuProvider implements ProviderPort {
     const aliases: string[] = [];
     for (const candidate of rawCandidates) {
       const cleaned = firstNonEmpty(candidate);
-      if (cleaned !== undefined && cleaned !== originalTitle && !aliases.includes(cleaned)) {
+      if (
+        cleaned !== undefined &&
+        (isMangaFamily || cleaned !== originalTitle) &&
+        !aliases.includes(cleaned)
+      ) {
         aliases.push(cleaned);
       }
     }
 
     const overviewText = firstNonEmpty(attrs.synopsis, attrs.description);
+    const isShelfSurface = surface === 'shelf' || surface === 'trending';
     const posterUrl = normalizeHttpUrl(
-      firstNonEmpty(
-        attrs.posterImage?.large,
-        attrs.posterImage?.medium,
-        attrs.posterImage?.original,
-        attrs.posterImage?.small,
-      ),
+      isShelfSurface
+        ? firstNonEmpty(
+            attrs.posterImage?.medium,
+            attrs.posterImage?.small,
+            attrs.posterImage?.large,
+            attrs.posterImage?.original,
+          )
+        : firstNonEmpty(
+            attrs.posterImage?.large,
+            attrs.posterImage?.medium,
+            attrs.posterImage?.original,
+            attrs.posterImage?.small,
+          ),
     );
     const backdropUrl = normalizeHttpUrl(
       firstNonEmpty(attrs.coverImage?.large, attrs.coverImage?.original),

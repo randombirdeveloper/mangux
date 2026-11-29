@@ -60,6 +60,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/with-android-release.cjs",
       "expo-router",
       "expo-sqlite",
       "expo-secure-store",

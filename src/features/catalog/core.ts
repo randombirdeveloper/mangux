@@ -100,6 +100,7 @@ export {
 export {
   createMediaDetailsQueryKey,
   useBatchMediaDetails,
+  useEffectiveSafeModePreference,
   useMediaDetails,
   type MediaDetailsEpisodeRatingsVariant,
   type MediaDetailsQueryKey,

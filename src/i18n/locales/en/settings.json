@@ -85,7 +85,15 @@
     "visibilityTitle": "Profile visibility",
     "visibilitySubtitle": "Manage public profile settings.",
     "exportSubtitle": "Download your tracking records as a file.",
-    "deleteSubtitle": "Manage your account and personal records."
+    "deleteSubtitle": "Manage your account and personal records.",
+    "adultFilterTitle": "Show 18+ content",
+    "adultFilterGuestHint": "Hidden by default for guest sessions. Enable to show 18+ titles.",
+    "adultFilterAdultHint": "When on, 18+ titles are shown in catalog and search results.",
+    "adultFilterLockedHint": "Safe mode is locked for accounts under 18 and 18+ content cannot be shown.",
+    "adultFilterBadgeHidden": "Hidden",
+    "adultFilterBadgeVisible": "Visible",
+    "adultFilterBadgeLocked": "Locked under 18",
+    "birthDateMissingHint": "Complete your birth date first to manage the 18+ content filter."
   },
   "accountDataSheet": {
     "title": "Account data",

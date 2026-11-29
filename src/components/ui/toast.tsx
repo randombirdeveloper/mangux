@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -107,7 +107,6 @@ export function Toast({
             lineHeight: typography.body.lineHeight,
           },
         ]}
-        numberOfLines={2}
       >
         {message}
       </Text>
@@ -165,18 +164,26 @@ const styles = StyleSheet.create({
   },
   toastCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#000000',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    ...(Platform.OS === 'android'
+      ? {
+          elevation: 6,
+        }
+      : {
+          shadowColor: '#000000',
+          shadowOpacity: 0.25,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 4 },
+        }),
   },
   message: {
     flex: 1,
+    minWidth: '60%',
   },
   actionButton: {
+    maxWidth: '100%',
     minHeight: MIN_TOUCH_TARGET,
     minWidth: MIN_TOUCH_TARGET,
     alignItems: 'center',

@@ -39,8 +39,8 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(() => ({ top: 0, right: 0, bottom: 0, left: 0 })),
 }));
 
-jest.mock('@expo/vector-icons', () => ({
-  Ionicons: 'Ionicons',
+jest.mock('@expo/vector-icons/Ionicons', () => ({
+  __esModule: true, default: 'Ionicons',
 }));
 
 jest.mock('expo-image', () => ({

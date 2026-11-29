@@ -422,7 +422,7 @@ describe('Reactive capabilities, 6-category unlock, and expanded genre filtering
       jest.doMock('react-native-safe-area-context', () => ({
         useSafeAreaInsets: jest.fn(() => ({ top: 0, right: 0, bottom: 0, left: 0 })),
       }));
-      jest.doMock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+      jest.doMock('@expo/vector-icons/Ionicons', () => ({ __esModule: true, default: 'Ionicons' }));
       jest.doMock('react-native', () => ({
         FlatList: 'FlatList',
         RefreshControl: 'RefreshControl',
@@ -456,6 +456,10 @@ describe('Reactive capabilities, 6-category unlock, and expanded genre filtering
       jest.doMock('@/components/head-bar', () => ({ HeadBar: 'HeadBar' }));
       jest.doMock('@/components/media-card', () => ({ MediaCard: 'MediaCard' }));
       jest.doMock('@/components/ui', () => ({
+        useResponsiveLayout: (textScale = 1) =>
+          jest.requireActual<typeof import('@/components/ui/responsive-layout')>(
+            '@/components/ui/responsive-layout',
+          ).computeResponsiveLayout(390, textScale),
         Button: 'Button',
         Chip: 'Chip',
         ChipRow: 'ChipRow',

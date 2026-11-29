@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   FlatList,
   RefreshControl,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ListRenderItemInfo,
 } from 'react-native';
@@ -22,6 +21,7 @@ import {
   SegmentedControl,
   Sheet,
   Skeleton,
+  useResponsiveLayout,
   type SegmentedControlOption,
 } from '@/components/ui';
 import {
@@ -83,10 +83,6 @@ const DISCOVER_GENRES: readonly string[] = Array.from(
 ).sort((left, right) => left.localeCompare(right));
 
 const SKELETON_GRID_KEYS: readonly string[] = ['d-sk-1', 'd-sk-2', 'd-sk-3', 'd-sk-4'];
-const GRID_GAP = 10;
-const TARGET_CARD_WIDTH = 170;
-const MAX_GRID_COLUMNS = 6;
-
 export function DiscoverScreen({
   initialCategory,
   initialSort,
@@ -95,8 +91,8 @@ export function DiscoverScreen({
   repository: repositoryProp,
 }: DiscoverScreenProps): ReactElement {
   const { t } = useTranslation(['common', 'catalog', 'errors']);
-  const { colors, radii, spacing, typography } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const { colors, radii, spacing, typography, textScaleMultiplier } = useTheme();
+  const layout = useResponsiveLayout(textScaleMultiplier);
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
 
@@ -160,17 +156,7 @@ export function DiscoverScreen({
     setFilterSheetVisible(false);
   }, [discover, draftFilters]);
 
-  const gridColumns = Math.max(
-    2,
-    Math.min(
-      MAX_GRID_COLUMNS,
-      Math.floor((windowWidth - spacing.lg * 2 + GRID_GAP) / (TARGET_CARD_WIDTH + GRID_GAP)),
-    ),
-  );
-  const cardWidth = Math.max(
-    132,
-    Math.floor((windowWidth - spacing.lg * 2 - GRID_GAP * (gridColumns - 1)) / gridColumns),
-  );
+  const { gridColumns, gridCardWidth: cardWidth } = layout;
 
   const categoryOptions: readonly {
     readonly value: DiscoverCategoryFilter;
@@ -207,7 +193,10 @@ export function DiscoverScreen({
 
   const renderGridItem = useCallback(
     ({ item }: ListRenderItemInfo<CatalogMediaItem>) => {
-      const title = resolveMediaTitle(item.titles, contentLanguage);
+      const title = resolveMediaTitle(item.titles, contentLanguage, {
+        kind: item.kind,
+        aliases: item.aliases,
+      });
       return (
         <MediaCard
           id={item.id}
@@ -263,7 +252,7 @@ export function DiscoverScreen({
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.body.fontSize - 1,
+            fontSize: typography.body.fontSize,
             lineHeight: typography.body.lineHeight,
           }}
         >
@@ -282,7 +271,7 @@ export function DiscoverScreen({
         ))}
       </ChipRow>
 
-      <View style={styles.toolbarRow}>
+      <View style={[styles.toolbarRow, layout.windowWidth < 430 || textScaleMultiplier > 1 ? styles.stackedToolbar : undefined]}>
         <Text
           style={{
             flex: 1,
@@ -292,7 +281,6 @@ export function DiscoverScreen({
             fontWeight: typography.sectionTitle.fontWeight,
             letterSpacing: -0.5,
           }}
-          numberOfLines={1}
         >
           {toolbarHeading}
         </Text>
@@ -358,9 +346,9 @@ export function DiscoverScreen({
   );
 
   const listEmpty = discover.isLoading ? (
-    <View style={styles.skeletonGrid}>
+    <View style={[styles.skeletonGrid, { gap: layout.gridGap }]}>
       {SKELETON_GRID_KEYS.map((key) => (
-        <Skeleton key={key} width={cardWidth} height={240} radius={radii.md} />
+        <Skeleton key={key} width={cardWidth} height={cardWidth * 1.15 + typography.body.lineHeight * 3} radius={radii.md} />
       ))}
     </View>
   ) : !discover.isError ? (
@@ -408,7 +396,7 @@ export function DiscoverScreen({
         renderItem={renderGridItem}
         key={`discover-grid-${gridColumns}`}
         numColumns={gridColumns}
-        columnWrapperStyle={styles.gridRow}
+        columnWrapperStyle={gridColumns > 1 ? { gap: layout.gridGap } : undefined}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}
         ListFooterComponent={listFooter}
@@ -419,7 +407,10 @@ export function DiscoverScreen({
           }
         }}
         contentContainerStyle={{
-          paddingHorizontal: spacing.lg,
+          width: '100%',
+          maxWidth: layout.maxContentWidth,
+          alignSelf: 'center',
+          paddingHorizontal: layout.horizontalInset,
           gap: 14,
           paddingBottom: spacing.xxl,
         }}
@@ -601,15 +592,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flexShrink: 0,
+    flexWrap: 'wrap',
+  },
+  stackedToolbar: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   activeFilterRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-  },
-  gridRow: {
-    gap: 10,
   },
   skeletonGrid: {
     flexDirection: 'row',

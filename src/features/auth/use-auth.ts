@@ -18,6 +18,7 @@ import {
 import { appQueryClient, clearScopedQueryCache } from '@/lib/query';
 import { createAppError, type AppError, type AuthStatus } from '@/types';
 
+import { useAgePolicyStore } from './age-policy';
 import {
   CallbackDeduplicator,
   parseAuthCallbackParams,
@@ -27,10 +28,12 @@ import {
   type AuthCallbackType,
 } from './callback';
 import type {
+  AgePolicySnapshot,
   AuthActionResult,
   AuthBootstrapResult,
   AuthRepository,
   AuthSession,
+  OAuthProviderId,
   SignUpOutcome,
   VerifyCallbackOutcome,
 } from './repository';
@@ -113,6 +116,21 @@ export async function performAccountScopeTransition(
     scopeChanged,
     previousPendingOutboxCount,
   };
+}
+
+export async function hydrateAccountAgePolicy(
+  authRepository: AuthRepository,
+): Promise<AgePolicySnapshot | null> {
+  try {
+    const result = await authRepository.getAgePolicy();
+    if (result.ok) {
+      useAgePolicyStore.getState().applyAccountAgePolicy(result.data);
+      return result.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function checkGuestHasLocalRecords(
@@ -233,6 +251,7 @@ export async function executeAuthCallback(options: {
       rememberMe: verified.session.rememberMe,
       pendingGuestMerge: hasGuestRecords,
     });
+    await hydrateAccountAgePolicy(options.authRepository);
   }
 
   return {
@@ -266,6 +285,7 @@ export async function executeBootstrapAuth(options: {
       rememberMe: result.session.rememberMe,
       pendingGuestMerge: hasGuestRecords,
     });
+    await hydrateAccountAgePolicy(options.authRepository);
     return result;
   }
 
@@ -350,6 +370,60 @@ export async function executeSignIn(options: {
     rememberMe: session.rememberMe,
     pendingGuestMerge: hasGuestRecords,
   });
+  await hydrateAccountAgePolicy(options.authRepository);
+
+  return {
+    result: signInResult,
+    transition,
+    hasGuestRecords,
+  };
+}
+
+export async function executeSignInWithOAuth(options: {
+  readonly provider: OAuthProviderId;
+  readonly rememberMe: boolean;
+  readonly redirectTo?: string | undefined;
+  readonly authRepository: AuthRepository;
+  readonly libraryRepository: LibraryRepository;
+  readonly queryClient?: QueryClient;
+}): Promise<{
+  readonly result: AuthActionResult<AuthSession>;
+  readonly transition: AccountScopeTransitionResult | null;
+  readonly hasGuestRecords: boolean;
+}> {
+  const signInResult = await options.authRepository.signInWithOAuth({
+    provider: options.provider,
+    rememberMe: options.rememberMe,
+    ...(options.redirectTo !== undefined ? { redirectTo: options.redirectTo } : {}),
+  });
+
+  if (!signInResult.ok) {
+    if (signInResult.error.kind !== 'aborted') {
+      useAuthStore.getState().setLastAuthError(signInResult.error);
+    }
+    return {
+      result: signInResult,
+      transition: null,
+      hasGuestRecords: false,
+    };
+  }
+
+  const session = signInResult.data;
+  const nextScopeId = resolveScopeIdForUser(session.userId);
+  const transition = await performAccountScopeTransition({
+    nextScopeId,
+    libraryRepository: options.libraryRepository,
+    ...(options.queryClient !== undefined ? { queryClient: options.queryClient } : {}),
+  });
+  const hasGuestRecords = await checkGuestHasLocalRecords(options.libraryRepository);
+
+  useAuthStore.getState().setAuthenticated({
+    userId: session.userId,
+    email: session.email,
+    rememberMe: session.rememberMe,
+    pendingGuestMerge: hasGuestRecords,
+  });
+  await hydrateAccountAgePolicy(options.authRepository);
 
   return {
     result: signInResult,
@@ -409,11 +483,24 @@ export interface UseAuthResult {
     readonly transition: AccountScopeTransitionResult | null;
     readonly hasGuestRecords: boolean;
   }>;
+  readonly signInWithOAuth: (
+    provider: OAuthProviderId,
+    rememberMe: boolean,
+    redirectTo?: string,
+  ) => Promise<{
+    readonly result: AuthActionResult<AuthSession>;
+    readonly transition: AccountScopeTransitionResult | null;
+    readonly hasGuestRecords: boolean;
+  }>;
   readonly signUp: (
     email: string,
     password: string,
     redirectTo?: string,
+    birthDate?: string,
   ) => Promise<AuthActionResult<SignUpOutcome>>;
+  readonly setBirthDate: (birthDate: string) => Promise<AuthActionResult<AgePolicySnapshot>>;
+  readonly setSafeMode: (safeMode: boolean) => Promise<AuthActionResult<AgePolicySnapshot>>;
+  readonly refreshAgePolicy: () => Promise<AuthActionResult<AgePolicySnapshot>>;
   readonly resendVerification: (
     email: string,
     redirectTo?: string,
@@ -491,6 +578,9 @@ export function useAuthLifecycle(): void {
             rememberMe: event.session.rememberMe,
             pendingGuestMerge: currentPending,
           });
+          if (event.kind === 'signedIn') {
+            void hydrateAccountAgePolicy(authRepository);
+          }
         });
       }
     });
@@ -537,16 +627,30 @@ export function useAuth(): UseAuthResult {
     [authRepository, libraryRepository],
   );
 
+  const signInWithOAuth = useCallback(
+    (provider: OAuthProviderId, keepSignedIn: boolean, redirectTo?: string) =>
+      executeSignInWithOAuth({
+        provider,
+        rememberMe: keepSignedIn,
+        ...(redirectTo !== undefined ? { redirectTo } : {}),
+        authRepository,
+        libraryRepository,
+      }),
+    [authRepository, libraryRepository],
+  );
+
   const signUp = useCallback(
     async (
       signUpEmail: string,
       password: string,
       redirectTo?: string,
+      birthDate?: string,
     ): Promise<AuthActionResult<SignUpOutcome>> => {
       const outcome = await authRepository.signUpWithPassword({
         email: signUpEmail,
         password,
         ...(redirectTo !== undefined ? { redirectTo } : {}),
+        ...(birthDate !== undefined ? { birthDate } : {}),
       });
       if (!outcome.ok) {
         useAuthStore.getState().setLastAuthError(outcome.error);
@@ -565,11 +669,46 @@ export function useAuth(): UseAuthResult {
           rememberMe: outcome.data.session.rememberMe,
           pendingGuestMerge: hasGuestRecords,
         });
+        await hydrateAccountAgePolicy(authRepository);
       }
       return outcome;
     },
     [authRepository, libraryRepository],
   );
+
+  const setBirthDate = useCallback(
+    async (birthDate: string): Promise<AuthActionResult<AgePolicySnapshot>> => {
+      const result = await authRepository.setBirthDate(birthDate);
+      if (result.ok) {
+        useAgePolicyStore.getState().applyAccountAgePolicy(result.data);
+      } else {
+        useAuthStore.getState().setLastAuthError(result.error);
+      }
+      return result;
+    },
+    [authRepository],
+  );
+
+  const setSafeMode = useCallback(
+    async (safeMode: boolean): Promise<AuthActionResult<AgePolicySnapshot>> => {
+      const result = await authRepository.setSafeMode(safeMode);
+      if (result.ok) {
+        useAgePolicyStore.getState().applyAccountAgePolicy(result.data);
+      } else {
+        useAuthStore.getState().setLastAuthError(result.error);
+      }
+      return result;
+    },
+    [authRepository],
+  );
+
+  const refreshAgePolicy = useCallback(async (): Promise<AuthActionResult<AgePolicySnapshot>> => {
+    const result = await authRepository.getAgePolicy();
+    if (result.ok) {
+      useAgePolicyStore.getState().applyAccountAgePolicy(result.data);
+    }
+    return result;
+  }, [authRepository]);
 
   const resendVerification = useCallback(
     async (targetEmail: string, redirectTo?: string): Promise<AuthActionResult<void>> => {
@@ -682,7 +821,11 @@ export function useAuth(): UseAuthResult {
     needsReauth: status === 'reauthRequired',
     bootstrap,
     signIn,
+    signInWithOAuth,
     signUp,
+    setBirthDate,
+    setSafeMode,
+    refreshAgePolicy,
     resendVerification,
     requestPasswordReset,
     updatePassword,

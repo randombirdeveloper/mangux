@@ -46,7 +46,9 @@ const MAX_PAGE_SIZE = 40;
 const DEFAULT_PAGE_SIZE = 20;
 const DEFAULT_FALLBACK_MIN_RESULTS = 5;
 const DEFAULT_LIVE_FALLBACK_TIMEOUT_MS = 4500;
+const HOME_SUPPLEMENT_TIMEOUT_MS = 2000;
 const SPARSE_INDEX_TTL_SECONDS = 60;
+const ADULT_GENRE_MARKERS = new Set(['adult', 'hentai', 'smut', 'erotica']);
 const SEARCH_DEFAULT_TTL_SECONDS = 300;
 const HOME_MIN_SHELF_ITEMS = 6;
 const HOME_MIN_FEATURED_ITEMS = 3;
@@ -382,6 +384,40 @@ function staleCursorResponse(): Response {
     409,
     'no-store',
   );
+}
+
+function hasAdultGenreMarker(genres: readonly string[]): boolean {
+  return genres.some((genre) => ADULT_GENRE_MARKERS.has(genre.trim().toLowerCase()));
+}
+
+function ageRestrictedResponse(): Response {
+  return jsonResponse(
+    {
+      code: 'age_restricted',
+      error: { kind: 'ageRestricted', message: 'AGE_RESTRICTED' },
+    },
+    403,
+    'no-store',
+  );
+}
+
+function resolveHomePersistentCacheTarget(
+  items: readonly CanonicalMediaItem[],
+  policies: Readonly<Partial<Record<CatalogProviderId, ProviderPolicy>>> | undefined,
+): { readonly provider: CatalogProviderId; readonly policyVersion: number } | null {
+  const effectivePolicies = policies ?? DEFAULT_PROVIDER_POLICIES;
+  for (const item of items) {
+    const policy = resolveProviderPolicy(item.provider, effectivePolicies);
+    if (policy !== undefined && canCacheSurface(policy) && policy.maxTtlSeconds > 0) {
+      return { provider: item.provider, policyVersion: policy.policyVersion };
+    }
+  }
+  for (const policy of Object.values(effectivePolicies)) {
+    if (policy !== undefined && canCacheSurface(policy) && policy.maxTtlSeconds > 0) {
+      return { provider: policy.provider, policyVersion: policy.policyVersion };
+    }
+  }
+  return null;
 }
 
 function isExpiredIso(expiresAt: string | null, nowMs: number): boolean {
@@ -1207,6 +1243,14 @@ async function handleBaseCatalogRequest(
     }
 
     return runWithSingleFlight(deps.singleFlight, cacheKey, async () => {
+      if (deps.persistentCache !== undefined) {
+        const persisted = await deps.persistentCache.get(cacheKey, nowMs);
+        const response = serveCacheLookup(persisted, deps.policies, nowMs);
+        if (response !== null) {
+          return response;
+        }
+      }
+
       const home = await deps.indexRepository.getHomeShelves({
         locale: common.data.locale,
         region: common.data.region,
@@ -1328,7 +1372,10 @@ async function handleBaseCatalogRequest(
       });
 
       if (requests.length > 0) {
-        const timeoutMs = deps.liveFallbackTimeoutMs ?? DEFAULT_LIVE_FALLBACK_TIMEOUT_MS;
+        const baseTimeoutMs = deps.liveFallbackTimeoutMs ?? DEFAULT_LIVE_FALLBACK_TIMEOUT_MS;
+        const timeoutMs = filteredShelves.some((shelf) => shelf.items.length > 0)
+          ? Math.min(baseTimeoutMs, HOME_SUPPLEMENT_TIMEOUT_MS)
+          : baseTimeoutMs;
         const abortController = new AbortController();
         const timer = setTimeout(() => {
           abortController.abort();
@@ -1497,6 +1544,19 @@ async function handleBaseCatalogRequest(
           ttlSeconds,
           noStore: false,
         });
+      }
+
+      if (!noStore && ttlSeconds > 0 && deps.persistentCache !== undefined) {
+        const cacheTarget = resolveHomePersistentCacheTarget(allItems, deps.policies);
+        if (cacheTarget !== null) {
+          await deps.persistentCache.set(cacheKey, payload, {
+            provider: cacheTarget.provider,
+            mediaId: 'home',
+            policyVersion: cacheTarget.policyVersion,
+            fetchedAtMs: nowMs,
+            ttlSeconds,
+          });
+        }
       }
 
       return jsonResponse(
@@ -2286,19 +2346,28 @@ async function handleBaseCatalogRequest(
               kind: liveRef.kind,
               locale: common.data.locale,
               region: common.data.region,
+              safeMode: common.data.safeMode,
               signal: abortController.signal,
             });
             if (liveDetailRes.ok) {
-              detail = liveDetailRes.data;
-              freshnessSource = 'live';
-              liveDetailMaxAgeSeconds = liveDetailRes.retention?.cacheMaxAgeSeconds ?? null;
-              liveDetailNoStore = liveDetailRes.retention?.noStore === true || liveDetailMaxAgeSeconds === 0;
-              await persistLiveItemsSafely(
-                deps.indexRepository,
-                liveProvider.getPolicy(),
-                [detail],
-                liveDetailNoStore ? 0 : liveDetailMaxAgeSeconds,
-              );
+              if (common.data.safeMode && hasAdultGenreMarker(liveDetailRes.data.genres)) {
+                liveDetailError = {
+                  kind: 'ageRestricted',
+                  resource: 'catalog-media',
+                  retryable: false,
+                };
+              } else {
+                detail = liveDetailRes.data;
+                freshnessSource = 'live';
+                liveDetailMaxAgeSeconds = liveDetailRes.retention?.cacheMaxAgeSeconds ?? null;
+                liveDetailNoStore = liveDetailRes.retention?.noStore === true || liveDetailMaxAgeSeconds === 0;
+                await persistLiveItemsSafely(
+                  deps.indexRepository,
+                  liveProvider.getPolicy(),
+                  [detail],
+                  liveDetailNoStore ? 0 : liveDetailMaxAgeSeconds,
+                );
+              }
             } else {
               liveDetailError = liveDetailRes.error;
             }
@@ -2309,6 +2378,13 @@ async function handleBaseCatalogRequest(
             clearTimeout(timer);
           }
         }
+      } else if (
+        !detail.isTombstoned &&
+        !isExpiredIso(detail.expiresAt, nowMs) &&
+        common.data.safeMode &&
+        hasAdultGenreMarker(detail.genres)
+      ) {
+        return ageRestrictedResponse();
       } else if (
         !detail.isTombstoned &&
         !isExpiredIso(detail.expiresAt, nowMs) &&
@@ -2332,6 +2408,7 @@ async function handleBaseCatalogRequest(
               kind: detail.kind,
               locale: common.data.locale,
               region: common.data.region,
+              safeMode: common.data.safeMode,
               signal: abortController.signal,
             });
             if (liveDetailRes.ok) {
@@ -2340,6 +2417,9 @@ async function handleBaseCatalogRequest(
               liveDetailMaxAgeSeconds = liveDetailRes.retention?.cacheMaxAgeSeconds ?? null;
               liveDetailNoStore =
                 liveDetailRes.retention?.noStore === true || liveDetailMaxAgeSeconds === 0;
+            } else if (liveDetailRes.error.kind === 'ageRestricted') {
+              detail = null;
+              liveDetailError = liveDetailRes.error;
             }
           } catch {
             freshnessSource = 'index';
@@ -2351,6 +2431,9 @@ async function handleBaseCatalogRequest(
 
       if (detail === null) {
         if (liveDetailError !== null) {
+          if (liveDetailError.kind === 'ageRestricted') {
+            return ageRestrictedResponse();
+          }
           if (liveDetailError.kind === 'rateLimited') {
             const headers: Record<string, string> = {
               ...CORS_HEADERS,
@@ -2423,6 +2506,10 @@ async function handleBaseCatalogRequest(
           404,
           'no-store',
         );
+      }
+
+      if (common.data.safeMode && hasAdultGenreMarker(detail.genres)) {
+        return ageRestrictedResponse();
       }
 
       const providerPolicy = resolveProviderPolicy(detail.provider, deps.policies);

@@ -350,7 +350,10 @@ export function buildReleaseCalendar(
       seasonNumberById.set(season.id, season.seasonNumber);
     }
 
-    const resolvedTitle = resolveMediaTitle(detail.titles, contentLanguage);
+    const resolvedTitle = resolveMediaTitle(detail.titles, contentLanguage, {
+      kind: detail.kind,
+      aliases: detail.aliases,
+    });
     const mediaTitle = resolvedTitle.length > 0 ? resolvedTitle : entry.snapshotTitle;
     const reminderEnabled = remindersByMediaId[entry.mediaId] === true;
     let verifiedCountForEntry = 0;

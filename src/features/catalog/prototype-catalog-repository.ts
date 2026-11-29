@@ -60,6 +60,11 @@ export interface PrototypeCatalogFaultConfig {
 const DEFAULT_PAGE_SIZE = 12;
 const MAX_PAGE_SIZE = 50;
 const EXPIRED_SENTINEL_ISO = '1970-01-01T00:00:00.000Z';
+const ADULT_GENRES = new Set(['adult', 'hentai', 'smut', 'erotica']);
+
+function isAdultCatalogItem(item: Pick<CatalogMediaItem, 'genres'>): boolean {
+  return item.genres.some((genre) => ADULT_GENRES.has(normalizeCatalogText(genre)));
+}
 
 const SHELF_TITLE_KEYS: Readonly<Record<PrimaryMediaKind, string>> = {
   movie: 'catalog.shelves.movies',
@@ -457,13 +462,14 @@ export class PrototypeCatalogRepository implements CatalogRepository {
     });
   }
 
-  private getActiveCatalogItems(): readonly CatalogMediaItem[] {
+  private getActiveCatalogItems(safeMode: boolean): readonly CatalogMediaItem[] {
     const now = this.getNow();
     const disabledProviders = this.faultConfig.disabledProviders;
     const rawItems = this.resolveDetailDataset()
       .map((detail) => stripDetailToSummary(detail))
       .filter(
         (item) =>
+          !(safeMode && isAdultCatalogItem(item)) &&
           !shouldStripProviderFields(item, {
             now,
             disabledProviders,
@@ -475,7 +481,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
   async getHomeShelves(request: HomeShelvesRequest): Promise<HomeShelvesResponse> {
     await this.runPreconditions(request.signal);
 
-    const activeItems = this.getActiveCatalogItems();
+    const activeItems = this.getActiveCatalogItems(request.safeMode !== false);
     const byId = new Map<string, CatalogMediaItem>();
     for (const item of activeItems) {
       byId.set(item.id, item);
@@ -565,6 +571,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
   async getDiscoverPage(request: DiscoverRequest): Promise<CatalogPageResponse> {
     await this.runPreconditions(request.signal);
 
+    const safeMode = request.safeMode !== false;
     const pageSize = Math.min(Math.max(request.pageSize ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
     const signature = JSON.stringify([
       'discover',
@@ -574,6 +581,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
       request.sort,
       request.contentLanguage,
       request.region,
+      safeMode,
     ]);
     const offset = decodeOpaqueCursor(request.cursor, signature);
 
@@ -582,7 +590,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
         ? normalizeCatalogText(request.genre)
         : null;
 
-    const filtered = this.getActiveCatalogItems()
+    const filtered = this.getActiveCatalogItems(safeMode)
       .filter((item) => {
         if (request.category !== 'all' && item.kind !== request.category) {
           return false;
@@ -621,6 +629,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
   async search(request: SearchRequest): Promise<CatalogPageResponse> {
     await this.runPreconditions(request.signal);
 
+    const safeMode = request.safeMode !== false;
     const normalizedQuery = normalizeCatalogText(request.query);
     const pageSize = Math.min(Math.max(request.pageSize ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
     const signature = JSON.stringify([
@@ -629,6 +638,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
       request.category,
       request.contentLanguage,
       request.region,
+      safeMode,
     ]);
     const offset = decodeOpaqueCursor(request.cursor, signature);
     const failedProviders = [...(this.faultConfig.partialSearchProviders ?? [])];
@@ -644,7 +654,7 @@ export class PrototypeCatalogRepository implements CatalogRepository {
       };
     }
 
-    const scored = this.getActiveCatalogItems()
+    const scored = this.getActiveCatalogItems(safeMode)
       .filter((item) => request.category === 'all' || item.kind === request.category)
       .map((item) => ({
         item,
@@ -676,9 +686,13 @@ export class PrototypeCatalogRepository implements CatalogRepository {
 
   async getPersonDetails(request: PersonDetailsRequest): Promise<PersonDetailResponse> {
     await this.runPreconditions(request.signal);
+    const safeMode = request.safeMode !== false;
     const matches = this.resolveDetailDataset().flatMap((detail) => {
       const member = detail.cast?.find((entry) => entry.personId === request.personId);
-      return detail.provider === request.provider && member !== undefined && !shouldStripProviderFields(detail, { now: this.getNow(), disabledProviders: this.faultConfig.disabledProviders })
+      return detail.provider === request.provider &&
+        member !== undefined &&
+        !(safeMode && isAdultCatalogItem(detail)) &&
+        !shouldStripProviderFields(detail, { now: this.getNow(), disabledProviders: this.faultConfig.disabledProviders })
         ? [{ detail, member }] : [];
     });
     const first = matches[0];
@@ -707,6 +721,16 @@ export class PrototypeCatalogRepository implements CatalogRepository {
         createAppError({
           kind: 'notFound',
           messageKey: 'errors.mediaNotFound',
+          retryable: false,
+        }),
+      );
+    }
+
+    if (request.safeMode !== false && isAdultCatalogItem(detail)) {
+      throw new CatalogRepositoryError(
+        createAppError({
+          kind: 'unauthorized',
+          messageKey: 'errors:ageRestricted',
           retryable: false,
         }),
       );

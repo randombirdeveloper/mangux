@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLatinScriptTitle, resolveMediaTitle } from '@/i18n/formatters';
 import {
   catalogMediaDetailSchema,
   catalogMediaItemSchema,
@@ -6,10 +7,11 @@ import {
   type CatalogMediaItem,
   type ExternalIdRef,
   type LocalizedOverviewMap,
-  type LocalizedTitleMap,
   type MediaUnit,
   type ProviderId,
 } from '@/types';
+
+export { isLatinScriptTitle, resolveMediaTitle };
 
 export const contentLanguageSchema = z.enum(['tr', 'en', 'original']);
 export type ContentLanguage = z.infer<typeof contentLanguageSchema>;
@@ -31,36 +33,6 @@ export function normalizeCatalogText(raw: string): string {
     .replace(/\u0131/g, 'i')
     .trim()
     .replace(WHITESPACE_PATTERN, ' ');
-}
-
-export function resolveMediaTitle(
-  titles: LocalizedTitleMap,
-  contentLanguage: ContentLanguage,
-): string {
-  if (contentLanguage === 'original') {
-    if (titles.original.trim().length > 0) {
-      return titles.original;
-    }
-    if (titles.en !== undefined && titles.en.trim().length > 0) {
-      return titles.en;
-    }
-    if (titles.tr !== undefined && titles.tr.trim().length > 0) {
-      return titles.tr;
-    }
-    return titles.original;
-  }
-  const preferred = contentLanguage === 'tr' ? titles.tr : titles.en;
-  if (preferred !== undefined && preferred.trim().length > 0) {
-    return preferred;
-  }
-  if (titles.original.trim().length > 0) {
-    return titles.original;
-  }
-  const fallback = contentLanguage === 'tr' ? titles.en : titles.tr;
-  if (fallback !== undefined && fallback.trim().length > 0) {
-    return fallback;
-  }
-  return titles.original;
 }
 
 export function resolveMediaOverview(

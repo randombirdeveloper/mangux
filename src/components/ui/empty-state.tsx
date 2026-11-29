@@ -59,8 +59,8 @@ export function EmptyState({
         <Text
           style={{
             color: colors.muted,
-            fontSize: typography.body.fontSize - 1,
-            lineHeight: typography.body.lineHeight,
+            fontSize: typography.caption.fontSize,
+            lineHeight: typography.caption.lineHeight,
             textAlign: 'center',
           }}
         >

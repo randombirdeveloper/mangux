@@ -23,12 +23,14 @@ import {
   Sheet,
   Skeleton,
   TextInput,
+  useResponsiveLayout,
 } from '@/components/ui';
 import {
   getCategoryAvailability,
   resolveAppErrorTranslation,
   resolveMediaTitle,
   useCatalogRepository,
+  useEffectiveSafeModePreference,
   type CatalogRepository,
 } from '@/features/catalog';
 import { useLanguagePreferencesStore } from '@/i18n';
@@ -100,6 +102,7 @@ export function SearchScreen({
 }: SearchScreenProps): ReactElement {
   const { t } = useTranslation(['common', 'catalog', 'search', 'library', 'errors']);
   const { colors, radii, spacing, typography } = useTheme();
+  const layout = useResponsiveLayout();
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
 
@@ -109,6 +112,7 @@ export function SearchScreen({
   const [filterSheetVisible, setFilterSheetVisible] = useState(false);
   const [statusFilter, setStatusFilter] = useState<SearchReleaseStatusFilter>('all');
   const [sortOrder, setSortOrder] = useState<SearchSortOrder>('relevance');
+  const safeMode = useEffectiveSafeModePreference();
 
   useEffect(() => {
     setCapabilities(repository.getProviderCapabilities());
@@ -123,6 +127,7 @@ export function SearchScreen({
     repository,
     contentLanguage,
     region: discoveryRegion,
+    safeMode,
     pageSize: 12,
   });
 
@@ -181,7 +186,10 @@ export function SearchScreen({
 
   const renderResultCard = useCallback(
     ({ item }: ListRenderItemInfo<CatalogMediaItem>) => {
-      const title = resolveMediaTitle(item.titles, contentLanguage);
+      const title = resolveMediaTitle(item.titles, contentLanguage, {
+        kind: item.kind,
+        aliases: item.aliases,
+      });
       return (
         <MediaCard
           id={item.id}
@@ -285,7 +293,17 @@ export function SearchScreen({
     <View style={[styles.root, { backgroundColor: colors.surface }]}>
       <HeadBar title={t('search:title')} showWordmark />
 
-      <View style={[styles.topControls, { paddingHorizontal: spacing.lg }]}>
+      <View
+        style={[
+          styles.topControls,
+          {
+            width: '100%',
+            maxWidth: layout.maxContentWidth,
+            alignSelf: 'center',
+            paddingHorizontal: layout.horizontalInset,
+          },
+        ]}
+      >
         <Text
           accessibilityRole="header"
           style={{
@@ -375,7 +393,17 @@ export function SearchScreen({
         </View>
       </View>
 
-      <View style={[styles.body, { paddingHorizontal: spacing.lg }]}>
+      <View
+        style={[
+          styles.body,
+          {
+            width: '100%',
+            maxWidth: layout.maxContentWidth,
+            alignSelf: 'center',
+            paddingHorizontal: layout.horizontalInset,
+          },
+        ]}
+      >
         {coverageIncomplete ? (
           <Text
             style={[

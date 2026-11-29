@@ -37,16 +37,33 @@ export type AuthActionResult<T = void> =
       readonly error: AppError;
     };
 
+export type OAuthProviderId = 'google' | 'facebook' | 'apple' | 'discord';
+
 export interface SignInInput {
   readonly email: string;
   readonly password: string;
   readonly rememberMe: boolean;
 }
 
+export interface SignInWithOAuthInput {
+  readonly provider: OAuthProviderId;
+  readonly rememberMe: boolean;
+  readonly redirectTo?: string | undefined;
+}
+
 export interface SignUpInput {
   readonly email: string;
   readonly password: string;
   readonly redirectTo?: string | undefined;
+  readonly birthDate?: string | undefined;
+}
+
+export interface AgePolicySnapshot {
+  readonly birthDate: string | null;
+  readonly isAdult: boolean;
+  readonly requiresBirthDate: boolean;
+  readonly safeMode: boolean;
+  readonly safeModeLocked: boolean;
 }
 
 export interface SignUpOutcome {
@@ -90,11 +107,15 @@ export interface AuthRepository {
   bootstrap(): Promise<AuthBootstrapResult>;
   getCurrentSession(): Promise<AuthSession | null>;
   signInWithPassword(input: SignInInput): Promise<AuthActionResult<AuthSession>>;
+  signInWithOAuth(input: SignInWithOAuthInput): Promise<AuthActionResult<AuthSession>>;
   signUpWithPassword(input: SignUpInput): Promise<AuthActionResult<SignUpOutcome>>;
   resendVerification(email: string, redirectTo?: string): Promise<AuthActionResult<void>>;
   requestPasswordReset(email: string, redirectTo?: string): Promise<AuthActionResult<void>>;
   updatePassword(newPassword: string): Promise<AuthActionResult<void>>;
   verifyCallback(input: VerifyCallbackInput): Promise<AuthActionResult<VerifyCallbackOutcome>>;
+  getAgePolicy(): Promise<AuthActionResult<AgePolicySnapshot>>;
+  setBirthDate(birthDate: string): Promise<AuthActionResult<AgePolicySnapshot>>;
+  setSafeMode(safeMode: boolean): Promise<AuthActionResult<AgePolicySnapshot>>;
   signOut(): Promise<AuthActionResult<void>>;
   setRememberMe(enabled: boolean): Promise<void>;
   isRememberMeEnabled(): boolean;
@@ -190,6 +211,15 @@ export function classifyAuthError(error: unknown): AppError {
     return createAppError({
       kind: 'unauthorized',
       messageKey: 'errors:unauthorized',
+      retryable: false,
+    });
+  }
+
+  if (combined.includes('invalid_birth_date')) {
+    return createAppError({
+      kind: 'validation',
+      messageKey: 'errors:validation',
+      field: 'birthDate',
       retryable: false,
     });
   }

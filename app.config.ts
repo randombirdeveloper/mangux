@@ -100,11 +100,21 @@ export default function createAppConfig({
   const existingIos = isRecord(config.ios) ? config.ios : {};
   const existingAndroid = isRecord(config.android) ? config.android : {};
   const existingExtra = isRecord(config.extra) ? config.extra : {};
+  const existingPlugins = Array.isArray(config.plugins) ? config.plugins : [];
+  const hasWebBrowserPlugin = existingPlugins.some(
+    (plugin) =>
+      plugin === 'expo-web-browser' ||
+      (Array.isArray(plugin) && plugin[0] === 'expo-web-browser'),
+  );
+  const plugins = hasWebBrowserPlugin
+    ? existingPlugins
+    : [...existingPlugins, 'expo-web-browser'];
 
   return {
     ...config,
     name: preset.name,
     scheme: preset.scheme,
+    plugins,
     ios: {
       ...existingIos,
       bundleIdentifier: preset.bundleIdentifier,

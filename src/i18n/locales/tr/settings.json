@@ -85,7 +85,15 @@
     "visibilityTitle": "Profil görünürlüğü",
     "visibilitySubtitle": "Açık profil ayarlarını yönet.",
     "exportSubtitle": "Takip kayıtlarını dosya olarak al.",
-    "deleteSubtitle": "Hesap ve kişisel kayıtlarını yönet."
+    "deleteSubtitle": "Hesap ve kişisel kayıtlarını yönet.",
+    "adultFilterTitle": "18+ içerikleri göster",
+    "adultFilterGuestHint": "Misafir oturumlarında varsayılan olarak gizlidir. Etkinleştirdiğinde 18+ eserler gösterilir.",
+    "adultFilterAdultHint": "Açıkken 18+ eserler katalog ve arama sonuçlarında gösterilir.",
+    "adultFilterLockedHint": "18 yaş altı hesaplarda güvenli mod kilitlidir ve 18+ içerikler gösterilemez.",
+    "adultFilterBadgeHidden": "Gizli",
+    "adultFilterBadgeVisible": "Gösteriliyor",
+    "adultFilterBadgeLocked": "18 yaş altı kilitli",
+    "birthDateMissingHint": "18+ içerik filtresini yönetmek için önce doğum tarihini tamamlaman gerekir."
   },
   "accountDataSheet": {
     "title": "Hesap verileri",

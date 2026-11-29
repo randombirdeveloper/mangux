@@ -39,8 +39,8 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(() => ({ top: 0, right: 0, bottom: 0, left: 0 })),
 }));
 
-jest.mock('@expo/vector-icons', () => ({
-  Ionicons: 'Ionicons',
+jest.mock('@expo/vector-icons/Ionicons', () => ({
+  __esModule: true, default: 'Ionicons',
 }));
 
 jest.mock('expo-image', () => ({
@@ -56,8 +56,12 @@ jest.mock('expo-router', () => ({
 }));
 
 import {
+  INITIAL_AGE_POLICY_STATE,
   LocalPrototypeAuthRepository,
   executeSignIn,
+  hydrateAccountAgePolicy,
+  resolveEffectiveSafeMode,
+  useAgePolicyStore,
   useAuthStore,
 } from '@/features/auth';
 import { SqliteLibraryRepository } from '@/features/library';
@@ -898,5 +902,174 @@ describe('Settings account data export and deletion', () => {
     expect(await tierRepo.listBoards(scopeId)).toHaveLength(0);
     expect(await tierRepo.listOutbox(scopeId)).toHaveLength(0);
     expect(await tierRepo.listBoards('user:other-tier-user')).toHaveLength(1);
+  });
+});
+
+describe('Settings 18+ adult content filter policy', () => {
+  beforeEach(() => {
+    useAuthStore.getState().resetAuthStore();
+    useAgePolicyStore.setState(INITIAL_AGE_POLICY_STATE);
+  });
+
+  it('hides 18+ content by default for guests and allows toggling visibility', () => {
+    expect(useAgePolicyStore.getState().guestShowAdultContent).toBe(false);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'guest',
+        guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(true);
+
+    useAgePolicyStore.getState().setGuestShowAdultContent(true);
+    expect(useAgePolicyStore.getState().guestShowAdultContent).toBe(true);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'guest',
+        guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(false);
+
+    useAgePolicyStore.getState().setGuestShowAdultContent(false);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'guest',
+        guestShowAdultContent: useAgePolicyStore.getState().guestShowAdultContent,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(true);
+  });
+
+  it('locks safe mode for accounts under 18 and prevents unlocking 18+ content', async () => {
+    const secureStore = createMemorySecureStore();
+    const storage = new RememberMeStorageAdapter({
+      driver: secureStore.driver,
+      initialRememberMe: true,
+    });
+    const authRepo = new LocalPrototypeAuthRepository({ storage });
+    const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+    const queryClient = createAppQueryClient();
+
+    await authRepo.signUpWithPassword({
+      email: 'minor@mangux.app',
+      password: 'password123',
+      birthDate: '2012-06-15',
+    });
+
+    await executeSignIn({
+      email: 'minor@mangux.app',
+      password: 'password123',
+      rememberMe: true,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      queryClient,
+    });
+
+    const policyState = useAgePolicyStore.getState();
+    expect(policyState.accountSafeModeLocked).toBe(true);
+    expect(policyState.accountSafeMode).toBe(true);
+    expect(policyState.requiresBirthDate).toBe(false);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'authenticated',
+        guestShowAdultContent: true,
+        accountSafeMode: policyState.accountSafeMode,
+        accountSafeModeLocked: policyState.accountSafeModeLocked,
+      }),
+    ).toBe(true);
+
+    const unlockAttempt = await authRepo.setSafeMode(false);
+    expect(unlockAttempt.ok).toBe(true);
+    if (unlockAttempt.ok) {
+      useAgePolicyStore.getState().applyAccountAgePolicy(unlockAttempt.data);
+    }
+
+    const updated = useAgePolicyStore.getState();
+    expect(updated.accountSafeModeLocked).toBe(true);
+    expect(updated.accountSafeMode).toBe(true);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'authenticated',
+        guestShowAdultContent: true,
+        accountSafeMode: updated.accountSafeMode,
+        accountSafeModeLocked: updated.accountSafeModeLocked,
+      }),
+    ).toBe(true);
+
+    queryClient.clear();
+  });
+
+  it('allows 18+ accounts to toggle safe mode on and off', async () => {
+    const secureStore = createMemorySecureStore();
+    const storage = new RememberMeStorageAdapter({
+      driver: secureStore.driver,
+      initialRememberMe: true,
+    });
+    const authRepo = new LocalPrototypeAuthRepository({ storage });
+    const libraryRepo = new SqliteLibraryRepository(new MemorySqliteDriver());
+    const queryClient = createAppQueryClient();
+
+    await authRepo.signUpWithPassword({
+      email: 'adult@mangux.app',
+      password: 'password123',
+      birthDate: '1998-04-10',
+    });
+
+    await executeSignIn({
+      email: 'adult@mangux.app',
+      password: 'password123',
+      rememberMe: true,
+      authRepository: authRepo,
+      libraryRepository: libraryRepo,
+      queryClient,
+    });
+
+    await hydrateAccountAgePolicy(authRepo);
+    expect(useAgePolicyStore.getState().accountSafeModeLocked).toBe(false);
+    expect(useAgePolicyStore.getState().accountSafeMode).toBe(true);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'authenticated',
+        guestShowAdultContent: false,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(true);
+
+    const showAdultResult = await authRepo.setSafeMode(false);
+    expect(showAdultResult.ok).toBe(true);
+    if (showAdultResult.ok) {
+      useAgePolicyStore.getState().applyAccountAgePolicy(showAdultResult.data);
+    }
+    expect(useAgePolicyStore.getState().accountSafeMode).toBe(false);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'authenticated',
+        guestShowAdultContent: false,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(false);
+
+    const hideAdultResult = await authRepo.setSafeMode(true);
+    expect(hideAdultResult.ok).toBe(true);
+    if (hideAdultResult.ok) {
+      useAgePolicyStore.getState().applyAccountAgePolicy(hideAdultResult.data);
+    }
+    expect(useAgePolicyStore.getState().accountSafeMode).toBe(true);
+    expect(
+      resolveEffectiveSafeMode({
+        authStatus: 'authenticated',
+        guestShowAdultContent: true,
+        accountSafeMode: useAgePolicyStore.getState().accountSafeMode,
+        accountSafeModeLocked: useAgePolicyStore.getState().accountSafeModeLocked,
+      }),
+    ).toBe(true);
+
+    queryClient.clear();
   });
 });

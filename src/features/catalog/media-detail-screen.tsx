@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +13,9 @@ import {
   IconButton,
   SectionHeader,
   Skeleton,
+  useResponsiveLayout,
 } from '@/components/ui';
+import { useAgePolicyStore, useAuth } from '@/features/auth';
 import {
   TrackingEditorSheet,
   buildSeasonNumberMap,
@@ -98,6 +100,7 @@ export function MediaDetailScreen({
     'tierLists',
   ]);
   const { colors, radii, spacing, typography, highContrast } = useTheme();
+  const layout = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const contentLanguage = useLanguagePreferencesStore((state) => state.contentLanguage);
   const discoveryRegion = useLanguagePreferencesStore((state) => state.discoveryRegion);
@@ -125,6 +128,10 @@ export function MediaDetailScreen({
   const { entry, unitProgress } = useMediaTrackingDetail(scopeId, mediaId);
   const trackProgress = useTrackProgress(scopeId);
   const isGuest = isGuestScope(scopeId);
+  const { isAuthenticated, setSafeMode } = useAuth();
+  const accountSafeModeLocked = useAgePolicyStore((state) => state.accountSafeModeLocked);
+  const setGuestShowAdultContent = useAgePolicyStore((state) => state.setGuestShowAdultContent);
+  const [adultUnlocking, setAdultUnlocking] = useState(false);
 
   const entryUnitProgress = unitProgress.filter((record) => record.undoneAt === null);
 
@@ -231,7 +238,10 @@ export function MediaDetailScreen({
 
   const displayTitle =
     item !== null
-      ? resolveMediaTitle(item.titles, contentLanguage)
+      ? resolveMediaTitle(item.titles, contentLanguage, {
+          kind: item.kind,
+          aliases: item.aliases,
+        })
       : entry !== null
         ? entry.snapshotTitle
         : t('navigation:screens.mediaDetail');
@@ -243,6 +253,27 @@ export function MediaDetailScreen({
     item !== null ? resolveMediaOverview(item.overview, contentLanguage, uiLanguage) : null;
   const isRemovedMetadata =
     isTombstoned || (item === null && entry !== null && !entry.isManual && appError?.kind === 'notFound');
+  const isAgeRestricted =
+    appError?.kind === 'unauthorized' &&
+    appError.messageKey === 'errors:ageRestricted' &&
+    item === null;
+
+  const handleEnableAdultViewing = useCallback(async () => {
+    if (adultUnlocking) {
+      return;
+    }
+    setAdultUnlocking(true);
+    try {
+      if (isAuthenticated) {
+        await setSafeMode(false);
+      } else {
+        setGuestShowAdultContent(true);
+      }
+      void refetch();
+    } finally {
+      setAdultUnlocking(false);
+    }
+  }, [adultUnlocking, isAuthenticated, refetch, setGuestShowAdultContent, setSafeMode]);
 
   const buildSnapshot = useCallback((): TrackableMediaSnapshot | null => {
     if (item !== null) {
@@ -250,7 +281,10 @@ export function MediaDetailScreen({
         mediaId: item.id,
         mediaKind: item.kind,
         trackingFormat: item.trackingFormat,
-        title: resolveMediaTitle(item.titles, contentLanguage),
+        title: resolveMediaTitle(item.titles, contentLanguage, {
+          kind: item.kind,
+          aliases: item.aliases,
+        }),
         posterUrl: item.posterUrl,
         totalUnits: item.totalUnits,
         releaseStatus: item.releaseStatus,
@@ -818,7 +852,12 @@ export function MediaDetailScreen({
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={{ paddingBottom: spacing.xxl }}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: layout.maxContentWidth,
+          alignSelf: 'center',
+          paddingBottom: spacing.xxl,
+        }}
         keyboardShouldPersistTaps="handled"
       >
         {isLoading && item === null && entry === null ? (
@@ -829,7 +868,69 @@ export function MediaDetailScreen({
           </View>
         ) : null}
 
-        {!isLoading && isError && item === null && entry === null && catalogErrorMessage !== null ? (
+        {!isLoading && isAgeRestricted ? (
+          <View style={{ padding: spacing.lg }}>
+            <View
+              testID="media-detail-age-restricted"
+              accessibilityRole="alert"
+              accessible
+              style={[
+                styles.firstRecordCard,
+                {
+                  backgroundColor: colors.surfaceRaised,
+                  borderColor: colors.borderSubtle,
+                  borderWidth: highContrast ? 2 : 1,
+                  borderRadius: radii.md,
+                  padding: spacing.lg,
+                  gap: spacing.sm,
+                },
+              ]}
+            >
+              <Text
+                accessibilityRole="header"
+                style={{
+                  color: colors.text,
+                  fontSize: typography.sectionTitle.fontSize,
+                  lineHeight: typography.sectionTitle.lineHeight,
+                  fontWeight: typography.sectionTitle.fontWeight,
+                }}
+              >
+                {t('catalog:detail.ageRestrictedTitle')}
+              </Text>
+              <Text
+                style={{
+                  color: colors.muted,
+                  fontSize: typography.body.fontSize,
+                  lineHeight: typography.body.lineHeight,
+                }}
+              >
+                {isAuthenticated && accountSafeModeLocked
+                  ? t('catalog:detail.ageRestrictedLockedBody')
+                  : t('catalog:detail.ageRestrictedToggleBody')}
+              </Text>
+              {!(isAuthenticated && accountSafeModeLocked) ? (
+                <View style={styles.firstRecordActions}>
+                  <Button
+                    label={t('catalog:detail.ageRestrictedShowAction')}
+                    variant="primary"
+                    loading={adultUnlocking}
+                    onPress={() => {
+                      void handleEnableAdultViewing();
+                    }}
+                    testID="media-detail-show-adult-button"
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        {!isLoading &&
+        isError &&
+        !isAgeRestricted &&
+        item === null &&
+        entry === null &&
+        catalogErrorMessage !== null ? (
           <View style={{ padding: spacing.lg }}>
             <EmptyState
               title={t('errors:notFound')}
@@ -862,7 +963,7 @@ export function MediaDetailScreen({
               onWatchTrailer={() => setTrailerSheetVisible(true)}
             />
 
-            <View style={{ paddingHorizontal: spacing.lg, paddingTop: 14, gap: spacing.lg }}>
+            <View style={{ paddingHorizontal: layout.horizontalInset, paddingTop: spacing.md, gap: spacing.lg }}>
               {isRemovedMetadata ? (
                 <ErrorBanner
                   tone="warning"
@@ -1076,7 +1177,7 @@ export function MediaDetailScreen({
               borderTopWidth: highContrast ? 2 : 1,
               borderTopColor: colors.borderSubtle,
               backgroundColor: colors.surface,
-              paddingHorizontal: spacing.lg,
+              paddingHorizontal: (layout.windowWidth - layout.contentWidth) / 2 + layout.horizontalInset,
               paddingTop: 10,
               paddingBottom: Math.max(insets.bottom, 10),
             },

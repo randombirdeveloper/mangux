@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -34,10 +34,10 @@ export function IconButton({
   testID,
   style,
 }: IconButtonProps): ReactElement {
-  const { colors, highContrast, reduceMotion } = useTheme();
+  const { colors, radii, highContrast, reduceMotion } = useTheme();
   const isSmall = size === 'sm';
-  const boxSize = isSmall ? 36 : 44;
-  const borderRadius = isSmall ? 10 : 13;
+  const boxSize = 44;
+  const borderRadius = isSmall ? radii.sm : radii.md;
   const iconSize = isSmall ? 19 : 21;
 
   const baseBackground =
@@ -64,7 +64,6 @@ export function IconButton({
     <Pressable
       onPress={onPress}
       disabled={disabled || onPress === undefined}
-      hitSlop={isSmall ? 4 : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}

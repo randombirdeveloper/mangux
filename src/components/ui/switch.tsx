@@ -45,6 +45,7 @@ export function Switch({
         styles.row,
         {
           minHeight: MIN_TOUCH_TARGET,
+          minWidth: MIN_TOUCH_TARGET,
           gap: compact ? spacing.xs : spacing.md,
           opacity: disabled ? 0.5 : 1,
         },

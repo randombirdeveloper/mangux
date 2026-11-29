@@ -76,6 +76,16 @@ const sourceTypeSchema = z.enum(['Manga', 'Manhwa', 'Manhua']);
 const httpUrlSchema = z.string().url();
 const adultGenreNames = new Set(['adult', 'hentai', 'smut', 'erotica', 'mature']);
 const DISCOVER_EXCLUDED_GENRES: readonly string[] = ['Hentai', 'Smut', 'Adult'];
+const LATIN_LETTER_PATTERN = /[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0100-\u017E]/;
+const CJK_OR_HANGUL_PATTERN = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF]/;
+
+function isLatinScriptTitle(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  return LATIN_LETTER_PATTERN.test(trimmed) && !CJK_OR_HANGUL_PATTERN.test(trimmed);
+}
 
 const kindBySourceType: Readonly<Record<string, CatalogMediaKind | undefined>> = {
   Manga: 'manga',
@@ -392,6 +402,12 @@ export class MangaUpdatesProvider implements ProviderPort {
         error: { kind: 'notFound', resource: 'mangaupdates-series', retryable: false },
       };
     }
+    if (params.safeMode !== false && hasAdultGenre(parsed.data.genres)) {
+      return {
+        ok: false,
+        error: { kind: 'ageRestricted', resource: 'mangaupdates-series', retryable: false },
+      };
+    }
     const responseMaxAge = result.retention?.cacheMaxAgeSeconds ?? null;
     const retentionCap =
       result.retention?.noStore === true || responseMaxAge === 0 ? null : responseMaxAge;
@@ -541,15 +557,27 @@ export class MangaUpdatesProvider implements ProviderPort {
       .map((title) => cleanMarkupText(title))
       .filter((title) => title.length > 0 && title !== cleanedTitle);
     const titleAliases = [...new Set(cleanedAliases)];
+    const latinTitle = isLatinScriptTitle(cleanedTitle)
+      ? cleanedTitle
+      : (record.associated
+          ?.map((entry) => cleanMarkupText(entry.title))
+          .find((title) => title.length > 0 && isLatinScriptTitle(title)) ??
+        titleAliases.find((title) => isLatinScriptTitle(title)));
+    const isShelfSurface = surface === 'shelf' || surface === 'trending';
     const posterUrl = normalizeHttpUrl(
-      record.image?.url?.original ?? record.image?.url?.thumb ?? null,
+      isShelfSurface
+        ? (record.image?.url?.thumb ?? record.image?.url?.original ?? null)
+        : (record.image?.url?.original ?? record.image?.url?.thumb ?? null),
     );
 
     return {
       id: `mangaupdates:${kind}:${record.series_id}`,
       kind,
       trackingFormat: 'chapter',
-      titles: { original: cleanedTitle },
+      titles: {
+        ...(latinTitle !== undefined ? { en: latinTitle } : {}),
+        original: cleanedTitle,
+      },
       aliases: titleAliases,
       overview: cleanedDescription.length > 0 ? { en: cleanedDescription } : {},
       posterUrl,

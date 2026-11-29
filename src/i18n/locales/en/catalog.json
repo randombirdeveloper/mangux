@@ -147,6 +147,10 @@
     "episodeRatingA11y": "Episode rating {{score}} out of {{scale}}",
     "ratingGridSpoilerHiddenTitle": "Episode title hidden by spoiler protection",
     "ratingGridCloseSelection": "Close selection",
+    "ageRestrictedTitle": "18+ age-restricted content",
+    "ageRestrictedLockedBody": "This title cannot be viewed because safe mode is locked for accounts under 18.",
+    "ageRestrictedToggleBody": "18+ content is currently hidden. You can enable viewing from settings or below.",
+    "ageRestrictedShowAction": "Show 18+ content",
     "ratingTiers": {
       "absoluteCinema": "Absolute Cinema",
       "awesome": "Awesome",

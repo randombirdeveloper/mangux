@@ -19,7 +19,7 @@
     <a href="#teknoloji-yığını">Teknoloji Yığını</a> ·
     <a href="#mimari">Mimari</a> ·
     <a href="#kurulum-ve-geliştirme">Kurulum</a> ·
-    <a href="https://github.com/randombirdeveloper/mangux/releases/tag/v0.1.0">Android Release APK</a> ·
+    <a href="#android-buildleri">Android Buildleri</a> ·
     <a href="#doğrulama-ve-testler">Testler</a> ·
     <a href="#belgeler">Belgeler</a>
   </p>
@@ -37,110 +37,53 @@ Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam
 
 ## Uygulamadan Görüntüler
 
-<p align="center">
-  <img src="docs/screenshots/hero-showcase.png" alt="Mangux Mobil Uygulama Önizleme — Keşfet, Ana Sayfa ve Tier Liste Editörü" width="100%" />
-</p>
+<p align="center"><img src="docs/screenshots/current/hero-showcase.webp" alt="Mangux’un güncel Ana Sayfa, Keşfet ve tier editörü" width="100%" /></p>
+
+29 Kasım 2026 tarihli galeri, son kaynak kodunun çalışan mobil tarayıcı görünümünden alınmıştır. Arayüz Türkçe, tema koyu/siyah/kırmızıdır. Katalog canlı kaynakları kullanır; liste ve tier örnekleri arayüzden oluşturulan yerel misafir kayıtlarıdır. Telefon çerçeveleri sunum amacıyla eklenmiştir. Bu galeri fiziksel cihaz testi kanıtı değildir.
 
 <table>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/01-home.png" alt="Ana Sayfa" width="215" /><br />
-      <sub><strong>Ana Sayfa</strong><br />Öne çıkan carousel, kategori çipleri ve hızlı başlangıç</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/02-discover.png" alt="Keşfet" width="215" /><br />
-      <sub><strong>Keşfet</strong><br />Kategori seçimi, filtre paneli ve canlı katalog grid'i</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/04-media-detail.png" alt="Eser Detayı" width="215" /><br />
-      <sub><strong>Eser Detayı</strong><br />Özet, kaynak puanı, takip durumu ve ilerleme kartı</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/05-library.png" alt="Listeler" width="215" /><br />
-      <sub><strong>Listeler</strong><br />Durum/tür filtreleri, +1 hızlı ilerleme ve Tier girişi</sub>
-    </td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/01-home.webp" alt="Ana Sayfa" width="215" /><br /><strong>Ana Sayfa</strong><br /><sub>Öne çıkanlar ve keşif rafları</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/02-discover.webp" alt="Keşfet" width="215" /><br /><strong>Keşfet</strong><br /><sub>Kategori, tür ve sıralama</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/03-search.webp" alt="Ara" width="215" /><br /><strong>Ara</strong><br /><sub>Başlık ve kategoriyle arama</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/04-detail.webp" alt="Eser detayı" width="215" /><br /><strong>Eser detayı</strong><br /><sub>Kaynak puanı, özet ve takip</sub></td>
   </tr>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/13-tier-list-editor.png" alt="Tier Liste Editörü" width="215" /><br />
-      <sub><strong>Tier Liste Editörü</strong><br />S/A/B/C/D katmanlar, sürükle-bırak ve sıralanmamış havuz</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/06-profile.png" alt="Profil" width="215" /><br />
-      <sub><strong>Profil</strong><br />Yerel izleme süresi özeti, hesap geçişi ve vitrin alanı</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/08-statistics.png" alt="İstatistikler" width="215" /><br />
-      <sub><strong>İstatistikler</strong><br />Toplam izleme süresi, süre kapsamı ve tür dağılımı</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/07-settings.png" alt="Ayarlar" width="215" /><br />
-      <sub><strong>Ayarlar</strong><br />Tema/zemin/vurgu, TR/EN dil-bölge ve erişilebilirlik</sub>
-    </td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/05-library.webp" alt="Listeler" width="215" /><br /><strong>Listeler</strong><br /><sub>İlerleme ve hızlı işlemler</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/09-tier-editor.webp" alt="Tier listeleri" width="215" /><br /><strong>Tier listeleri</strong><br /><sub>Özelleştirilebilir katmanlar</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/06-profile.webp" alt="Profil" width="215" /><br /><strong>Profil</strong><br /><sub>Yerel özet ve paylaşım tercihleri</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/08-statistics.webp" alt="İstatistikler" width="215" /><br /><strong>İstatistikler</strong><br /><sub>Süre, hedefler ve günlük</sub></td>
   </tr>
 </table>
 
-> **Not:** Tüm ekran görüntüleri telefon çözünürlüğünde (`dark + black + red` teması, Türkçe arayüz) ve telefon mockup çerçevesinde hazırlanmıştır; ilk seri çalışan Android derlemesinden (`app.mangux.mobile.dev`), detay/takip görselleri ise canlı Supabase (`catalog-api` · TMDB & Kitsu) verisine bağlı mobil görünümünden alınmıştır.
+<details>
+  <summary>Ayarlar ve erişilebilirlik</summary>
+  <p align="center"><img src="docs/screenshots/current/07-settings.webp" alt="Tema, dil ve erişilebilirlik ayarları" width="260" /></p>
+  <p>Açık/koyu/sistem teması, zemin ve vurgu seçimi, büyük yazı, yüksek kontrast ve azaltılmış hareket.</p>
+</details>
 
-### Yeni Eser Detayı · Fragman, Kadro ve Bölüm Puan Tablosu (Canlı Veri)
+Görseller WebP olarak saklanır. [Tasarım düzeltmeleri ve doğrulama kaydı](docs/design-review.md), küçük ekran ve büyük yazı örneklerini de içerir.
 
-<table>
-  <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/15-media-detail-cast-trailer.png" alt="Breaking Bad — Fragmanı izle, Özet ve Oyuncular/Karakterler" width="215" /><br />
-      <sub><strong>Fragman &amp; Oyuncu Kadrosu (TMDB)</strong><br /><em>Fragmanı izle</em> eylemi, özet ve karakter/bölüm sayılı oyuncu kartları</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/16-episode-rating-table.png" alt="Breaking Bad — 7 Kademeli Bölüm Puan Tablosu" width="215" /><br />
-      <sub><strong>Bölüm Puan Tablosu</strong><br />7 kademeli renkli lejant (<em>Başyapıt → Berbat</em>), özet ve Sezon × Bölüm matrisi</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/18-episode-ratings-inspector.png" alt="Sezon Ortalamaları, Spoiler Korumalı Bölüm İnceleyici ve Bölüm Puan Rozetleri" width="215" /><br />
-      <sub><strong>Sezon Ortalamaları &amp; İnceleyici</strong><br />Sezon ortalamaları, spoiler korumalı hücre inceleyici ve puan rozetleri</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/17-anime-voice-cast.png" alt="Attack on Titan — Canlı Kitsu Anime, Fragman ve Japonca Seslendirmen Kadrosu" width="215" /><br />
-      <sub><strong>Anime &amp; Seslendirmenler (Kitsu)</strong><br />Canlı anime detayı ve <code>JP</code> dil rozetli seslendirmen/karakter kartları</sub>
-    </td>
-  </tr>
-</table>
+## Android Buildleri
 
-### Takip Derinliği · Kişi Detayı, Gelişmiş Aktarım, Etiketler, Günlük ve Takvim
+[Güncel Android ön sürümü ve tüm indirmeler](https://github.com/randombirdeveloper/mangux/releases/tag/v0.1.0-optimized.1). Paketler test imzalıdır.
 
-<table>
-  <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/14-person-detail.png" alt="Oyuncu Detayı" width="215" /><br />
-      <sub><strong>Oyuncu / Sanatçı Detayı</strong><br />TMDB &amp; Kitsu kişi bilgisi, biyografi ve filtrelenebilir yapımlar</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/19-csv-import-advanced.png" alt="Gelişmiş CSV İçe Aktarma" width="215" /><br />
-      <sub><strong>Gelişmiş CSV Aktarımı</strong><br />Dosya seçici, sütun eşleme, durum/puan/etiket ve çakışma önizleme</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/20-library-tags.png" alt="Koleksiyon Etiketleri ve Listeler" width="215" /><br />
-      <sub><strong>Etiketler &amp; Toplu İşlem</strong><br />Sayfalı liste, başlangıç/özel etiket filtreleri ve çoklu seçim</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/21-what-next.png" alt="Sırada Ne İzlesem?" width="215" /><br />
-      <sub><strong>“Şimdi ne izlesem?”</strong><br />Kategori, uzunluk kovası ve rastgele öneri seçici</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/22-statistics-goals-journal.png" alt="Aylık Hedefler ve İstatistik Özeti" width="215" /><br />
-      <sub><strong>İsteğe Bağlı Aylık Hedefler</strong><br />Aylık film, bölüm ve chapter hedef ilerleme çubukları</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/23-statistics-journal-calendar.png" alt="İzleme ve Okuma Günlüğü Takvimi" width="215" /><br />
-      <sub><strong>İzleme / Okuma Günlüğü</strong><br />Geri alınanları dışlayan günlük takvim, aylık özet ve yıllık rapor</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/24-release-calendar.png" alt="Doğrulanmış Yayın Takvimi" width="215" /><br />
-      <sub><strong>Yayın Takvimi &amp; Hatırlatıcı</strong><br />Yalnız doğrulanmış sağlayıcı tarihleri ve başlık bazlı hatırlatma</sub>
-    </td>
-  </tr>
-</table>
+`npm run build:android`, `.env` ve süreç ortamındaki istemci yapılandırmasıyla production/remote release derlemeleri üretir. JDK, Android SDK ve NDK kurulumu gerekir. Katalog/Supabase istemci değerleri eksikse derleme başlamaz. Ayrıcalıklı sunucu anahtarları istemciye konmaz.
+
+Yerel çıktılar `releases/v0.1.0-optimized/` altında saklanır:
+
+| Dosya | Kullanım |
+| --- | --- |
+| [ARM64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-arm64-v8a-release.apk) | Güncel Android telefonların çoğu |
+| [ARMv7 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-armeabi-v7a-release.apk) | 32 bit ARM cihazlar |
+| [x86_64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-x86_64-release.apk) | x86_64 Android emülatörleri ve cihazları |
+| [Universal APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-universal-release.apk) | Desteklenen mimariler için tek dosya |
+| [AAB](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-release.aab) | Mağazada cihaz başına paket oluşturma girdisi |
+| `SHA256SUMS.txt` / `manifest.json` | Dosya bütünlüğü ve boyut kaydı |
+
+R8 kod küçültme, kaynak küçültme, Hermes, JavaScript/native kütüphane sıkıştırması ve yalnız kullanılan ikon ailesi uygulanır. ABI başına APK, universal APK’dan daha küçüktür. AAB dosya boyutu, cihazın indirme veya kurulum boyutu değildir. Ölçümler [Android release raporunda](docs/android-release.md) bulunur.
+
+Yerel çıktılar mevcut test imzasını kullanır; mağazaya yayımlanmış yeni sürüm değildir. Dağıtım ve mevcut kurulumları güncelleme için sürüm kodu ile kalıcı yayın imzası ayrıca yönetilmelidir. iOS derlemesi macOS/Xcode ve uygun imzalama ortamı gerektirir.
 
 ---
 
@@ -256,9 +199,9 @@ mangux/
 │   │   ├── public-profile/       # Açık profil SSR HTML/JSON ve .well-known manifestleri
 │   │   ├── public-tiers/         # Paylaşılan tier listesi/şablon HTML/JSON, bildirim ve engelleme
 │   │   └── account-lifecycle/    # Hesap dışa aktarma ve silme yaşam döngüsü işçisi
-│   ├── migrations/               # 10 artımlı Postgres şema, RLS, RPC, tier listesi ve detay zenginleştirme migration'ı
+│   ├── migrations/               # 12 artımlı Postgres şema, RLS, RPC, tier listesi ve detay zenginleştirme migration'ı
 │   └── tests/                    # pgTAP veritabanı RLS/RPC testleri ve Edge Function testleri
-├── .maestro/                     # 8 mobil E2E test akışı (büyük kitaplık ve benchmark dahil)
+├── .maestro/                     # 9 mobil E2E test akışı (büyük kitaplık ve benchmark dahil)
 ├── docs/                         # Web kapsamı, sağlayıcı izin matrisi, ölçüm protokolü, sürüm runbook'u, ekran görüntüleri
 ├── scripts/                      # Kod kuralları, i18n tutarlılık, yerel benchmark ve varlık üretim betikleri
 └── assets/                       # Uygulama ikonu, adaptive icon ve splash varlıkları
@@ -310,7 +253,10 @@ npm start            # Expo geliştirme sunucusu
 npm run android      # Android emülatör / cihaz
 npm run ios          # iOS simülatör / cihaz
 npm run web          # Tarayıcı UI önizlemesi (oturum içi bellek SQLite)
+npm run screenshots  # Çalışan localhost:8081 üzerinden güncel galeri
 ```
+
+Görsel betiği yeni bir tarayıcı oturumu açar; arayüzden yerel takip ve tier örnekleri oluşturur. Ham görüntüler `screenshots/current/`, telefon çerçeveli WebP görselleri `docs/screenshots/current/` altına yazılır. Windows’ta kurulu Chrome, diğer ortamlarda `npx playwright install chromium` ile kurulan tarayıcı kullanılır.
 
 ### 4. Yerel Supabase (İsteğe Bağlı)
 
@@ -330,6 +276,8 @@ Tek komutla tüm statik denetimleri ve Jest test paketini çalıştırabilirsini
 npm run verify
 ```
 
+Son doğrulama: 40 dosyada 426 test, uygulama/Edge TypeScript, ESLint, kaynak kuralları ve 13 namespace için TR/EN uyumu geçti. Fiziksel Android/iOS ve VoiceOver/TalkBack kabulü ayrıca izlenir.
+
 | Komut | Ne Yapar? |
 | --- | --- |
 | `npm run typecheck` | Uygulama kaynak kodu için katı TypeScript kontrolü (`tsc --noEmit`) |
@@ -337,7 +285,7 @@ npm run verify
 | `npm run lint` | ESLint 9 kod kalitesi denetimi |
 | `npm run check:rules` | Proje mimari ve kod kuralları doğrulaması (`scripts/check-code-rules.mjs`) |
 | `npm run check:i18n` | TR/EN çeviri anahtarı, değişken ve çoğul tutarlılığı (`scripts/check-i18n.mjs`) |
-| `npm test` | 39 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 395 test (`jest --runInBand`) |
+| `npm test` | 40 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 426 test (`jest --runInBand`) |
 | `node scripts/benchmark-performance.mjs` | 1500 kitaplık kaydı, 5000 birim ilerlemesi ve 150×20 tier panosu için yerel SQLite/arama/tier kıyaslaması |
 | `npm run export:web` | Metro web bundle üretimi (`dist/`) doğrulaması |
 | `npm run db:test` | 2 pgTAP dosyasında 172 RLS/RPC veritabanı doğrulaması (`supabase test db`) |
@@ -345,7 +293,7 @@ npm run verify
 
 ### Otomasyon ve CI Kapsamı
 - **GitHub Actions (`.github/workflows/ci.yml`):** Her push ve PR'da `verify` (`typecheck`, `typecheck:edge`, `lint`, `check:rules`, `check:i18n`, Maestro YAML doğrulaması, `benchmark-performance.mjs`, `test`, `export:web`) ve `supabase-db` (`supabase start`, `supabase test db`, `database.types.ts` şema drift kontrolü) işlerini, elle tetiklendiğinde ise Android emülatör üzerinde Maestro kabul işini (`android-maestro-acceptance`) çalıştırır.
-- **Maestro E2E (`.maestro/`):** Misafir çevrimdışı takip, arama iptali, tema/dil/erişilebilirlik, oturum & misafir aktarımı, devam et & geçmiş, senkron çakışması & hesap yaşam döngüsü, tier listeleri ve büyük kitaplık/kıyaslama senaryosu için 8 uçtan uca mobil akış içerir.
+- **Maestro E2E (`.maestro/`):** Misafir çevrimdışı takip, arama iptali, tema/dil/erişilebilirlik, oturum & misafir aktarımı, devam et & geçmiş, senkron çakışması & hesap yaşam döngüsü, tier listeleri ve büyük kitaplık/kıyaslama senaryosu ve büyük yazı/form/onay erişilebilirliği için 9 uçtan uca mobil akış içerir.
 
 ---
 
@@ -357,6 +305,8 @@ npm run verify
 | [architecture.md](architecture.md) | Sistem mimarisi, Postgres & SQLite şeması, katalog/cache bütçesi, RLS ve senkron tasarımı |
 | [road.md](road.md) | Aşama 0–5 ve tier listesi teslim durumu, çıkış kanıtları ve açık bağımlılıklar |
 | [research.md](research.md) | Dış katalog sağlayıcı araştırması ve veri kullanım kararları |
+| [docs/android-release.md](docs/android-release.md) | Mimariye özel buildler, boyut ölçümleri ve doğrulama |
+| [docs/design-review.md](docs/design-review.md) | Tasarım düzeltmeleri ve görsel kabul kaydı |
 | [docs/web-scope.md](docs/web-scope.md) | Herkese açık profil / tier web fallback yüzeyi, `.well-known` manifestleri ve Expo Web kapsamı |
 | [docs/provider-policy-matrix.md](docs/provider-policy-matrix.md) | Sağlayıcı bazlı saklama, görsel, indeksleme, atıf ve kill-switch politika matrisi |
 | [docs/measurement-protocol.md](docs/measurement-protocol.md) | Referans cihaz, soğuk açılış, arama gecikmesi ve kare süresi ölçüm protokolü |

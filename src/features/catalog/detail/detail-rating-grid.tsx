@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -59,10 +59,17 @@ export function DetailRatingGrid({
     radii,
     spacing,
     typography,
+    textScaleMultiplier,
     highContrast,
     reduceMotion,
   } = useTheme();
   const { ratingTierColors } = theme;
+  const tileScaleFactor = Math.min(textScaleMultiplier, 1.2);
+  const multiSeasonTileWidth = Math.round(MULTI_SEASON_TILE_WIDTH * tileScaleFactor);
+  const multiSeasonTileHeight = Math.round(MULTI_SEASON_TILE_HEIGHT * tileScaleFactor);
+  const rowLabelWidth = Math.round(ROW_LABEL_WIDTH * tileScaleFactor);
+  const singleSeasonMinWidth = Math.round(56 * tileScaleFactor);
+  const singleSeasonMinHeight = Math.round(48 * tileScaleFactor);
 
   const matrix = useMemo(
     () => buildEpisodeRatingMatrix(seasons, episodeUnits),
@@ -576,11 +583,11 @@ export function DetailRatingGrid({
             >
               <View style={styles.matrixTable}>
                 <View style={styles.matrixRow}>
-                  <View style={styles.rowLabelBox} />
+                  <View style={[styles.rowLabelBox, { width: rowLabelWidth }]} />
                   {matrix.columns.map((column) => (
                     <View
                       key={`header-${column.seasonNumber}`}
-                      style={styles.seasonHeaderCell}
+                      style={[styles.seasonHeaderCell, { width: multiSeasonTileWidth }]}
                     >
                       <Text
                         style={{
@@ -601,7 +608,7 @@ export function DetailRatingGrid({
 
                 {visibleMultiRows.items.map((episodeNumber) => (
                   <View key={`row-${episodeNumber}`} style={styles.matrixRow}>
-                    <View style={styles.rowLabelBox}>
+                    <View style={[styles.rowLabelBox, { width: rowLabelWidth }]}>
                       <Text
                         style={{
                           color: colors.muted,
@@ -624,7 +631,13 @@ export function DetailRatingGrid({
                         return (
                           <View
                             key={`empty-${column.seasonNumber}-${episodeNumber}`}
-                            style={styles.emptyMatrixTile}
+                            style={[
+                              styles.emptyMatrixTile,
+                              {
+                                width: multiSeasonTileWidth,
+                                height: multiSeasonTileHeight,
+                              },
+                            ]}
                           />
                         );
                       }
@@ -658,6 +671,8 @@ export function DetailRatingGrid({
                             return [
                               styles.multiSeasonTile,
                               {
+                                width: multiSeasonTileWidth,
+                                minHeight: multiSeasonTileHeight,
                                 backgroundColor: swatch.background,
                                 borderRadius: radii.xs,
                                 borderColor: isSelected
@@ -704,7 +719,7 @@ export function DetailRatingGrid({
                     },
                   ]}
                 >
-                  <View style={styles.rowLabelBox}>
+                  <View style={[styles.rowLabelBox, { width: rowLabelWidth }]}>
                     <Text
                       style={{
                         color: colors.muted,
@@ -727,6 +742,7 @@ export function DetailRatingGrid({
                         style={[
                           styles.seasonAvgBadge,
                           {
+                            width: multiSeasonTileWidth,
                             backgroundColor: avgSwatch.background,
                             borderColor: avgSwatch.border,
                             borderWidth: highContrast ? 1.5 : 1,
@@ -801,6 +817,8 @@ export function DetailRatingGrid({
                       return [
                         styles.singleSeasonTile,
                         {
+                          minWidth: singleSeasonMinWidth,
+                          minHeight: singleSeasonMinHeight,
                           backgroundColor: swatch.background,
                           borderRadius: radii.xs,
                           borderColor: isSelected

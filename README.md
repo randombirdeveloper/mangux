@@ -1,158 +1,162 @@
 <div align="center">
-  <img src="assets/icon.png" alt="Mangux Logo" width="96" height="96" />
+  <img src="assets/icon.png" alt="Mangux" width="72" height="72" />
   <h1>Mangux</h1>
   <p>
-    <strong>Film, dizi, anime, manga, manhwa ve manhua için ortak keşif, fragman/kadro/bölüm puan tablosu, çevrimdışı-öncelikli kişisel takip, tier listeleri ve paylaşılabilir profil sunan mobil uygulama.</strong>
+    <strong>Offline-first unified tracking, discovery, episode ratings, tier lists, and shareable profiles for movies, TV shows, anime, manga, manhwa, and manhua.</strong><br />
+    <sub>Local SQLite-first experience with optional Supabase cloud sync and deep-linked public profiles.</sub>
   </p>
-  <p>
-    <img src="https://img.shields.io/badge/Expo-SDK%2055-000020?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 55" />
-    <img src="https://img.shields.io/badge/React%20Native-0.83-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React Native 0.83" />
-    <img src="https://img.shields.io/badge/TypeScript-5.8%20Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript Strict" />
-    <img src="https://img.shields.io/badge/Supabase-Postgres%20%2B%20Edge-3FCF8E?style=flat-square&logo=supabase&logoColor=black" alt="Supabase" />
-    <img src="https://img.shields.io/badge/SQLite-Offline--First-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite Offline-First" />
-    <img src="https://img.shields.io/badge/i18n-TR%20%7C%20EN-E11D48?style=flat-square" alt="i18n TR / EN" />
-    <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="GPL-3.0 License" />
+
+  <br />
+
+  <p align="center">
+    <a href="#technology-stack"><img src="https://img.shields.io/badge/Expo_SDK_55-0F172A?style=for-the-badge&logo=expo&logoColor=E2E8F0" alt="Expo SDK 55" height="24" /></a>&nbsp;<a href="#technology-stack"><img src="https://img.shields.io/badge/React_Native_0.83-0F172A?style=for-the-badge&logo=react&logoColor=38BDF8" alt="React Native 0.83" height="24" /></a>&nbsp;<a href="#technology-stack"><img src="https://img.shields.io/badge/TypeScript_5.8-0F172A?style=for-the-badge&logo=typescript&logoColor=60A5FA" alt="TypeScript 5.8 Strict" height="24" /></a>&nbsp;<a href="#architecture"><img src="https://img.shields.io/badge/Supabase-0F172A?style=for-the-badge&logo=supabase&logoColor=34D399" alt="Supabase" height="24" /></a>&nbsp;<a href="#architecture"><img src="https://img.shields.io/badge/SQLite_Offline--First-0F172A?style=for-the-badge&logo=sqlite&logoColor=38BDF8" alt="SQLite Offline-First" height="24" /></a>&nbsp;<a href="#license"><img src="https://img.shields.io/badge/GPL--3.0-0F172A?style=for-the-badge&logo=gnu&logoColor=F87171" alt="GPL-3.0 License" height="24" /></a>
   </p>
+
+  <br />
+
   <p>
-    <a href="#uygulamadan-görüntüler">Ekran Görüntüleri</a> ·
-    <a href="#öne-çıkan-özellikler">Özellikler</a> ·
-    <a href="#teknoloji-yığını">Teknoloji Yığını</a> ·
-    <a href="#mimari">Mimari</a> ·
-    <a href="#kurulum-ve-geliştirme">Kurulum</a> ·
-    <a href="#android-buildleri">Android Buildleri</a> ·
-    <a href="#doğrulama-ve-testler">Testler</a> ·
-    <a href="#belgeler">Belgeler</a>
+    <sub>
+      <a href="#preview">Preview</a> &nbsp;·&nbsp;
+      <a href="#android-builds">Android Builds</a> &nbsp;·&nbsp;
+      <a href="#highlights">Features</a> &nbsp;·&nbsp;
+      <a href="#technology-stack">Tech Stack</a> &nbsp;·&nbsp;
+      <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+      <a href="#setup-and-development">Setup</a> &nbsp;·&nbsp;
+      <a href="#verification-and-testing">Tests</a> &nbsp;·&nbsp;
+      <a href="#documentation">Docs</a>
+    </sub>
   </p>
 </div>
 
+<br />
+
+## Overview
+
+**Mangux** brings viewing and reading habits across six media categories together inside a single **offline-first** Expo mobile application. Users can start tracking immediately without an account using an on-device **SQLite** database; when signing in with **Supabase**, local entries can be previewed before merging to the cloud, synchronized across devices, organized into custom **tier lists and reusable templates**, and shared via privacy-first public profiles.
+
+The codebase is built around strict data privacy, provider license compliance, complete cross-account isolation, and deterministic progress and statistics rules.
+
 ---
 
-## Genel Bakış
+## Preview
 
-**Mangux**, farklı medya türlerindeki izleme ve okuma alışkanlıklarını tek bir yerel-öncelikli (*offline-first*) Expo uygulamasında birleştirir. Kullanıcılar hesap oluşturmadan cihaz içi **SQLite** veritabanıyla anında takip başlatabilir; **Supabase** hesabı açtıklarında yerel kayıtlarını önizleyerek buluta aktarabilir, cihazlar arasında senkronize edebilir, kişisel **tier listeleri / şablonlar** oluşturabilir ve herkese açık profil ile paylaşabilir.
+<p align="center">
+  <img src="docs/screenshots/current/hero-showcase.webp" alt="Mangux Home, Discover, and Tier Editor showcase" width="100%" />
+</p>
 
-Uygulama, veri gizliliği, sağlayıcı lisans sınırları, hesaplar arası tam izolasyon ve deterministik ilerleme/istatistik kuralları üzerine kuruludur.
-
----
-
-## Uygulamadan Görüntüler
-
-<p align="center"><img src="docs/screenshots/current/hero-showcase.webp" alt="Mangux’un güncel Ana Sayfa, Keşfet ve tier editörü" width="100%" /></p>
-
-29 Kasım 2026 tarihli galeri, son kaynak kodunun çalışan mobil tarayıcı görünümünden alınmıştır. Arayüz Türkçe, tema koyu/siyah/kırmızıdır. Katalog canlı kaynakları kullanır; liste ve tier örnekleri arayüzden oluşturulan yerel misafir kayıtlarıdır. Telefon çerçeveleri sunum amacıyla eklenmiştir. Bu galeri fiziksel cihaz testi kanıtı değildir.
+> [!NOTE]
+> The gallery captures the live mobile web view with live catalog sources and locally created guest entries and tier lists. Phone frames are added for presentation; physical device validation is tracked separately.
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/current/01-home.webp" alt="Ana Sayfa" width="215" /><br /><strong>Ana Sayfa</strong><br /><sub>Öne çıkanlar ve keşif rafları</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/02-discover.webp" alt="Keşfet" width="215" /><br /><strong>Keşfet</strong><br /><sub>Kategori, tür ve sıralama</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/03-search.webp" alt="Ara" width="215" /><br /><strong>Ara</strong><br /><sub>Başlık ve kategoriyle arama</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/04-detail.webp" alt="Eser detayı" width="215" /><br /><strong>Eser detayı</strong><br /><sub>Kaynak puanı, özet ve takip</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/01-home.webp" alt="Home" width="215" /><br /><strong>Home</strong><br /><sub>Featured titles &amp; discovery shelves</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/02-discover.webp" alt="Discover" width="215" /><br /><strong>Discover</strong><br /><sub>Category, genre &amp; sorting</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/03-search.webp" alt="Search" width="215" /><br /><strong>Search</strong><br /><sub>Title &amp; category search</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/04-detail.webp" alt="Media Detail" width="215" /><br /><strong>Media Detail</strong><br /><sub>Ratings, synopsis &amp; tracking</sub></td>
   </tr>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/current/05-library.webp" alt="Listeler" width="215" /><br /><strong>Listeler</strong><br /><sub>İlerleme ve hızlı işlemler</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/09-tier-editor.webp" alt="Tier listeleri" width="215" /><br /><strong>Tier listeleri</strong><br /><sub>Özelleştirilebilir katmanlar</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/06-profile.webp" alt="Profil" width="215" /><br /><strong>Profil</strong><br /><sub>Yerel özet ve paylaşım tercihleri</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/current/08-statistics.webp" alt="İstatistikler" width="215" /><br /><strong>İstatistikler</strong><br /><sub>Süre, hedefler ve günlük</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/05-library.webp" alt="Library" width="215" /><br /><strong>Library</strong><br /><sub>Progress &amp; quick actions</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/09-tier-editor.webp" alt="Tier Lists" width="215" /><br /><strong>Tier Lists</strong><br /><sub>Customizable drag-and-drop tiers</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/06-profile.webp" alt="Profile" width="215" /><br /><strong>Profile</strong><br /><sub>Local summary &amp; sharing controls</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/current/08-statistics.webp" alt="Statistics" width="215" /><br /><strong>Statistics</strong><br /><sub>Watch time, goals &amp; activity log</sub></td>
   </tr>
 </table>
 
 <details>
-  <summary>Ayarlar ve erişilebilirlik</summary>
-  <p align="center"><img src="docs/screenshots/current/07-settings.webp" alt="Tema, dil ve erişilebilirlik ayarları" width="260" /></p>
-  <p>Açık/koyu/sistem teması, zemin ve vurgu seçimi, büyük yazı, yüksek kontrast ve azaltılmış hareket.</p>
+  <summary><strong>Settings &amp; Accessibility</strong></summary>
+  <br />
+  <p align="center"><img src="docs/screenshots/current/07-settings.webp" alt="Theme, language, and accessibility settings" width="260" /></p>
+  <p align="center"><sub>Light/dark/system themes, surface &amp; accent selectors, large typography, high contrast, and reduced motion.</sub></p>
 </details>
 
-Görseller WebP olarak saklanır. [Tasarım düzeltmeleri ve doğrulama kaydı](docs/design-review.md), küçük ekran ve büyük yazı örneklerini de içerir.
+All showcase images are stored as WebP. See [docs/design-review.md](docs/design-review.md) for compact-screen and large-font verification notes.
 
-## Android Buildleri
+---
 
-[Güncel Android ön sürümü ve tüm indirmeler](https://github.com/randombirdeveloper/mangux/releases/tag/v0.1.0-optimized.1). Paketler test imzalıdır.
+## Android Builds
 
-`npm run build:android`, `.env` ve süreç ortamındaki istemci yapılandırmasıyla production/remote release derlemeleri üretir. JDK, Android SDK ve NDK kurulumu gerekir. Katalog/Supabase istemci değerleri eksikse derleme başlamaz. Ayrıcalıklı sunucu anahtarları istemciye konmaz.
+Download the latest test-signed Android pre-release from [GitHub Releases (`v0.1.0-optimized.1`)](https://github.com/randombirdeveloper/mangux/releases/tag/v0.1.0-optimized.1).
 
-Yerel çıktılar `releases/v0.1.0-optimized/` altında saklanır:
+`npm run build:android` builds production/remote releases using `.env` and process environment variables (requires JDK, Android SDK, and NDK). Builds fail fast if required client catalog or Supabase values are missing, and privileged server secrets are never embedded in the client bundle.
 
-| Dosya | Kullanım |
+| Artifact | Purpose |
 | --- | --- |
-| [ARM64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-arm64-v8a-release.apk) | Güncel Android telefonların çoğu |
-| [ARMv7 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-armeabi-v7a-release.apk) | 32 bit ARM cihazlar |
-| [x86_64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-x86_64-release.apk) | x86_64 Android emülatörleri ve cihazları |
-| [Universal APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-universal-release.apk) | Desteklenen mimariler için tek dosya |
-| [AAB](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-release.aab) | Mağazada cihaz başına paket oluşturma girdisi |
-| `SHA256SUMS.txt` / `manifest.json` | Dosya bütünlüğü ve boyut kaydı |
+| [ARM64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-arm64-v8a-release.apk) | Most modern Android devices |
+| [ARMv7 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-armeabi-v7a-release.apk) | 32-bit ARM devices |
+| [x86_64 APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-x86_64-release.apk) | x86_64 Android emulators and devices |
+| [Universal APK](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-universal-release.apk) | Single package covering all supported ABIs |
+| [AAB](https://github.com/randombirdeveloper/mangux/releases/download/v0.1.0-optimized.1/mangux-v0.1.0-release.aab) | Play Store bundle for per-device split generation |
+| `SHA256SUMS.txt` / `manifest.json` | Integrity checksums and bundle size inventory |
 
-R8 kod küçültme, kaynak küçültme, Hermes, JavaScript/native kütüphane sıkıştırması ve yalnız kullanılan ikon ailesi uygulanır. ABI başına APK, universal APK’dan daha küçüktür. AAB dosya boyutu, cihazın indirme veya kurulum boyutu değildir. Ölçümler [Android release raporunda](docs/android-release.md) bulunur.
-
-Yerel çıktılar mevcut test imzasını kullanır; mağazaya yayımlanmış yeni sürüm değildir. Dağıtım ve mevcut kurulumları güncelleme için sürüm kodu ile kalıcı yayın imzası ayrıca yönetilmelidir. iOS derlemesi macOS/Xcode ve uygun imzalama ortamı gerektirir.
+Builds apply R8 code shrinking, resource shrinking, Hermes, JS/native library compression, and icon-set trimming. See [docs/android-release.md](docs/android-release.md) for ABI size benchmarks.
 
 ---
 
-## Öne Çıkan Özellikler
+## Highlights
 
-### 6 Medya Türünde Ortak Keşif, Zengin Eser Detayı ve Takip
-- **Çoklu kaynak canlı katalog:** Politika ve kota korumalı sunucu adaptörleriyle film ve dizilerde **TMDB**, anime ve manga ailesinde **Kitsu** (`no-store`), manga/manhwa/manhua tarafında **MangaUpdates** (`no-store`) desteği.
-- **Fragman izleme (Gömülü + Harici):** Film, dizi ve animelerde uygulama içi gömülü YouTube/Vimeo oynatıcı (`react-native-webview` / web `<iframe>`, `youtube-nocookie.com`), çoklu fragman seçici ve tek dokunuşla **YouTube’da aç** yedeği.
-- **Oyuncu / seslendirmen ve karakter kadrosu:** Özetin hemen altında portreli yatay `FlatList` kadro şeridi, karakter adları, dizilerde bölüm sayısı, animelerde seslendirme dili rozeti (`JP`/`EN`) ve **Tümünü gör** tam kadro sayfası.
-- **Bölüm bazlı puanlar ve 7 kademeli puan tablosu:** Dizi ve puanlı animelerde *Başyapıt (9,7+)*, *Efsane (9,0–9,6)*, *Harika (8,0–8,9)*, *İyi (7,0–7,9)*, *Orta (6,0–6,9)*, *Kötü (5,0–5,9)* ve *Berbat (<5,0)* renk kademeleriyle Sezon × Bölüm matrisi, tek sezonluk kompakt ızgara, sezon ortalamaları, `(i)` eşik bilgisi, spoiler korumalı bölüm inceleyici ve bölüm satırı puan rozetleri. Puan sağlamayan kaynaklarda tablo boş kalmak yerine temiz biçimde gizlenir.
-- **Türe özgü ilerleme modeli:** Film için ikili tamamlama; dizi ve anime için sezon/bölüm, özel bölüm (*special/OVA*), *buraya kadar işaretle* ve spoiler kontrollü birim listesi; manga, manhwa ve manhua için chapter/cilt, kesirli chapter (ör. `12.5`) ve bilinmeyen toplam (`null`) desteği.
-- **Tekrar turları ve geri alma:** Yeniden izleme turları (`run_id`) geçmişi koruyarak ayrı sayılır; geri alma yalnızca ilgili katkıyı tersine çevirir.
-- **Kişisel alanlar, koleksiyon etiketleri ve elle ekleme:** `0–10` yarım adımlı puan (iç ölçek `0–100` / `null`), favori, özel not, vitrin seçimi, başlangıç/özel koleksiyon etiketleri (`local_entry_tags`), çoklu seçimle toplu etiket ve durum güncelleme, “Şimdi ne izlesem?” yerel seçicisi ve katalogda bulunmayan eserler için 6 türü de kapsayan özel manuel ekleme.
-- **Büyük kitaplık performansı & doğrulanmış yayın takvimi:** `limit/offset` tabanlı sayfalı okuma, SQL düzeyinde sayaçlar ve akıllı filtreler (`unfinished`, `stale`), ortak TanStack Query detay/tembel IMDb yüklemesi, üst üste yenilemelerde eski yanıt koruması ve yalnız sağlayıcıdan gelen doğrulanmış tarihlerle çalışan yayın takvimi + isteğe bağlı hatırlatıcı tercihleri.
-- **İptal edilebilir arama:** ~300 ms debounce, `AbortSignal` iptali, kategori/sorgu bazlı cursor anahtarı, Türkçe `I/İ/ı/i` duyarlı indeksleme ve çevrimdışı kitaplık arama yedeği.
+### Unified Discovery, Rich Detail &amp; Tracking Across 6 Media Types
+- **Multi-provider live catalog:** Policy- and quota-guarded server adapters supporting **TMDB** (movies &amp; TV), **Kitsu** (`no-store`, anime &amp; manga family), and **MangaUpdates** (`no-store`, manga/manhwa/manhua).
+- **Embedded &amp; external trailers:** In-app YouTube/Vimeo playback (`react-native-webview` / web `<iframe>` via `youtube-nocookie.com`), multi-trailer switcher, and one-tap **Open in YouTube** fallback.
+- **Cast, voice actors &amp; characters:** Horizontal portrait `FlatList` cast rail with character names, TV episode counts, anime voice language badges (`JP`/`EN`), and a full cast view.
+- **7-tier episode rating matrix:** Color-coded Season × Episode score grid (*Masterpiece 9.7+*, *Legendary 9.0–9.6*, *Great 8.0–8.9*, *Good 7.0–7.9*, *Average 6.0–6.9*, *Poor 5.0–5.9*, *Terrible &lt;5.0*), single-season compact grid, season averages, spoiler-guarded episode inspector, and automatic hiding when a source provides no scores.
+- **Type-aware progress model:** Binary completion for movies; seasons, episodes, specials/OVAs, *mark up to here*, and spoiler-safe unit lists for TV/anime; chapters, volumes, fractional chapters (e.g. `12.5`), and unknown totals (`null`) for manga, manhwa, and manhua.
+- **Rewatch runs &amp; undo:** Repeat runs (`run_id`) preserve history separately; undo reverses only the corresponding contribution.
+- **Personal fields, tags &amp; manual entries:** Half-step `0–10` scoring (`0–100` internal scale), favorites, private notes, profile showcase pins, starter/custom collection tags (`local_entry_tags`), multi-select bulk updates, a local *"What should I watch next?"* picker, and custom manual additions for titles absent from external catalogs.
+- **Large library performance &amp; verified release calendar:** `limit/offset` paginated queries, SQL-level counters, smart filters (`unfinished`, `stale`), shared TanStack Query caching, stale-response protection, and verified provider release calendars with optional reminders.
+- **Cancellable search:** ~300 ms debounce, `AbortSignal` cancellation, category/query cursor keys, Turkish `I/İ/ı/i`-aware indexing, and offline local library search fallback.
 
-### Çevrimdışı-Öncelikli (Offline-First) Mimari & Senkron
-- **Misafir modu:** Hesap veya internet gerekmeden `expo-sqlite` (`mangux.db`) üzerinde tam takip ve istatistik.
-- **Önizlemeli misafir aktarımı:** Hesap girişinde yerel kayıtlar otomatik taşınmaz; yeni kayıtlar, eşleşmeler ve çakışmalar önizlenir, sunucu onayı olmadan cihaz kaydı silinmez.
-- **Hesap kapsamlı Outbox & Çakışma çözümü:** Yerel görünüm ve gönderim kuyruğu tek SQLite transaction içinde yazılır; uzak RPC'ler `action_id` / `operation_id` ve revizyon kontrolüyle idempotent işlenir.
-- **Kapsam izolasyonu:** Çıkış ve hesap değişiminde Query önbelleği, aktif istekler ve bekleyen kuyruk kapsama göre ayrılır; `Beni Hatırla` açıkken oturum `expo-secure-store`, kapalıyken yalnızca süreç belleğinde tutulur.
+### Offline-First Architecture &amp; Synchronization
+- **Guest mode:** Full tracking and statistics on `expo-sqlite` (`mangux.db`) without an account or internet connection.
+- **Previewed guest migration:** Signing in previews new entries, matches, and conflicts before merging; local device records are never deleted before server confirmation.
+- **Account-scoped outbox &amp; conflict handling:** Local projections and outbound sync queues commit atomically in a single SQLite transaction; remote RPCs execute idempotently via `action_id` / `operation_id` and revision checks.
+- **Strict account isolation:** Signing out or switching accounts clears query caches, in-flight requests, and scoped queues; *Remember Me* persists sessions in `expo-secure-store`, otherwise sessions live strictly in process memory.
 
-### Tier Listeleri ve Yeniden Kullanılabilir Şablonlar
-- **Esnek pano editörü:** Varsayılan `S/A/B/C/D` katmanlarla başlar; pano başına `1–20` özelleştirilebilir katman (ad, tema renk anahtarı, sıra) ve `0–150` eser destekler.
-- **Sürükle-bırak ve erişilebilirlik:** `react-native-gesture-handler` + `Reanimated` ile UI iş parçacığında sürükle-bırak, kenarda otomatik kaydırma, tek adım geri alma ve ekran okuyucu / klavye eşdeğeri kart menüsü.
-- **Paylaşım ve şablon klonlama:** Yayım öncesi önizleme, `private` / `public` kontrolü, `/t/<shareId>` ve `/templates/<shareId>` derin bağlantıları, içerik bildirimi ve yazar engelleme.
+### Tier Lists &amp; Reusable Templates
+- **Flexible board editor:** Starts with `S/A/B/C/D` tiers and supports `1–20` customizable tiers (label, semantic color key, order) and `0–150` items per board.
+- **UI-thread drag-and-drop &amp; accessibility:** Smooth `react-native-gesture-handler` + `Reanimated` dragging with edge auto-scroll, single-step undo, and full screen-reader/keyboard card menu parity.
+- **Sharing &amp; template cloning:** Pre-publish preview, `private`/`public` toggles, `/t/<shareId>` and `/templates/<shareId>` deep links, content reporting, and author blocking.
 
-### Paylaşılabilir Profil, İstatistikler ve Veri Yaşam Döngüsü
-- **Gizlilik öncelikli açık profil:** Profiller gizli başlar; kullanıcı benzersiz `@handle`, en fazla 6 izinli eserlik vitrin ve 3 sabitlenen tier yayını seçer.
-- **Web SSR fallback & Derin bağlantılar:** Uygulama kurulu olmayan cihazlar için Edge tabanlı salt okunur HTML/JSON görünümleri (`/u/<handle>`, `/t/<shareId>`, `/templates/<shareId>`), `no-store` / `noindex` başlıkları ve `.well-known` (`AASA` + `assetlinks.json`) manifestleri.
-- **Gelişmiş CSV içe aktarma & Hesap verisi:** Dosya seçici (`web` + taşınabilir port), etkileşimli sütun eşleme (`status`, `score`, `progress`, `privateNote`, `tags`), çakışma önizlemesi ve atla/güncelle politikasıyla CSV içe aktarma; hesap verisi dışa aktarma ve durum takip token'lı hesap silme akışı.
-- **İzleme/okuma günlüğü & isteğe bağlı aylık hedefler:** Geri alınan ve silinen eylemleri hariç tutan günlük etkinlik takvimi, aylık özet, yıllık rapor ve isteğe bağlı aylık film/bölüm/chapter hedefleri.
+### Shareable Profiles, Statistics &amp; Data Lifecycle
+- **Privacy-first public profiles:** Profiles start private; users opt in with a unique `@handle`, up to 6 showcase titles, and up to 3 pinned tier boards.
+- **Web SSR fallback &amp; deep links:** Read-only Edge HTML/JSON views (`/u/<handle>`, `/t/<shareId>`, `/templates/<shareId>`) with `no-store`/`noindex` headers and `.well-known` (`AASA` + `assetlinks.json`) manifests.
+- **Advanced CSV import &amp; account lifecycle:** Interactive column mapping (`status`, `score`, `progress`, `privateNote`, `tags`), conflict preview with skip/update policies, account data export, and status-tracked account deletion.
+- **Activity journal &amp; monthly goals:** Daily activity calendar excluding undone/deleted entries, monthly summaries, yearly reports, and optional monthly movie/episode/chapter goals.
 
-### Tema, Yerelleştirme ve Erişilebilirlik
-- **Özelleştirilebilir görünüm:** `dark`, `light`, `system` modları; 4 zemin (`black #0B0B0F`, `graphite #20232B`, `cloud #EEF3F8`, `light #FFFFFF`) ve 4 vurgu rengi (`red`, `blue`, `cyan`, `orange`).
-- **UI-thread animasyonlar:** Reanimated ile çalışan *snake* alt çubuk sekme göstergesi; **Reduce Motion** açıkken anlık geçiş.
-- **Erişilebilirlik & i18n:** Yüksek kontrast modu, büyük metin uyumu, ekran okuyucu etiketleri ve 13 namespace'te tam doğrulanmış **Türkçe (`tr`)** ve **İngilizce (`en`)** sözlükler.
+### Theming, Localization &amp; Accessibility
+- **Customizable appearance:** `dark`, `light`, and `system` modes; 4 surfaces (`black #0B0B0F`, `graphite #20232B`, `cloud #EEF3F8`, `light #FFFFFF`) and 4 accents (`red`, `blue`, `cyan`, `orange`).
+- **Accessibility &amp; i18n:** High-contrast mode, large-font compatibility, reduced-motion instant transitions, screen-reader labels, and 13 fully validated **Turkish (`tr`)** and **English (`en`)** namespaces.
 
 ---
 
-## Teknoloji Yığını
+## Technology Stack
 
-| Katman | Teknolojiler |
+| Layer | Technologies |
 | --- | --- |
-| **Mobil & Yönlendirme** | Expo SDK `55`, React Native `0.83.10`, React `19.2`, Expo Router `55` (Stack + özelleştirilebilir JS Tabs), Expo Dev Client, Expo Linking |
-| **UI & Animasyon** | Semantik tema token'ları (WCAG onaylı 7 kademeli puan paleti dahil), headless UI primitive'leri, React Native Reanimated `4.2`, React Native Gesture Handler `2.30`, React Native Worklets `0.7`, React Native WebView (gömülü fragman oynatıcı), Expo Image, Expo Haptics, Vector Icons |
-| **Durum & Yerel Veri** | Zustand `5` (tercihler ve oturum UI durumu), TanStack Query `5` (ortak sunucu okuması ve önbellek), Expo SQLite `55` (şema `v5`: sayfalı kitaplık, etiketler, hedefler, hatırlatıcılar, tier panoları ve outbox), Expo SecureStore, AsyncStorage, NetInfo |
-| **Tip Güvenliği & Sözleşme** | TypeScript `5.8` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod `3.24` (çalışma zamanı doğrulama), Postgres şemasından üretilen Supabase tipleri |
-| **Yerelleştirme (i18n)** | `i18next 24`, `react-i18next 15`, `expo-localization`, 13 tipli TR/EN JSON namespace ve CI anahtar/interpolation doğrulaması |
-| **Backend & Sunucu** | Supabase Auth, Supabase Postgres (RLS, RPC, FTS + `pg_trgm`, 10 SQL migration), Supabase Edge Functions (Deno), `catalog-api`, `catalog-worker`, `public-profile`, `public-tiers`, `account-lifecycle` |
-| **Test, Kalite & CI** | Jest `29` + `ts-jest` (39 dosya / 395 test), pgTAP (`supabase test db`), Maestro E2E akışları (8 senaryo), yerel performans kıyaslama (`benchmark-performance.mjs`), `ManagedObservabilitySink`, ESLint `9`, GitHub Actions CI, EAS Build |
+| **Mobile &amp; Routing** | Expo SDK `55`, React Native `0.83.10`, React `19.2`, Expo Router `55`, Expo Dev Client, Expo Linking |
+| **UI &amp; Animation** | Semantic theme tokens (WCAG-validated 7-tier score palette), headless UI primitives, Reanimated `4.2`, Gesture Handler `2.30`, Worklets `0.7`, WebView, Expo Image, Expo Haptics |
+| **State &amp; Local Storage** | Zustand `5`, TanStack Query `5`, Expo SQLite `55` (schema `v5`), Expo SecureStore, AsyncStorage, NetInfo |
+| **Type Safety &amp; Contracts** | TypeScript `5.8` (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod `3.24`, generated Postgres Supabase types |
+| **Localization (i18n)** | `i18next 24`, `react-i18next 15`, `expo-localization`, 13 typed TR/EN JSON namespaces with CI key &amp; interpolation checks |
+| **Backend &amp; Edge** | Supabase Auth, Supabase Postgres (RLS, RPC, FTS + `pg_trgm`, 12 SQL migrations), Supabase Edge Functions (Deno): `catalog-api`, `catalog-worker`, `public-profile`, `public-tiers`, `account-lifecycle` |
+| **Testing &amp; CI** | Jest `29` + `ts-jest` (40 files / 426 tests), pgTAP (`supabase test db`, 172 checks), Maestro E2E (9 flows), local performance benchmarks, ESLint `9`, GitHub Actions, EAS Build |
 
 ---
 
-## Mimari
+## Architecture
 
 ```mermaid
 flowchart LR
   App["Expo App (iOS & Android)<br/>Expo Router · Zustand · TanStack Query"]
-  SQLite[("Yerel SQLite<br/>Kitaplık · Tier Panoları · Outbox")]
+  SQLite[("Local SQLite<br/>Library · Tier Boards · Outbox")]
   Auth["Supabase Auth"]
   DB[("Supabase Postgres<br/>RLS · RPC · FTS / pg_trgm")]
   CatalogAPI["Edge: catalog-api"]
   CatalogWorker["Edge: catalog-worker"]
   PublicProfile["Edge: public-profile<br/>HTML/JSON + .well-known"]
-  PublicTiers["Edge: public-tiers<br/>HTML/JSON + Moderasyon"]
+  PublicTiers["Edge: public-tiers<br/>HTML/JSON + Moderation"]
   Lifecycle["Edge: account-lifecycle"]
-  Providers["İzinli Sağlayıcı API'leri<br/>(Politika & Kota Korumalı)"]
-  Web["HTTPS Ziyaretçi<br/>/u/:handle · /t/:id · /templates/:id"]
+  Providers["Permitted Provider APIs<br/>(Policy & Quota Guarded)"]
+  Web["HTTPS Visitor<br/>/u/:handle · /t/:id · /templates/:id"]
 
   App <--> SQLite
   App --> Auth
@@ -168,153 +172,136 @@ flowchart LR
   Lifecycle --> DB
 ```
 
-### Katman Sınırları
-Uygulama katmanları tek yönlü bağımlılık kuralıyla ayrılır:
+### Layer Boundaries
 
 ```text
-Expo Rotası (src/app) → Feature Ekranı → Kullanım Senaryosu Hook'u → Repository Arayüzü → SQLite / Supabase Adaptörü
+Expo Route (src/app) → Feature Screen → Use-Case Hook → Repository Interface → SQLite / Supabase Adapter
 ```
 
-- Bileşenler doğrudan kaynak API'sine veya Supabase tablolarına erişmez.
-- Dışarıdan gelen tüm veriler `unknown` olarak alınıp **Zod** şemalarıyla doğrulanır.
-- Modüller arası import'lar `@/*` → `src/*` alias'ı üzerinden, modül içi import'lar kısa göreli yollarla yapılır.
+- Components never call external provider APIs or Supabase tables directly.
+- All external payloads arrive as `unknown` and are validated through **Zod** schemas.
 
-### Proje Yapısı
+<details>
+  <summary><strong>Project Structure</strong></summary>
 
 ```text
 mangux/
 ├── src/
-│   ├── app/                      # Expo Router rotaları ((tabs), media, auth, profile, tier-lists, tier-templates, u, t, templates)
-│   ├── components/               # Paylaşılan UI (bottom-bar, head-bar, media-card, media-carousel, storage-error-banner, ui/)
-│   ├── features/                 # Alan modülleri: auth, catalog, discover, library, profile, search, settings, stats, tier-lists
-│   ├── i18n/locales/{tr,en}/     # 13 tipli Türkçe ve İngilizce çeviri namespace'i
-│   ├── lib/                      # config, media, network, observability, query, storage, supabase (üretilen DB tipleri)
-│   ├── theme/                    # Semantik renk/yüzey/vurgu/kontrast token'ları
-│   └── __tests__/                # Uçtan uca kabul ve rota parametre testleri
+│   ├── app/                      # Expo Router routes ((tabs), media, auth, profile, tier-lists, u, t, templates)
+│   ├── components/               # Shared UI (bottom-bar, head-bar, media-card, media-carousel, ui/)
+│   ├── features/                 # Domain modules: auth, catalog, discover, library, profile, search, settings, stats, tier-lists
+│   ├── i18n/locales/{tr,en}/     # 13 typed Turkish and English translation namespaces
+│   ├── lib/                      # config, media, network, observability, query, storage, generated Supabase types
+│   ├── theme/                    # Semantic color, surface, accent, and contrast tokens
+│   └── __tests__/                # End-to-end acceptance and route parameter tests
 ├── supabase/
-│   ├── functions/
-│   │   ├── _shared/              # Ortak katalog adaptörleri (TMDB, Kitsu, MangaUpdates), politika matrisi, rate limiter, env
-│   │   ├── catalog-api/          # Katalog arama, keşif, raf ve zenginleştirilmiş detay (fragman, kadro, bölüm puanı) uçları
-│   │   ├── catalog-worker/       # İzinli katalog indeksleme ve yenileme işçisi
-│   │   ├── public-profile/       # Açık profil SSR HTML/JSON ve .well-known manifestleri
-│   │   ├── public-tiers/         # Paylaşılan tier listesi/şablon HTML/JSON, bildirim ve engelleme
-│   │   └── account-lifecycle/    # Hesap dışa aktarma ve silme yaşam döngüsü işçisi
-│   ├── migrations/               # 12 artımlı Postgres şema, RLS, RPC, tier listesi ve detay zenginleştirme migration'ı
-│   └── tests/                    # pgTAP veritabanı RLS/RPC testleri ve Edge Function testleri
-├── .maestro/                     # 9 mobil E2E test akışı (büyük kitaplık ve benchmark dahil)
-├── docs/                         # Web kapsamı, sağlayıcı izin matrisi, ölçüm protokolü, sürüm runbook'u, ekran görüntüleri
-├── scripts/                      # Kod kuralları, i18n tutarlılık, yerel benchmark ve varlık üretim betikleri
-└── assets/                       # Uygulama ikonu, adaptive icon ve splash varlıkları
+│   ├── functions/                # catalog-api, catalog-worker, public-profile, public-tiers, account-lifecycle, _shared
+│   ├── migrations/               # 12 incremental Postgres schema, RLS, RPC, and tier-list migrations
+│   └── tests/                    # pgTAP database RLS/RPC tests and Edge Function tests
+├── .maestro/                     # 9 mobile E2E test flows (including large library and benchmarks)
+├── docs/                         # Web scope, provider policy matrix, measurement protocol, release runbook, screenshots
+├── scripts/                      # Code rules, i18n consistency, local benchmark, and asset scripts
+└── assets/                       # App icon, adaptive icon, and splash assets
 ```
+
+</details>
 
 ---
 
-## Kurulum ve Geliştirme
+## Setup and Development
 
-### Gereksinimler
-- **Node.js** `22+` ve `npm`
-- Mobil geliştirme için **Xcode** (iOS) veya **Android Studio** (Android)
-- Yerel veritabanı ve Edge Function testi için isteğe bağlı **Supabase CLI** ve **Docker**
+### Prerequisites
+- **Node.js** `22+` and `npm`
+- **Xcode** (iOS) or **Android Studio** (Android) for native device/emulator builds
+- Optional **Supabase CLI** and **Docker** for local Postgres and Edge Function testing
 
-### 1. Projeyi Klonla ve Bağımlılıkları Kur
+### Quick Start
 
 ```bash
 git clone https://github.com/randombirdeveloper/mangux.git
 cd mangux
 npm install
-```
-
-### 2. Ortam Değişkenlerini Hazırla
-
-```bash
 cp .env.example .env
+npm start
 ```
 
-Varsayılan yapılandırma (`EXPO_PUBLIC_CATALOG_MODE=prototype`), harici API anahtarı veya Supabase kurulumu gerektirmeden yerel kurgusal katalog ve cihaz içi SQLite ile hemen çalışır.
+The default configuration (`EXPO_PUBLIC_CATALOG_MODE=prototype`) runs immediately with a local prototype catalog and on-device SQLite — no external API keys or Supabase setup required.
 
-| Değişken | Varsayılan | Açıklama |
+```bash
+npm run android      # Launch on Android emulator / device
+npm run ios          # Launch on iOS simulator / device
+npm run web          # Browser UI preview (in-memory session SQLite)
+npm run screenshots  # Regenerate showcase gallery against localhost:8081
+```
+
+<details>
+  <summary><strong>Environment Variables &amp; Optional Local Supabase</strong></summary>
+  <br />
+
+| Variable | Default | Description |
 | --- | --- | --- |
-| `EXPO_PUBLIC_APP_ENV` | `development` | Ortam profili (`development`, `staging`, `production`) — `app.config.ts` paket/scheme eşlemesini belirler |
-| `EXPO_PUBLIC_CATALOG_MODE` | `prototype` | Katalog modu (`prototype` veya uzak katalog API'si) |
-| `EXPO_PUBLIC_TMDB_MODE` | `disabled` | TMDB sağlayıcı durumu (lisans ve sunucu anahtarı onayına kadar kapalı tutulur) |
-| `EXPO_PUBLIC_APP_SCHEME` | `mangux-dev` | Derin bağlantı URL şeması |
-| `EXPO_PUBLIC_SUPABASE_URL` | *(boş)* | Supabase proje URL'i |
-| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | *(boş)* | İstemci tarafı Supabase publishable anahtarı |
-| `EXPO_PUBLIC_CATALOG_API_URL` | *(boş)* | Katalog Edge API adresi |
-| `EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL` | `https://mangux.app` | Açık profil, tier ve Universal/App Links alan adı |
-| `EXPO_PUBLIC_ACCOUNT_DELETION_URL` | *(boş)* | Hesap silme durumu / dış yönlendirme adresi |
-| `EXPO_PUBLIC_TIER_SHARING_ENABLED` | `true` | İstemci tarafı tier paylaşım özellik bayrağı |
-| `EXPO_PUBLIC_PUBLIC_TIERS_API_URL` | *(boş)* | Paylaşılan tier listesi/şablon Edge API adresi |
-
-### 3. Uygulamayı Başlat
+| `EXPO_PUBLIC_APP_ENV` | `development` | Environment profile (`development`, `staging`, `production`) |
+| `EXPO_PUBLIC_CATALOG_MODE` | `prototype` | Catalog mode (`prototype` or remote catalog API) |
+| `EXPO_PUBLIC_TMDB_MODE` | `disabled` | TMDB provider toggle (disabled until license &amp; server key approval) |
+| `EXPO_PUBLIC_APP_SCHEME` | `mangux-dev` | Deep-link URL scheme |
+| `EXPO_PUBLIC_SUPABASE_URL` | *(empty)* | Supabase project URL |
+| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | *(empty)* | Client-side Supabase publishable key |
+| `EXPO_PUBLIC_CATALOG_API_URL` | *(empty)* | Catalog Edge API endpoint |
+| `EXPO_PUBLIC_PUBLIC_PROFILE_BASE_URL` | `https://mangux.app` | Public profile, tier, and Universal/App Links domain |
+| `EXPO_PUBLIC_ACCOUNT_DELETION_URL` | *(empty)* | Account deletion status / redirect URL |
+| `EXPO_PUBLIC_TIER_SHARING_ENABLED` | `true` | Client-side tier sharing feature flag |
+| `EXPO_PUBLIC_PUBLIC_TIERS_API_URL` | *(empty)* | Shared tier list / template Edge API endpoint |
 
 ```bash
-npm start            # Expo geliştirme sunucusu
-npm run android      # Android emülatör / cihaz
-npm run ios          # iOS simülatör / cihaz
-npm run web          # Tarayıcı UI önizlemesi (oturum içi bellek SQLite)
-npm run screenshots  # Çalışan localhost:8081 üzerinden güncel galeri
+supabase start       # Local Postgres, Auth, and Edge runtime
+npm run db:test      # pgTAP RLS and RPC test suite (172 assertions)
+npm run db:types     # Regenerate src/lib/supabase/database.types.ts
 ```
 
-Görsel betiği yeni bir tarayıcı oturumu açar; arayüzden yerel takip ve tier örnekleri oluşturur. Ham görüntüler `screenshots/current/`, telefon çerçeveli WebP görselleri `docs/screenshots/current/` altına yazılır. Windows’ta kurulu Chrome, diğer ortamlarda `npx playwright install chromium` ile kurulan tarayıcı kullanılır.
-
-### 4. Yerel Supabase (İsteğe Bağlı)
-
-```bash
-supabase start       # Yerel Postgres, Auth ve Edge çalışma ortamı
-npm run db:test      # pgTAP RLS ve RPC test paketi
-npm run db:types     # Postgres şemasından database.types.ts üretimi
-```
+</details>
 
 ---
 
-## Doğrulama ve Testler
+## Verification and Testing
 
-Tek komutla tüm statik denetimleri ve Jest test paketini çalıştırabilirsiniz:
+Run all static gates and the full Jest suite in one command:
 
 ```bash
 npm run verify
 ```
 
-Son doğrulama: 40 dosyada 426 test, uygulama/Edge TypeScript, ESLint, kaynak kuralları ve 13 namespace için TR/EN uyumu geçti. Fiziksel Android/iOS ve VoiceOver/TalkBack kabulü ayrıca izlenir.
-
-| Komut | Ne Yapar? |
+| Command | Purpose |
 | --- | --- |
-| `npm run typecheck` | Uygulama kaynak kodu için katı TypeScript kontrolü (`tsc --noEmit`) |
-| `npm run typecheck:edge` | Supabase Edge Functions için tip kontrolü |
-| `npm run lint` | ESLint 9 kod kalitesi denetimi |
-| `npm run check:rules` | Proje mimari ve kod kuralları doğrulaması (`scripts/check-code-rules.mjs`) |
-| `npm run check:i18n` | TR/EN çeviri anahtarı, değişken ve çoğul tutarlılığı (`scripts/check-i18n.mjs`) |
-| `npm test` | 40 Jest birim, entegrasyon, Edge ve uçtan uca kabul test dosyası — 426 test (`jest --runInBand`) |
-| `node scripts/benchmark-performance.mjs` | 1500 kitaplık kaydı, 5000 birim ilerlemesi ve 150×20 tier panosu için yerel SQLite/arama/tier kıyaslaması |
-| `npm run export:web` | Metro web bundle üretimi (`dist/`) doğrulaması |
-| `npm run db:test` | 2 pgTAP dosyasında 172 RLS/RPC veritabanı doğrulaması (`supabase test db`) |
-| `npm run db:types` | Supabase şemasından `src/lib/supabase/database.types.ts` üretimini yeniler |
-
-### Otomasyon ve CI Kapsamı
-- **GitHub Actions (`.github/workflows/ci.yml`):** Her push ve PR'da `verify` (`typecheck`, `typecheck:edge`, `lint`, `check:rules`, `check:i18n`, Maestro YAML doğrulaması, `benchmark-performance.mjs`, `test`, `export:web`) ve `supabase-db` (`supabase start`, `supabase test db`, `database.types.ts` şema drift kontrolü) işlerini, elle tetiklendiğinde ise Android emülatör üzerinde Maestro kabul işini (`android-maestro-acceptance`) çalıştırır.
-- **Maestro E2E (`.maestro/`):** Misafir çevrimdışı takip, arama iptali, tema/dil/erişilebilirlik, oturum & misafir aktarımı, devam et & geçmiş, senkron çakışması & hesap yaşam döngüsü, tier listeleri ve büyük kitaplık/kıyaslama senaryosu ve büyük yazı/form/onay erişilebilirliği için 9 uçtan uca mobil akış içerir.
+| `npm run typecheck` | Strict TypeScript verification (`tsc --noEmit`) |
+| `npm run typecheck:edge` | TypeScript verification for Supabase Edge Functions |
+| `npm run lint` | ESLint 9 code quality audit |
+| `npm run check:rules` | Architectural &amp; source rule verification (`scripts/check-code-rules.mjs`) |
+| `npm run check:i18n` | TR/EN key, placeholder, and pluralization parity (`scripts/check-i18n.mjs`) |
+| `npm test` | 40 Jest unit, integration, Edge, and acceptance suites — 426 tests |
+| `node scripts/benchmark-performance.mjs` | Local SQLite/search/tier benchmark (1,500 entries, 5,000 units, 150×20 board) |
+| `npm run export:web` | Metro web bundle verification (`dist/`) |
+| `npm run db:test` | 2 pgTAP suites covering 172 RLS/RPC database assertions |
 
 ---
 
-## Belgeler
+## Documentation
 
-| Belge | İçerik |
+| Document | Contents |
 | --- | --- |
-| [plan.md](plan.md) | Ürün kapsamı, ekran davranışları, takip/istatistik sözleşmesi, tier listeleri ve yayın kararı |
-| [architecture.md](architecture.md) | Sistem mimarisi, Postgres & SQLite şeması, katalog/cache bütçesi, RLS ve senkron tasarımı |
-| [road.md](road.md) | Aşama 0–5 ve tier listesi teslim durumu, çıkış kanıtları ve açık bağımlılıklar |
-| [research.md](research.md) | Dış katalog sağlayıcı araştırması ve veri kullanım kararları |
-| [docs/android-release.md](docs/android-release.md) | Mimariye özel buildler, boyut ölçümleri ve doğrulama |
-| [docs/design-review.md](docs/design-review.md) | Tasarım düzeltmeleri ve görsel kabul kaydı |
-| [docs/web-scope.md](docs/web-scope.md) | Herkese açık profil / tier web fallback yüzeyi, `.well-known` manifestleri ve Expo Web kapsamı |
-| [docs/provider-policy-matrix.md](docs/provider-policy-matrix.md) | Sağlayıcı bazlı saklama, görsel, indeksleme, atıf ve kill-switch politika matrisi |
-| [docs/measurement-protocol.md](docs/measurement-protocol.md) | Referans cihaz, soğuk açılış, arama gecikmesi ve kare süresi ölçüm protokolü |
-| [docs/release-and-restore-runbook.md](docs/release-and-restore-runbook.md) | Sürüm dağıtımı, geri alma ve yedekten dönüş operasyon el kitabı |
-| [.maestro/README.md](.maestro/README.md) | Maestro mobil E2E test akışlarının çalıştırılması |
+| [plan.md](plan.md) | Product scope, screen contracts, tracking/statistics spec, tier lists, and release criteria |
+| [architecture.md](architecture.md) | System architecture, Postgres &amp; SQLite schemas, cache budgets, RLS, and sync design |
+| [road.md](road.md) | Milestone 0–5 and tier-list delivery status, exit evidence, and open dependencies |
+| [research.md](research.md) | External catalog provider research and data-usage decisions |
+| [docs/android-release.md](docs/android-release.md) | Per-ABI Android builds, size measurements, and verification notes |
+| [docs/design-review.md](docs/design-review.md) | Design refinements and visual acceptance log |
+| [docs/web-scope.md](docs/web-scope.md) | Public profile/tier web fallback surface, `.well-known` manifests, and Expo Web scope |
+| [docs/provider-policy-matrix.md](docs/provider-policy-matrix.md) | Per-provider storage, image, indexing, attribution, and kill-switch policy matrix |
+| [docs/measurement-protocol.md](docs/measurement-protocol.md) | Reference device, cold start, search latency, and frame-time measurement protocol |
+| [docs/release-and-restore-runbook.md](docs/release-and-restore-runbook.md) | Release rollout, rollback, and backup restoration runbook |
+| [.maestro/README.md](.maestro/README.md) | Running the 9 Maestro mobile E2E test flows |
 
 ---
 
-## Lisans
+## License
 
-Bu proje **GNU General Public License v3.0** ile lisanslanmıştır. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakabilirsiniz.
+Licensed under the [GNU General Public License v3.0](LICENSE).
